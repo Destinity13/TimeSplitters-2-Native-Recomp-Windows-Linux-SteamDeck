@@ -5,6 +5,19 @@
 Every runtime build gets a number (`pcNNN`). Only builds that changed something visible are listed; the bug details
 are in [FINDINGS](FINDINGS.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md).
 
+## 29 November 2026: 1.4.2 Online
+
+| Area | What changed | Checked |
+|---|---|---|
+| **Online+ lobby** | Quick Match, Server Browser, Create Game and Gateways in the Online+ menu; lobby with character select, match settings per mode, mode vote and map vote; match start without menus in the background; late join for the next round, spectating when full; nickname instead of an account | lobby, votes, late join and results run after run with 4 copies of the game, some with added lag |
+| **Online Story co-op** | up to 4 PCs, every player with a full screen of their own, cutscenes on every screen | 2 and 4 PCs on all 10 missions, 0 desyncs |
+| **Co-op spawns** | players 3 and 4 start next to players 1 and 2 on every mission (Chicago: player 4 beside player 2, the crates block the front) | every mission with 4 PCs, checked by picture |
+| **Co-op grey block** | the hidden views of the other players are kept inside their one-pixel clip rectangle; before, some of their geometry got a full screen rectangle and covered part of your view | 2 and 4 PCs |
+| **Gateways** | official EU gateway built in; gateway list in the launcher and the game; one-button gateway in the launcher; `ts2-server` with lobby and stats | fresh installs from USA and PAL discs, Windows and Linux, over a real internet gateway |
+| **Launcher** | Start Online+ goes straight to the server browser | |
+| **Steam Deck** | default internal resolution 2x instead of 3x (only when the player has not picked one) | |
+| **Updates** | the 1.4.2 update sets the game up again by itself, saves and settings are kept | update files checked file by file |
+
 ## 20 November 2026 — 1.3.0 Crystal Cut
 
 | Build | What changed | Result |

@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-11-29T21:00:00Z",
+    "title": "Crystal Cut 1.4.2: TimeSplitters 2 goes online",
+    "tag": "Release",
+    "body": "**The PS2 version never went online. Now it does.**\n- **Online+ lobby** in the game: Quick Match, Server Browser, Create Game\n- **Votes** on the mode and the map, about 20 seconds from Start to playing\n- **Story co-op for up to 4 PCs**, a full screen for every player, cutscenes on every screen\n- **Official EU gateway** built in, and anyone can host their own\nPress Update. The game is set up again by itself, your saves are kept.",
+    "url": "https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/blob/main/news/2026-11-29-patch-notes-1-4-2.md"
+  },
+  {
     "date": "2026-11-28T03:30:00Z",
     "title": "Online lobbies are coming to TimeSplitters 2",
     "tag": "Coming soon",

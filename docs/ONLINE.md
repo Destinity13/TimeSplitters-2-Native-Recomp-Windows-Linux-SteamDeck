@@ -1,80 +1,73 @@
 <sub>[← back to README](../README.md)</sub>
 
-# Online multiplayer
+# Online play
 
-> [!NOTE]
-> **Status: in development.** The first online match ran on 8 November 2026: two copies of the game, connected
-> through a `ts2-server`, found each other under *Join Game*, met in the lobby and played Deathmatch on Mexican
-> Mission. The in-game server browser is built in; playtests over the internet are next. In the packages since 1.0.0.
+TimeSplitters 2 on the PS2 had LAN play through the Network Adapter. Online play was cut before release. Since 1.4
+the port has a real online mode: **Online+**, with lobbies, a server browser and online Story co-op, all inside the
+game's own menus.
 
-TimeSplitters 2 on the PS2 had **LAN play** through the Network Adapter (up to 16 players). Online play was cut before
-release. This port brings that LAN mode online. Nothing in the game changes: you use **Arcade → Network**, host with
-*Start Game*, and join with *Join Game*. The difference is that your "LAN" is a server on the internet.
+## For players
+
+1. In the launcher pick **Online+** (or install both editions and switch between them).
+2. Set your nickname in the launcher or in the game. No account, no e-mail.
+3. Start the game and pick **Online+** in the main menu:
+   - **Quick Match**: into the fullest open game
+   - **Server Browser**: every open game on the gateway with host, map, mode, players and ping
+   - **Create Game**: your own lobby
+   - **Gateways**: pick which gateway you play on
+4. In the lobby: pick your character, ready up, vote on the map. The host sets up the match and presses Start.
+
+| Mode | Players |
+|---|---|
+| Arcade (Deathmatch, Team Deathmatch, Capture the Bag, Virus and more) | up to 8 |
+| Story co-op, every player with a full screen of their own | up to 4 |
+
+A match is already running? Join anyway and play from the next round. The lobby is full? Spectate and take the next
+free slot.
+
+## Gateways
 
 ```mermaid
 flowchart LR
-    A["Player A<br/>TS2 native"] <-- "TCP + UDP" --> S(("ts2-server<br/>virtual LAN 10.13.0.0/16"))
-    B["Player B<br/>TS2 native"] <-- "TCP + UDP" --> S
-    C["Player C<br/>Steam Deck"] <-- "TCP + UDP" --> S
+    A["Player A<br/>Windows"] <-- "TCP + UDP" --> G(("gateway<br/>ts2-server"))
+    B["Player B<br/>Linux"] <-- "TCP + UDP" --> G
+    C["Player C<br/>Steam Deck"] <-- "TCP + UDP" --> G
+    D["Player D<br/>PAL disc"] <-- "TCP + UDP" --> G
 ```
+
+A gateway is a small relay server. It passes the game traffic between the players and keeps the list of open games.
+
+- **Official EU gateway:** built into the launcher and the game, so you can play right away. We sponsor it for now as a
+  proof of concept. It runs in Europe because the tests had to run from here, so players far away see a higher ping.
+- **Your own gateway:** one button in the launcher starts one on your PC, or run `ts2-server` on any Windows or Linux
+  machine or a small VPS. Open port 27713 for TCP and UDP. [How to host](../server/README.md)
+- **Public list:** [server/servers.txt](../server/servers.txt). Running a gateway that is on most of the time? Add it
+  with a pull request.
+
+Players never open a port and never see each other's IP address. They only talk to the gateway.
 
 ## How it works
 
-The original chain on a PS2 is long: the boot code checks for the Network Adapter (`DEV9.IRX`), the network menu loads
-Sony's INET stack on the I/O processor, reads a network configuration from the memory card, brings the link up, and the
-game's own socket layer then talks to the stack through SIF RPC and shared ring buffers.
+The port keeps the game's own network code and replaces the PS2 network chain underneath it:
 
-The port replaces that chain at three points and leaves the game's network code untouched above them:
-
-| Original | In the port |
+| On the PS2 | In the port |
 |---|---|
-| `DEV9.IRX` reports the adapter, INET/SMAP/LIBNETB load on the IOP | adapter reported present, network modules counted as loaded |
-| network configuration from the memory card (`ezNetCnf`), link up (`ezNetCtl`) | one configuration *"TS2 Online"*, link reported up |
-| the game's socket backend on top of `libnet` (16 entry points) | a tunnel to `ts2-server` |
+| network adapter (`DEV9.IRX`), INET stack on the I/O processor | adapter reported present, modules counted as loaded |
+| network configuration from the memory card, link up | one configuration, link reported up |
+| the game's socket layer on top of `libnet` | a tunnel to the gateway |
 
-The game's socket layer uses four kinds of sockets, all carried by the tunnel:
+Every player gets a virtual address on the gateway. The game's own packets go through the tunnel as on a LAN. The
+lobby, the server browser and the votes are drawn with the game's own menus and fonts and talk to the gateway over the
+same connection.
 
-| Game socket | Used for | Over the server |
-|---|---|---|
-| UDP | finding games (broadcast), the match itself | UDP, falls back to TCP |
-| TCP connect / TCP wait | joining a hosted game | reliable stream relayed by the server |
-| ICMP | the ping shown in the lobby | ping relayed by the server, real round-trip time |
-
-Every player gets a virtual address in `10.13.0.0/16`. A broadcast to `10.13.255.255` (the game searching for hosts)
-goes to everyone on the server. As on a real LAN, one player hosts the match; the server is the meeting point.
+Online Story co-op runs the game on every PC in step: each PC simulates the same game, inputs are exchanged every
+frame, and every PC draws only its own player's view at full screen. Tested with 2 and 4 PCs on all 10 missions.
 
 ## Two bugs found on the way
 
-- **The PS2 cycle counter stood still.** TS2 times its network send queue with the CPU's `Count` register (COP0 9,
-  294.912 MHz). The recompiler translated `mfc0 Count` as a constant, so no time ever passed and queued packets were
-  never sent. `mfc0 Count` now reads a running counter at the real rate; this fixes every other use of it as well.
-- **Argument order of the socket backend.** `SendTo`/`RecvFrom` take the address before the buffer
-  (`h, host, port, buf, len, done`); the first version had them the other way round.
-
-## Roadmap
-
-- [x] network adapter, configuration and link emulated; **Arcade → Network** available
-- [x] `ts2-server`: players, virtual LAN, broadcasts, TCP streams, UDP with TCP fallback, ping, password, player limit
-- [x] game-side tunnel, tested against the server (two simulated games find each other, connect, exchange data)
-- [x] host and join a full match between two running copies of the game
-- [x] **server browser** in the settings menu (tab *Online*, opens by itself at Arcade → Network): community server
-      list ([server/servers.txt](../server/servers.txt)), favourites, player counts and ping, password prompt, direct address
-- [ ] server browser tested on screen and with a gamepad (Steam Deck)
-- [ ] playtests over the internet, latency tuning
-- [x] `ts2-server` in the release packages (Linux `ts2-server`, Windows `ts2-server.exe`)
-- [ ] later: headless host, so a server can run a match without a player hosting it
-
-## Server browser
-
-In the style of the classic PC shooters: the settings menu (ESC/F1, Guide button) has an **Online** tab, and it opens
-by itself when the game reaches the network configuration (*Arcade → Network → Start Game / Join Game*). It lists the
-servers from the community list [server/servers.txt](../server/servers.txt) and your favourites, asks each server for
-its name, players and message, measures the ping, and connects with one click (or Enter / ✕ on a gamepad). Servers with
-a password ask for it. Your player name and the chosen server are kept in the settings file.
-
-Each `ts2-server` answers a small status query on its UDP port (`T2IN` + nonce → protocol, players, maximum, password
-flag, name, message), so the browser needs no master server.
-
-## Hosting a server
-
-See [server/README.md](../server/README.md).
+- **The PS2 cycle counter stood still.** TS2 times its network send queue with the CPU's `Count` register. The
+  recompiler translated `mfc0 Count` as a constant, so queued packets were never sent. It now reads a running counter
+  at the real rate.
+- **Hidden co-op views were drawn into yours.** In co-op the game still draws the other players' views, squeezed into
+  one pixel. Some of that geometry got a full screen clip rectangle and showed up as a grey block. The port now keeps
+  those draws inside their own tiny rectangle.

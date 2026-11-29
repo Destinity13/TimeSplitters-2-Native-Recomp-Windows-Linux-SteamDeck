@@ -1,20 +1,18 @@
-// TimeSplitters 2 Native - Online-Server (Relay / virtuelles LAN)
+// TimeSplitters 2 Native - online gateway (relay / virtual LAN)
 //
-// Alle Spieler verbinden sich mit diesem Server. Jeder bekommt eine virtuelle IP (10.13.x.y); der Server leitet
-// die LAN-Pakete des Spiels zwischen den Spielern weiter. Das Spiel selbst sieht ein normales LAN: Spiele hosten,
-// Spiele in der Liste finden, beitreten - wie im Original mit Netzwerkadapter.
+// All players connect to this server. Each one gets a virtual IP (10.13.x.y); the server forwards the game's
+// LAN packets between the players. The game itself sees a normal LAN: host games, find games in the list,
+// join them, like the original with the network adapter.
 //
-//   ts2-server [--port 27713] [--name "Mein Server"] [--max 16] [--motd "Text"] [--password geheim]
+//   ts2-server [--port 27713] [--name "My Server"] [--max 16] [--motd "Text"] [--password secret]
 //
-// Ein Port fuer TCP (Steuerung, Spiel-TCP, Ersatzweg fuer UDP) und UDP (Spiel-UDP mit geringer Latenz).
-// Keine Abhaengigkeiten, laeuft auf jedem Linux (auch im Container / auf dem Homeserver).
+// One port for TCP (control, game TCP, fallback for UDP) and UDP (game UDP with low latency).
+// No dependencies, runs on any Linux (also in a container or on a home server) and on Windows.
 //
-// Lizenz: GPL-3.0 (wie der Rest des Ports).
+// License: GPL-3.0 (like the rest of the port).
 
 #ifdef _WIN32
 #define _CRT_RAND_S
-#define NOMINMAX
-#define _CRT_SECURE_NO_WARNINGS
 #endif
 #include <algorithm>
 #include <csignal>
@@ -50,33 +48,35 @@ static void nichtBlockierend(int s) { fcntl(s, F_SETFL, O_NONBLOCK); }
 
 namespace
 {
-    // ---- Protokoll (muss zu ts2_override.cpp passen) -------------------------------------------------------------
+    // ---- Protocol (must match ts2_override.cpp) ------------------------------------------------------------------
     constexpr uint16_t kProtokoll = 1;
     constexpr uint32_t kNetz = 0x0A0D0000u;      // 10.13.0.0/16
     constexpr uint32_t kBroadcast = 0x0A0DFFFFu; // 10.13.255.255
     enum : uint8_t
     {
-        M_HELLO = 1,      // C->S  u16 protokoll, str name, [str passwort nach \0]
+        M_HELLO = 1,      // C->S  u16 protocol, str name, [str password after \0]
         M_WELCOME = 2,    // S->C  u32 vip, u32 token, str servername \0 motd
-        M_REJECT = 3,     // S->C  str grund
+        M_REJECT = 3,     // S->C  str reason
         M_DGRAM = 10,     // C->S  u16 srcport, u32 dstvip, u16 dstport, data | S->C u32 srcvip, u16 srcport, u16 dstport, data
         M_SCONNECT = 20,  // C->S  u32 cid, u16 srcport, u32 dstvip, u16 dstport
         M_SINCOMING = 21, // S->C  u32 sid, u32 srcvip, u16 srcport, u16 dstport
         M_SACCEPT = 22,   // C->S  u32 sid, u8 ok
         M_SRESULT = 23,   // S->C  u32 cid, u32 sid, u8 ok
-        M_SDATA = 24,     // beide  u32 sid, data
-        M_SCLOSE = 25,    // beide  u32 sid
-        M_PING = 30,      // C->S  u32 dstvip, u16 id, u32 t, u8 antwort | S->C u32 srcvip, u16 id, u32 t, u8 antwort
+        M_SDATA = 24,     // both   u32 sid, data
+        M_SCLOSE = 25,    // both   u32 sid
+        M_PING = 30,      // C->S  u32 dstvip, u16 id, u32 t, u8 reply | S->C u32 srcvip, u16 id, u32 t, u8 reply
         M_KEEPALIVE = 40,
-        M_INFO = 41,      // S->C  u32 spielerzahl (nach Beitritt/Abgang)
+        M_INFO = 41,      // S->C  u32 player count (after join/leave)
+        M_OPSTAT = 50,    // C->S  u32 hits, u32 kills since the last report (Online+ edition)
+        M_OPPROFIL = 51,  // C->S  16 bytes id, 16 bytes key | S->C u64 xp, u32 kills, u32 hits (stored profile)
     };
 
-    // Zufall fuer Sitzungs-Token (nicht rand(): der waere aus Startzeit und PID erratbar)
+    // Randomness for session tokens (not rand(): that could be guessed from start time and PID)
     uint32_t zufall32()
     {
 #ifdef _WIN32
         unsigned r = 0;
-        if (rand_s(&r) == 0 && r) return uint32_t(r); // CryptGenRandom-basiert, keine zusaetzliche Bibliothek
+        if (rand_s(&r) == 0 && r) return uint32_t(r); // CryptGenRandom based, no extra library
 #else
         uint32_t v = 0;
         if (FILE *f = std::fopen("/dev/urandom", "rb")) { const size_t n = std::fread(&v, 1, sizeof v, f); std::fclose(f); if (n == sizeof v && v) return v; }
@@ -84,13 +84,13 @@ namespace
         return uint32_t(std::rand()) ^ (uint32_t(std::rand()) << 16) ^ uint32_t(std::time(nullptr));
     }
 
-    // Schutzgrenzen (Missbrauch, nicht normales Spiel: 16 Spieler erzeugen zusammen wenige hundert Pakete/s)
-    constexpr int kMaxOffen = 64;              // gleichzeitige TCP-Verbindungen insgesamt (angemeldet + wartend)
-    constexpr int kMaxJeIp = 4;                // Verbindungen je Quelladresse
-    constexpr uint32_t kMaxPaketeJeS = 600;    // weitergeleitete Pakete je Spieler und Sekunde
-    constexpr uint32_t kMaxBytesJeS = 1u << 20; // weitergeleitete Bytes je Spieler und Sekunde (1 MiB)
-    constexpr size_t kMaxStroemeJeSpieler = 32; // offene/wartende TCP-Stroeme je Spieler
-    constexpr uint32_t kMaxAbfragenJeS = 40;   // Serverlisten-Abfragen (T2IN) je Sekunde insgesamt (Reflexionsschutz)
+    // Protection limits (against abuse, not normal play: 16 players together send a few hundred packets/s)
+    constexpr int kMaxOffen = 64;              // concurrent TCP connections in total (logged in + waiting)
+    constexpr int kMaxJeIp = 8;                // connections per source address (4 PCs behind one router + short overlap on restart)
+    constexpr uint32_t kMaxPaketeJeS = 600;    // forwarded packets per player and second
+    constexpr uint32_t kMaxBytesJeS = 1u << 20; // forwarded bytes per player and second (1 MiB)
+    constexpr size_t kMaxStroemeJeSpieler = 32; // open/waiting TCP streams per player
+    constexpr uint32_t kMaxAbfragenJeS = 40;   // server list queries (T2IN) per second in total (reflection protection)
 
     volatile sig_atomic_t g_ende = 0;
     void beenden(int) { g_ende = 1; }
@@ -128,21 +128,22 @@ namespace
         uint32_t token = 0;
         bool angemeldet = false;
         std::string name;
-        std::string ein, aus; // TCP-Puffer
+        std::string profil;   // Online+ profile id (hex) after a valid M_OPPROFIL
+        std::string ein, aus; // TCP buffers
         sockaddr_storage udp{};
         socklen_t udpLen = 0;
         bool hatUdp = false;
         std::time_t zuletzt = 0;
         std::string adresse;
-        std::time_t rateSek = 0;   // Sekunde, fuer die pakete/bytes zaehlen
+        std::time_t rateSek = 0;   // second the packet/byte counters belong to
         uint32_t pakete = 0, bytes = 0;
         uint32_t verstoesse = 0;
     };
 
     struct Strom
     {
-        int a = -1, b = -1;   // fds der beiden Enden (a = Verbinder, b = Annehmer)
-        uint32_t cid = 0;     // Kennung des Verbinders
+        int a = -1, b = -1;   // fds of both ends (a = connecting side, b = accepting side)
+        uint32_t cid = 0;     // id of the connecting side
         bool offen = false;
     };
 
@@ -153,22 +154,109 @@ namespace
         std::string motd;
         std::string passwort;
         int max = 16;
+        // Online+ progression per player name: XP (hit 10, kill 100), kills, hits; saved to a text file
+        struct OpStat { long long xp = 0, kills = 0, hits = 0; };
+        // Online+ profiles: id -> key, last name, stats. The key proves ownership (random 128 bit, created by the game);
+        // only profile ids and nicknames are stored, nothing personal. File onlineplus_profile.txt.
+        struct Profil { std::string schluessel, name; OpStat st; };
+        std::map<std::string, Profil> profile;
+        // Online co-op lobbies (the game announces them by broadcast on port 27812, "T2LB" type 1): kept for the
+        // launcher's lobby list (UDP query "T2LB" + 4 byte id, like T2IN). Only nicknames, nothing personal.
+        struct LobbyEintrag { std::string host; int spieler = 1; std::time_t zuletzt = 0; };
+        std::map<uint32_t, LobbyEintrag> lobbys;
+        std::string profilDatei = "onlineplus_profile.txt";
+        void profileLaden()
+        {
+            if (FILE *f = std::fopen(profilDatei.c_str(), "r"))
+            {
+                char z[512];
+                while (std::fgets(z, sizeof z, f))
+                {
+                    std::string l(z); while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+                    std::vector<std::string> t; size_t a = 0;
+                    while (true) { const size_t b = l.find('\t', a); t.push_back(l.substr(a, b == std::string::npos ? std::string::npos : b - a)); if (b == std::string::npos) break; a = b + 1; }
+                    if (t.size() < 6 || t[0].size() != 32) continue;
+                    Profil &pr = profile[t[0]];
+                    pr.schluessel = t[1]; pr.name = t[2]; pr.st.xp = std::atoll(t[3].c_str()); pr.st.kills = std::atoll(t[4].c_str()); pr.st.hits = std::atoll(t[5].c_str());
+                }
+                std::fclose(f);
+            }
+        }
+        void profileSpeichern()
+        {
+            const std::string tmp = profilDatei + ".tmp";
+            if (FILE *f = std::fopen(tmp.c_str(), "w"))
+            {
+                for (const auto &kv : profile)
+                    std::fprintf(f, "%s\t%s\t%s\t%lld\t%lld\t%lld\n", kv.first.c_str(), kv.second.schluessel.c_str(), kv.second.name.c_str(), kv.second.st.xp, kv.second.st.kills, kv.second.st.hits);
+                std::fclose(f);
+                std::remove(profilDatei.c_str());
+                std::rename(tmp.c_str(), profilDatei.c_str());
+            }
+        }
+        static std::string hexAus(const uint8_t *p, size_t n) { static const char *h = "0123456789abcdef"; std::string r; for (size_t i = 0; i < n; ++i) { r.push_back(h[p[i] >> 4]); r.push_back(h[p[i] & 15]); } return r; }
+        static bool gleich(const std::string &a, const std::string &b) { if (a.size() != b.size()) return false; unsigned d = 0; for (size_t i = 0; i < a.size(); ++i) d |= unsigned(a[i] ^ b[i]); return d == 0; }
+        std::map<std::string, OpStat> opStats;
+        std::string statsDatei = "onlineplus_stats.txt";
+        bool opGeaendert = false;
+        std::time_t opGespeichert = 0;
+        void opLaden()
+        {
+            if (FILE *f = std::fopen(statsDatei.c_str(), "r"))
+            {
+                char z[256];
+                while (std::fgets(z, sizeof z, f))
+                {
+                    std::string l(z); while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+                    const size_t a = l.find('\t'), b = a == std::string::npos ? a : l.find('\t', a + 1), c = b == std::string::npos ? b : l.find('\t', b + 1);
+                    if (c == std::string::npos) continue;
+                    OpStat &o = opStats[l.substr(0, a)];
+                    o.xp = std::atoll(l.c_str() + a + 1); o.kills = std::atoll(l.c_str() + b + 1); o.hits = std::atoll(l.c_str() + c + 1);
+                }
+                std::fclose(f);
+            }
+        }
+        void opSpeichern(bool sofort)
+        {
+            const std::time_t jetzt = std::time(nullptr);
+            if (!opGeaendert || (!sofort && jetzt - opGespeichert < 30)) return;
+            const std::string tmp = statsDatei + ".tmp";
+            if (FILE *f = std::fopen(tmp.c_str(), "w"))
+            {
+                for (const auto &kv : opStats) std::fprintf(f, "%s\t%lld\t%lld\t%lld\n", kv.first.c_str(), kv.second.xp, kv.second.kills, kv.second.hits);
+                std::fclose(f);
+                std::remove(statsDatei.c_str());
+                std::rename(tmp.c_str(), statsDatei.c_str());
+            }
+            profileSpeichern();
+            opGeaendert = false; opGespeichert = jetzt;
+        }
+        // Top list for the launcher (query "T2IP"): name \t xp \t kills, one line each, best 10 by XP
+        std::string opTop()
+        {
+            std::vector<std::pair<std::string, OpStat>> v(opStats.begin(), opStats.end());
+            for (const auto &kv : profile) v.emplace_back(kv.second.name.empty() ? std::string("Player") : kv.second.name, kv.second.st);
+            std::sort(v.begin(), v.end(), [](const auto &a, const auto &b) { return a.second.xp > b.second.xp; });
+            std::string r;
+            for (size_t i = 0; i < v.size() && i < 10; ++i) r += v[i].first + "\t" + std::to_string(v[i].second.xp) + "\t" + std::to_string(v[i].second.kills) + "\n";
+            return r;
+        }
         int tcp = -1, udp = -1;
-        std::map<int, Spieler> spieler;      // fd -> Spieler
+        std::map<int, Spieler> spieler;      // fd -> player
         std::map<uint32_t, int> nachVip;     // vip -> fd
-        std::map<uint32_t, Strom> stroeme;   // sid -> Strom
+        std::map<uint32_t, Strom> stroeme;   // sid -> stream
         uint32_t naechsteSid = 1;
         std::time_t abfrageSek = 0;
         uint32_t abfragen = 0;
 
-        // Zaehlt ein weitergeleitetes Paket; false = Spieler ueberschreitet die Grenze dauerhaft -> trennen
+        // Counts a forwarded packet; false = the player keeps exceeding the limit -> disconnect
         bool rateOk(Spieler &s, size_t n)
         {
             const std::time_t jetzt = std::time(nullptr);
             if (s.rateSek != jetzt) { s.rateSek = jetzt; s.pakete = 0; s.bytes = 0; }
             s.pakete++; s.bytes += uint32_t(n);
             if (s.pakete <= kMaxPaketeJeS && s.bytes <= kMaxBytesJeS) return true;
-            return ++s.verstoesse < 3000; // kurze Spitzen verwerfen, Dauerflut trennen
+            return ++s.verstoesse < 3000; // drop short bursts, disconnect a sustained flood
         }
 
         int verbindungenVon(const std::string &adresse) const
@@ -185,7 +273,7 @@ namespace
             put32(f, len);
             f.push_back(char(typ));
             f += nutz;
-            if (s.aus.size() > (8u << 20)) return; // haengender Client: nichts mehr puffern
+            if (s.aus.size() > (8u << 20)) return; // stuck client: stop buffering
             s.aus += f;
         }
 
@@ -221,8 +309,8 @@ namespace
             if (it == spieler.end()) return;
             Spieler &s = it->second;
             if (s.angemeldet)
-                logf("Abgang: %s (%s, %s) - %s", s.name.c_str(), ipText(s.vip).c_str(), s.adresse.c_str(), grund);
-            // offene Stroeme dieses Spielers beim Gegenueber schliessen
+                logf("Left: %s (%s, %s) - %s", s.name.c_str(), ipText(s.vip).c_str(), s.adresse.c_str(), grund);
+            // close this player's open streams on the other side
             for (auto st = stroeme.begin(); st != stroeme.end();)
             {
                 if (st->second.a == fd || st->second.b == fd)
@@ -270,6 +358,14 @@ namespace
                     senden(an, M_DGRAM, p);
             };
             const bool bc = dstvip == kBroadcast || dstvip == 0xFFFFFFFFu;
+            if (bc && dstport == 27812 && n >= 12 && std::memcmp(d, "T2LB", 4) == 0 && d[4] == 1)
+            {
+                const uint32_t ses = get32(d + 6);
+                if (d[5] == 1 && n >= 13) { const size_t ln = d[10]; if (11 + ln + 1 <= n) { if (!lobbys.count(ses)) logf("lobby %u opened (%zu open)", ses, lobbys.size() + 1); auto &l = lobbys[ses]; l.host.assign(reinterpret_cast<const char *>(d + 11), ln); l.spieler = d[11 + ln]; l.zuletzt = std::time(nullptr);
+                    for (char &ch : l.host) if (ch == '\t' || ch == '\n' || (ch >= 0 && ch < 32)) ch = ' '; } }
+                else if (d[5] == 6) lobbys.erase(ses);   // host closed it
+                if (lobbys.size() > 256) lobbys.erase(lobbys.begin());
+            }
             if (bc)
             {
                 for (auto &kv : spieler)
@@ -285,24 +381,24 @@ namespace
             s.zuletzt = std::time(nullptr);
             if (!s.angemeldet)
             {
-                if (typ != M_HELLO || n < 2) { trennen(s.fd, "kein HELLO"); return; }
+                if (typ != M_HELLO || n < 2) { trennen(s.fd, "no HELLO"); return; }
                 const uint16_t proto = get16(p);
                 std::string rest(reinterpret_cast<const char *>(p + 2), n - 2);
                 std::string name = rest.substr(0, rest.find('\0'));
                 std::string pw = rest.find('\0') != std::string::npos ? rest.substr(rest.find('\0') + 1) : "";
-                if (name.empty()) name = "Spieler";
+                if (name.empty()) name = "Player";
                 if (name.size() > 24) name.resize(24);
                 std::string grund;
-                if (proto != kProtokoll) grund = "Falsche Version (Server " + std::to_string(kProtokoll) + ", Spiel " + std::to_string(proto) + ") - bitte aktualisieren";
-                else if (!passwort.empty() && pw != passwort) grund = "Falsches Passwort";
-                else if (angemeldete() >= max) grund = "Server voll";
+                if (proto != kProtokoll) grund = "Wrong version (server " + std::to_string(kProtokoll) + ", game " + std::to_string(proto) + ") - please update";
+                else if (!passwort.empty() && pw != passwort) grund = "Wrong password";
+                else if (angemeldete() >= max) grund = "Server full";
                 const uint32_t vip = grund.empty() ? freieVip() : 0;
-                if (grund.empty() && !vip) grund = "Keine freie Adresse";
+                if (grund.empty() && !vip) grund = "No free address";
                 if (!grund.empty())
                 {
                     senden(s, M_REJECT, grund);
-                    logf("Abgelehnt: %s (%s) - %s", name.c_str(), s.adresse.c_str(), grund.c_str());
-                    return; // Verbindung wird nach dem Senden vom Client geschlossen
+                    logf("Rejected: %s (%s) - %s", name.c_str(), s.adresse.c_str(), grund.c_str());
+                    return; // the client closes the connection after sending
                 }
                 s.vip = vip;
                 s.name = name;
@@ -316,7 +412,7 @@ namespace
                 w.push_back('\0');
                 w += motd;
                 senden(s, M_WELCOME, w);
-                logf("Beitritt: %s (%s) als %s, %d Spieler", name.c_str(), s.adresse.c_str(), ipText(vip).c_str(), angemeldete());
+                { const int n = angemeldete(); logf("Joined: %s (%s) as %s, %d %s", name.c_str(), s.adresse.c_str(), ipText(vip).c_str(), n, n == 1 ? "player" : "players"); }
                 infoAnAlle();
                 return;
             }
@@ -324,7 +420,7 @@ namespace
             {
             case M_DGRAM:
                 if (n < 8) break;
-                if (!rateOk(s, n)) { trennen(s.fd, "Paketflut"); return; }
+                if (!rateOk(s, n)) { trennen(s.fd, "packet flood"); return; }
                 if (s.pakete <= kMaxPaketeJeS && s.bytes <= kMaxBytesJeS) datagramm(s, get16(p), get32(p + 2), get16(p + 6), p + 8, n - 8);
                 break;
             case M_SCONNECT:
@@ -380,7 +476,7 @@ namespace
                 const uint32_t sid = get32(p);
                 auto st = stroeme.find(sid);
                 if (st == stroeme.end() || (st->second.a != s.fd && st->second.b != s.fd)) break;
-                if (!rateOk(s, n)) { trennen(s.fd, "Paketflut"); return; }
+                if (!rateOk(s, n)) { trennen(s.fd, "packet flood"); return; }
                 const int anderer = st->second.a == s.fd ? st->second.b : st->second.a;
                 auto o = spieler.find(anderer);
                 if (o != spieler.end() && (typ == M_SCLOSE || (s.pakete <= kMaxPaketeJeS && s.bytes <= kMaxBytesJeS)))
@@ -400,7 +496,37 @@ namespace
                 break;
             }
             case M_KEEPALIVE:
+                opSpeichern(false);
                 break;
+            case M_OPPROFIL:
+            {
+                if (n < 32) break;
+                const std::string id = hexAus(p, 16), sl = hexAus(p + 16, 16);
+                auto it = profile.find(id);
+                if (it == profile.end()) { Profil neu; neu.schluessel = sl; neu.name = s.name; it = profile.emplace(id, neu).first; opGeaendert = true; logf("New Online+ profile for %s", s.name.c_str()); }
+                else if (!gleich(it->second.schluessel, sl)) { logf("Online+ profile: wrong key (%s)", s.name.c_str()); break; }
+                s.profil = id;
+                std::string r;
+                const uint64_t xp = uint64_t(std::max<long long>(0, it->second.st.xp));
+                put32(r, uint32_t(xp)); put32(r, uint32_t(xp >> 32));
+                put32(r, uint32_t(std::max<long long>(0, it->second.st.kills))); put32(r, uint32_t(std::max<long long>(0, it->second.st.hits)));
+                senden(s, M_OPPROFIL, r);
+                break;
+            }
+            case M_OPSTAT:
+            {
+                if (n < 8) break;
+                // plausibility limits per report (sent every 5 s): at most 120 hits and 25 kills
+                const long long h = std::min<uint32_t>(get32(p), 120u), k = std::min<uint32_t>(get32(p + 4), 25u);
+                std::string key = s.name; for (char &ch : key) if (ch == '\t' || ch == '\n' || ch == '\r') ch = ' ';
+                auto pr = s.profil.empty() ? profile.end() : profile.find(s.profil);
+                if (pr != profile.end()) pr->second.name = key;
+                OpStat &o = pr != profile.end() ? pr->second.st : opStats[key];
+                o.hits += h; o.kills += k; o.xp += h * 10 + k * 100;
+                opGeaendert = true;
+                opSpeichern(false);
+                break;
+            }
             default:
                 break;
             }
@@ -415,9 +541,36 @@ namespace
                 socklen_t vl = sizeof von;
                 const int n = int(recvfrom(udp, reinterpret_cast<char *>(b), sizeof b, 0, reinterpret_cast<sockaddr *>(&von), &vl));
                 if (n < 0) return;
-                if (n == 8 && std::memcmp(b, "T2IN", 4) == 0) // Serverliste: Abfrage ohne Anmeldung
+                if (n == 8 && std::memcmp(b, "T2IP", 4) == 0) // Online+ top list (launcher)
                 {
-                    // Reflexionsschutz: die Antwort ist groesser als die Anfrage, also Abfragen je Sekunde begrenzen
+                    const std::time_t jetzt = std::time(nullptr);
+                    if (abfrageSek != jetzt) { abfrageSek = jetzt; abfragen = 0; }
+                    if (++abfragen > kMaxAbfragenJeS) continue;
+                    std::string r("T2IP", 4);
+                    r.append(reinterpret_cast<const char *>(b + 4), 4);
+                    r += opTop().substr(0, 900);
+                    sendto(udp, r.data(), int(r.size()), 0, reinterpret_cast<sockaddr *>(&von), vl);
+                    continue;
+                }
+                if (n == 8 && std::memcmp(b, "T2LB", 4) == 0) // co-op lobby list for the launcher: "session\thost\tplayers\n"
+                {
+                    const std::time_t jetzt = std::time(nullptr);
+                    if (abfrageSek != jetzt) { abfrageSek = jetzt; abfragen = 0; }
+                    if (++abfragen > kMaxAbfragenJeS) continue;
+                    std::string r("T2LB", 4);
+                    r.append(reinterpret_cast<const char *>(b + 4), 4);
+                    for (auto it = lobbys.begin(); it != lobbys.end();)
+                    {
+                        if (jetzt - it->second.zuletzt > 5) { it = lobbys.erase(it); continue; }
+                        if (r.size() < 1100) r += std::to_string(it->first) + "\t" + it->second.host.substr(0, 20) + "\t" + std::to_string(it->second.spieler) + "\n";
+                        ++it;
+                    }
+                    sendto(udp, r.data(), int(r.size()), 0, reinterpret_cast<sockaddr *>(&von), vl);
+                    continue;
+                }
+                if (n == 8 && std::memcmp(b, "T2IN", 4) == 0) // server list: query without login
+                {
+                    // reflection protection: the reply is larger than the request, so limit queries per second
                     const std::time_t jetzt = std::time(nullptr);
                     if (abfrageSek != jetzt) { abfrageSek = jetzt; abfragen = 0; }
                     if (++abfragen > kMaxAbfragenJeS) continue;
@@ -434,7 +587,7 @@ namespace
                     continue;
                 }
                 if (n < 12) continue;
-                // u32 token, u32 vip, u16 srcport, u32 dstvip, u16 dstport, data  (dstvip 0 = nur Anmeldung)
+                // u32 token, u32 vip, u16 srcport, u32 dstvip, u16 dstport, data  (dstvip 0 = login only)
                 const uint32_t token = get32(b), vip = get32(b + 4);
                 auto z = nachVip.find(vip);
                 if (z == nachVip.end()) continue;
@@ -454,14 +607,14 @@ namespace
                 }
                 const uint32_t dstvip = get32(b + 10);
                 if (dstvip == 0) continue;
-                if (!rateOk(s, size_t(n))) { trennen(s.fd, "Paketflut"); continue; }
+                if (!rateOk(s, size_t(n))) { trennen(s.fd, "packet flood"); continue; }
                 if (s.pakete <= kMaxPaketeJeS && s.bytes <= kMaxBytesJeS) datagramm(s, get16(b + 8), dstvip, get16(b + 14), b + 16, size_t(n) - 16);
             }
         }
 
         bool starten()
         {
-            // IPv6 mit IPv4-Abbildung (ein Socket fuer beide); ohne IPv6 im System reines IPv4
+            // IPv6 with IPv4 mapping (one socket for both); plain IPv4 if the system has no IPv6
             for (int v6 = 1; v6 >= 0; --v6)
             {
                 sockaddr_storage a{};
@@ -520,7 +673,7 @@ namespace
                 if (s.adresse.rfind("::ffff:", 0) == 0) s.adresse = s.adresse.substr(7);
                 if (int(spieler.size()) >= kMaxOffen || verbindungenVon(s.adresse) >= kMaxJeIp)
                 {
-                    netzSchliessen(fd); // ohne Antwort: Verbindungsflut / zu viele von einer Adresse
+                    netzSchliessen(fd); // no reply: connection flood / too many from one address
                     continue;
                 }
                 spieler[fd] = s;
@@ -529,8 +682,8 @@ namespace
 
         void lauf()
         {
-            logf("TS2-Server \"%s\" laeuft auf Port %u (TCP+UDP), max. %d Spieler%s", name.c_str(), port, max,
-                 passwort.empty() ? "" : ", mit Passwort");
+            logf("TS2 server \"%s\" running on port %u (TCP+UDP), max. %d players%s", name.c_str(), port, max,
+                 passwort.empty() ? "" : ", with password");
             std::time_t letzterCheck = std::time(nullptr);
             while (!g_ende)
             {
@@ -549,18 +702,18 @@ namespace
                     auto it = spieler.find(int(pf[i].fd));
                     if (it == spieler.end()) continue;
                     Spieler &s = it->second;
-                    if (pf[i].revents & (POLLERR | POLLHUP | POLLNVAL)) { weg.push_back({s.fd, "Verbindung getrennt"}); continue; }
+                    if (pf[i].revents & (POLLERR | POLLHUP | POLLNVAL)) { weg.push_back({s.fd, "connection closed"}); continue; }
                     if (pf[i].revents & POLLIN)
                     {
                         char b[16384];
                         const int n = int(recv(s.fd, b, sizeof b, 0));
-                        if (n <= 0) { weg.push_back({s.fd, "Verbindung getrennt"}); continue; }
+                        if (n <= 0) { weg.push_back({s.fd, "connection closed"}); continue; }
                         s.ein.append(b, size_t(n));
                         size_t pos = 0;
                         while (s.ein.size() - pos >= 5)
                         {
                             const uint32_t len = get32(reinterpret_cast<const uint8_t *>(s.ein.data() + pos));
-                            if (len == 0 || len > (1u << 20)) { weg.push_back({s.fd, "ungueltige Daten"}); break; }
+                            if (len == 0 || len > (1u << 20)) { weg.push_back({s.fd, "invalid data"}); break; }
                             if (s.ein.size() - pos < 4 + len) break;
                             const uint8_t *m = reinterpret_cast<const uint8_t *>(s.ein.data() + pos + 4);
                             const int fd = s.fd;
@@ -589,10 +742,10 @@ namespace
                     std::vector<int> alt;
                     for (auto &kv : spieler)
                         if (jetzt - kv.second.zuletzt > (kv.second.angemeldet ? 30 : 10)) alt.push_back(kv.first);
-                    for (int fd : alt) trennen(fd, "Zeitueberschreitung");
+                    for (int fd : alt) trennen(fd, "timed out");
                 }
             }
-            logf("Server beendet");
+            logf("Server stopped");
         }
     };
 }
@@ -609,12 +762,14 @@ int main(int argc, char **argv)
         else if (a == "--motd") srv.motd = wert();
         else if (a == "--max") srv.max = std::max(2, std::atoi(wert().c_str()));
         else if (a == "--password") srv.passwort = wert();
+        else if (a == "--stats") srv.statsDatei = wert();
         else
         {
-            std::printf("TimeSplitters 2 Native - Online-Server\n\n"
-                        "  %s [--port 27713] [--name \"Mein Server\"] [--max 16] [--motd \"Text\"] [--password geheim]\n\n"
-                        "Port fuer TCP und UDP freigeben (Router/Firewall). Spieler tragen im Spiel (ESC-Menue > Online)\n"
-                        "die Adresse dieses Rechners ein.\n",
+            std::printf("TimeSplitters 2 Native - online server\n\n"
+                        "  %s [--port 27713] [--name \"My Server\"] [--max 16] [--motd \"Text\"] [--password secret] [--stats file]\n\n"
+                        "Online+: the players' XP/kills are stored in onlineplus_stats.txt (or --stats).\n"
+                        "Open the port for TCP and UDP (router/firewall). Players enter this computer's address\n"
+                        "in the game (ESC menu > Online).\n",
                         argv[0]);
             return a == "--help" || a == "-h" ? 0 : 1;
         }
@@ -624,11 +779,14 @@ int main(int argc, char **argv)
     std::signal(SIGTERM, beenden);
 #ifdef _WIN32
     WSADATA wsa;
-    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) { std::fprintf(stderr, "Winsock nicht verfuegbar\n"); return 1; }
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) { std::fprintf(stderr, "Winsock not available\n"); return 1; }
 #else
     std::signal(SIGPIPE, SIG_IGN);
 #endif
+    srv.opLaden();
+    srv.profileLaden();
     if (!srv.starten()) return 1;
     srv.lauf();
+    srv.opSpeichern(true);
     return 0;
 }
