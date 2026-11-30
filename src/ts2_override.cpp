@@ -3007,6 +3007,16 @@ static std::atomic<int> g_ts2FovWunsch{60};
                 static const int envRuhig = [] { const char *e = std::getenv("TS2_RUHIG"); return (e && *e == '1') ? 1 : 0; }();
                 static int ruhig = 0; if ((tick & 31u) == 0u) ruhig = ::ps2xGsBridgeOption(45, envRuhig);
                 const bool an = ruhig != 0 && ego;
+                {
+                    static const std::pair<uint64_t, uint64_t> pd = [] { const char *e = std::getenv("TS2_PBDUMP"); unsigned long long x = 0, y = 0; if (e) std::sscanf(e, "%llu-%llu", &x, &y); return std::make_pair(uint64_t(x), uint64_t(y)); }();
+                    if (pd.second && tick >= pd.first && tick <= pd.second && (tick & 1u) == 0u)
+                    {
+                        static FILE *fd = std::fopen("/tmp/ts2_pbdump.bin", "wb");
+                        const uint32_t q0 = pb & PS2_RAM_MASK; uint32_t cm = 0; std::memcpy(&cm, r + 0x0059DB7Cu, 4); cm &= PS2_RAM_MASK;
+                        if (fd && q0 >= 0x100000u && q0 + 0x1000u < PS2_RAM_SIZE && cm >= 0x100000u && cm + 0x800u < PS2_RAM_SIZE)
+                        { const uint32_t hdr[4] = {uint32_t(tick), q0, cm, 0u}; std::fwrite(hdr, 4, 4, fd); std::fwrite(r + q0, 1, 0x1000, fd); std::fwrite(r + cm, 1, 0x800, fd); std::fflush(fd); }
+                    }
+                }
                 g_ts2RuhigZiel.store(an, std::memory_order_relaxed);
                 const uint32_t q = pb & PS2_RAM_MASK;
                 if (an && q >= 0x100000u && q + 0x8C0u < PS2_RAM_SIZE) { const float null = 0.f; std::memcpy(const_cast<uint8_t *>(r) + q + 0x8B8u, &null, 4); std::memcpy(const_cast<uint8_t *>(r) + q + 0x8BCu, &null, 4); }
@@ -5200,6 +5210,19 @@ namespace
                     }
                     s_waffe(r, c, rt);
                     if (gesetzt) { std::memcpy(r + m, &alt0, 4); std::memcpy(r + m + 0x14, &alt5, 4); }
+                });
+        }
+
+        {
+            static PS2Runtime::RecompiledFunction s_bob = runtime.lookupFunction(0x002BADE0u);
+            static const bool bobFixAn = [] { const char *e = std::getenv("TS2_BOB_FIX"); return !(e && *e == '0'); }();
+            if (s_bob && bobFixAn)
+                runtime.registerFunction(0x002BADE0u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
+                    s_bob(r, c, rt);
+                    if (!g_ts2RuhigZiel.load(std::memory_order_relaxed)) return;
+                    uint32_t sp = 0; std::memcpy(&sp, r + ts2G(0x25E0u), 4); sp &= PS2_RAM_MASK;
+                    if (sp < 0x100000u || sp + 0x190u > PS2_RAM_SIZE) return;
+                    const float null = 0.f; std::memcpy(r + sp + 0x188u, &null, 4); std::memcpy(r + sp + 0x18Cu, &null, 4);
                 });
         }
         static int s_ts2ImGlow = 0;

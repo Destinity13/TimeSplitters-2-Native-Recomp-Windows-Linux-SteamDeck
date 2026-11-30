@@ -5,6 +5,12 @@
 Every runtime build gets a number (`pcNNN`). Only builds that changed something visible are listed; the bug details
 are in [FINDINGS](FINDINGS.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md).
 
+## 30 November 2026: 1.4.5.1 Hotfix: steady crosshair holds still
+
+| Area | What changed | Checked |
+|---|---|---|
+| **Steady crosshair** (#46, #35) | also stops the view and weapon bob: the outputs of the bob function 0x2BADE0 (+0x188 up/down, +0x18C sideways) are held at 0 while it is on (`TS2_BOB_FIX=0` = off) | Siberia, 5 s standing still: camera height range 0.62 without, 0.0000 with steady crosshair |
+
 ## 30 November 2026: 1.4.5 Hotfix: lights, mouse aiming and lobbies
 
 | Area | What changed | Checked |

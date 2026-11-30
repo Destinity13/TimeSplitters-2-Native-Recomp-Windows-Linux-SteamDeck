@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-11-30T23:15:00Z",
+    "title": "Crystal Cut 1.4.5.1 Hotfix: steady crosshair now really holds still",
+    "tag": "Hotfix",
+    "body": "**Small hotfix**\n- **Steady crosshair** now also stops the weapon and view bob while standing still (#46)\n- Works with mouse and every controller setup, off stays like the original\nPress Update. Your saves are kept.",
+    "url": "https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/blob/main/news/2026-11-30-patch-notes-1-4-5-1.md"
+  },
+  {
     "date": "2026-11-30T22:30:00Z",
     "title": "Crystal Cut 1.4.5 Hotfix: lights, mouse aiming and lobbies",
     "tag": "Hotfix",

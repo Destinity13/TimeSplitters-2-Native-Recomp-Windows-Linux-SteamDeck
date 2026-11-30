@@ -39,7 +39,7 @@ And light enough for old laptops and handhelds.**
 <!-- news:end -->
 
 > [!IMPORTANT]
-> **Current version: Crystal Cut 1.4.5 (Hotfix).** [Patch notes](news/2026-11-30-patch-notes-1-4-5.md) · [▶ Trailer](https://www.youtube.com/watch?v=yokI0wn3hA0) · [Step by step guide](docs/GUIDE.md)
+> **Current version: Crystal Cut 1.4.5.1 (Hotfix).** [Patch notes](news/2026-11-30-patch-notes-1-4-5-1.md) · [▶ Trailer](https://www.youtube.com/watch?v=yokI0wn3hA0) · [Step by step guide](docs/GUIDE.md)
 > On 1.3.1 or newer: start the launcher and press **Update**. Saves and settings are kept, the game is set up again by itself.
 > On 1.2 or older: extract the new version into a new folder and set it up once with your disc. Copy your old `savedata` folder over to keep your saves.
 
