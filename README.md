@@ -6,7 +6,7 @@
 
 **The PS2 classic, recompiled into a real PC game. No emulator.<br>
 Windows, Linux and Steam Deck. USA and PAL disc. Cut content restored from your own disc.<br>
-Online for the first time ever: lobbies, a server browser and Story co-op for up to 4 PCs.<br>
+Now online: lobbies, a server browser and Story co-op for up to 4 PCs.<br>
 And light enough for old laptops and handhelds.**
 
 [![Download](https://img.shields.io/github/v/release/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck?style=for-the-badge&label=download&color=2ea44f)](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/latest)
@@ -141,7 +141,7 @@ You are never alone with a terminal. The launcher sets the game up from your dis
 
 **Then:** the PS2 version had a LAN mode for the network adapter. Online play was cut before release, so you needed
 the adapter, a second console and a second TV in the same room.<br>
-**Now:** **Online+** takes TimeSplitters 2 online, for the first time ever. Everything happens inside the game, in the
+**Now:** **Online+** takes our port online. Everything happens inside the game, in the
 game's own menus and fonts. No overlay, no extra window, no account.
 
 | | |
