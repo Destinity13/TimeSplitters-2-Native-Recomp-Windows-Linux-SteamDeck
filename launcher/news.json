@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-11-30T22:30:00Z",
+    "title": "Crystal Cut 1.4.5 Hotfix: lights, mouse aiming and lobbies",
+    "tag": "Hotfix",
+    "body": "**Second hotfix today**\n- **Lights no longer shine through walls** (#45)\n- **Smooth mouse aiming** again with a controller or Steam Input active\n- **Steady crosshair** works with every controller setup (#46)\n- **New lobbies start as Deathmatch** (#47)\n- **Online matches** start reliably on slower PCs and the Steam Deck\nPress Update. The game is set up again by itself, your saves are kept.",
+    "url": "https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/blob/main/news/2026-11-30-patch-notes-1-4-5.md"
+  },
+  {
     "date": "2026-11-30T18:00:00Z",
     "title": "Crystal Cut 1.4.4 Hotfix: controller aiming, scopes, Steam Deck launcher and PAL speed",
     "tag": "Hotfix",

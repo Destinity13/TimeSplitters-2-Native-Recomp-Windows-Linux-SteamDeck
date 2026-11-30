@@ -29,8 +29,8 @@ And light enough for old laptops and handhelds.**
 
 <table>
 <tr>
+<td width="50%" valign="top"><a href="news/2026-11-30-patch-notes-1-4-5.md"><img src="news/img/lights-1-4-5.jpg" width="100%" alt=""></a><br><sub>2026-11-30 · Hotfix</sub><br><b><a href="news/2026-11-30-patch-notes-1-4-5.md">Crystal Cut 1.4.5 Hotfix: lights, mouse aiming and lobbies</a></b><br><sub>Lights no longer shine through walls, smooth mouse aiming with a controller plugged in, steady crosshair for every setup, lobbies start as Deathmatch.</sub></td>
 <td width="50%" valign="top"><a href="news/2026-11-30-patch-notes-1-4-4.md"><img src="news/img/scope-1-4-4.jpg" width="100%" alt=""></a><br><sub>2026-11-30 · Hotfix</sub><br><b><a href="news/2026-11-30-patch-notes-1-4-4.md">Crystal Cut 1.4.4 Hotfix: controller aiming, scopes, Steam Deck launcher and PAL speed</a></b><br><sub>Modern controller aiming works again, scopes pan and aim diagonally with a gamepad, the launcher is rebuilt for controllers, and the PAL disc gets the speed boost too.</sub></td>
-<td width="50%" valign="top"><a href="news/2026-11-30-patch-notes-1-4-3.md"><img src="news/img/online-hero.jpg" width="100%" alt=""></a><br><sub>2026-11-30 · Release</sub><br><b><a href="news/2026-11-30-patch-notes-1-4-3.md">Crystal Cut 1.4.3: TimeSplitters 2 goes online, and runs on weak PCs too</a></b><br><sub>Online lobbies, server browser, Story co-op for up to 4 PCs, a free gateway we sponsor, and the biggest performance update so far.</sub></td>
 
 </tr>
 </table>
@@ -39,7 +39,7 @@ And light enough for old laptops and handhelds.**
 <!-- news:end -->
 
 > [!IMPORTANT]
-> **Current version: Crystal Cut 1.4.4 (Hotfix).** [Patch notes](news/2026-11-30-patch-notes-1-4-4.md) · [▶ Trailer](https://www.youtube.com/watch?v=yokI0wn3hA0) · [Step by step guide](docs/GUIDE.md)
+> **Current version: Crystal Cut 1.4.5 (Hotfix).** [Patch notes](news/2026-11-30-patch-notes-1-4-5.md) · [▶ Trailer](https://www.youtube.com/watch?v=yokI0wn3hA0) · [Step by step guide](docs/GUIDE.md)
 > On 1.3.1 or newer: start the launcher and press **Update**. Saves and settings are kept, the game is set up again by itself.
 > On 1.2 or older: extract the new version into a new folder and set it up once with your disc. Copy your old `savedata` folder over to keep your saves.
 

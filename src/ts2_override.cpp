@@ -2813,14 +2813,19 @@ static std::atomic<int> g_ts2FovWunsch{60};
             {
                 static const bool vorrangAn = [] { const char *e = std::getenv("TS2_PAD_VORRANG"); return !(e && *e == '0'); }();
                 static uint64_t mausEcht = 0, padStick = 0;
-                if (std::abs(dx) + std::abs(dy) >= 3) mausEcht = tick;
+
+                {
+                    static int sx16[16] = {}, sy16[16] = {}; static int sumX = 0, sumY = 0; const int i16 = int(tick & 15u);
+                    sumX += dx - sx16[i16]; sumY += dy - sy16[i16]; sx16[i16] = dx; sy16[i16] = dy;
+                    if (std::abs(dx) + std::abs(dy) >= 3 || std::abs(sumX) + std::abs(sumY) >= 3) mausEcht = tick;
+                }
                 if (modern != 0 && !g_skriptPadDa)
                 {
                     const unsigned a = g_ps2xPadAchsenRoh.load(std::memory_order_relaxed);
                     const int sx = static_cast<int>((a >> 16) & 0xFFu) - 128, sy = static_cast<int>((a >> 24) & 0xFFu) - 128;
-                    if (sx * sx + sy * sy > 30 * 30) padStick = tick;
+                    if (sx * sx + sy * sy > 40 * 40) padStick = tick;
                 }
-                if (vorrangAn && modern != 0 && gefangen && padStick > mausEcht && tick - mausEcht > 30u)
+                if (vorrangAn && modern != 0 && gefangen && padStick > mausEcht && tick - padStick < 3u && tick - mausEcht > 30u)
                 {
                     static uint64_t logAb = 0; if (tick >= logAb) { logAb = tick + 600u; std::fprintf(stderr, "[maus] modern pad: right stick in use, mouse only jitters - pad aims\n"); }
                     gefangen = false; dx = dy = 0;
@@ -3001,7 +3006,7 @@ static std::atomic<int> g_ts2FovWunsch{60};
             {
                 static const int envRuhig = [] { const char *e = std::getenv("TS2_RUHIG"); return (e && *e == '1') ? 1 : 0; }();
                 static int ruhig = 0; if ((tick & 31u) == 0u) ruhig = ::ps2xGsBridgeOption(45, envRuhig);
-                const bool an = ruhig != 0 && ego && (gefangen || padZiel);
+                const bool an = ruhig != 0 && ego;
                 g_ts2RuhigZiel.store(an, std::memory_order_relaxed);
                 const uint32_t q = pb & PS2_RAM_MASK;
                 if (an && q >= 0x100000u && q + 0x8C0u < PS2_RAM_SIZE) { const float null = 0.f; std::memcpy(const_cast<uint8_t *>(r) + q + 0x8B8u, &null, 4); std::memcpy(const_cast<uint8_t *>(r) + q + 0x8BCu, &null, 4); }
@@ -4794,10 +4799,12 @@ namespace ts2botmatch
     }
 
     std::mutex g_neuM; std::vector<Schritt> g_neuPlan; std::atomic<bool> g_neuDa{false};
-    void planStarten(std::vector<Schritt> p)
+
+    std::atomic<bool> g_planOnline{false};
+    void planStarten(std::vector<Schritt> p, bool online = false)
     {
         { std::lock_guard<std::mutex> l(g_neuM); g_neuPlan = std::move(p); }
-        g_planWeiter.store(false); g_neuDa.store(true); aktiv = true;
+        g_planOnline.store(online); g_planWeiter.store(false); g_neuDa.store(true); aktiv = true;
     }
     void tick(const uint8_t *r, uint64_t t)
     {
@@ -4837,9 +4844,10 @@ namespace ts2botmatch
 
             const bool pollt = pos < plan.size() && (std::string(plan[pos].taste) == "wait" || std::string(plan[pos].taste) == "sel" || std::string(plan[pos].taste) == "home" || std::string(plan[pos].taste) == "dx" || std::string(plan[pos].taste) == "sx" || std::string(plan[pos].taste) == "netz");
             const size_t ix = (!pollt && t < naechster && pos > 0) ? pos - 1 : pos;
-            if (turboAn && aktiv && r && ts2fig::ladeAb.load() != 0 && ix < plan.size())
+            if (turboAn && aktiv && r && !g_planOnline.load() && ts2fig::ladeAb.load() != 0 && ix < plan.size())
             { const Schritt &s0 = plan[ix]; const std::string k = s0.taste; turbo = k != "wait" && k != "" && s0.warten <= 300u && !(k == "sx" && s0.text.rfind("=w", 0) == 0); }
-            turbo = turbo || g_koopTurbo.load(std::memory_order_relaxed);
+            static const bool koopTurboAn = [] { const char *e = std::getenv("TS2_KOOP_TURBO"); return e && *e == '1'; }();
+            turbo = turbo || (koopTurboAn && g_koopTurbo.load(std::memory_order_relaxed));
             if (g_ps2xAutoTurbo.load(std::memory_order_relaxed) != turbo) { g_ps2xAutoTurbo.store(turbo, std::memory_order_relaxed); static int n = 0; if (n++ < 40) std::fprintf(stderr, "[Online+] plan turbo %s (step %zu)\n", turbo ? "on" : "off", pos); }
         }
         if (r) { static const bool nl = std::getenv("TS2_NETZLOG") != nullptr; static uint32_t alt = 0xFFFFFFFFu;
@@ -8840,7 +8848,7 @@ namespace ts2lobby
                         if (!std::getenv("TS2_LADE_AUS")) ts2fig::ladeAb.store(g_ps2xInputTick.load(std::memory_order_relaxed) + 1u);
 
                         pl.push_back(S{"x", 120, ""}); pl.push_back(S{"x", 120, ""}); pl.push_back(S{"x", 120, ""}); pl.push_back(S{"sig", 0, "2"});
-                        ts2botmatch::planStarten(pl);
+                        ts2botmatch::planStarten(pl, true);
                     }
                     else { s_zustand = 4; s_startAb = jetzt + 3000; s_status = "Starting online co-op"; }
                 }
@@ -8882,6 +8890,7 @@ namespace ts2lobby
         {
             s_istHost = true; s_session = [] { std::random_device rd; uint32_t v = 0; while (v == 0) v = (uint32_t(rd()) ^ (uint32_t(rd()) << 1)) % 1000000000u; return v; }(); s_hostVip = tn.vip; s_mitglieder.clear(); s_chat.clear();
             Mitglied m; m.vip = tn.vip; m.name = meinName(); m.bereit = true; m.ping = 0; m.level = ::ps2xGsBridgeOption(24, 0); m.figur = s_figur; s_mitglieder.push_back(m);
+            s_modus = 2; s_karte = 0;
             s_zustand = 3; s_status = "Lobby open, waiting for player 2"; chatDazu("*", "Lobby created"); optStandard(); s_optSeite = 0; s_gesperrt.clear();
             std::fprintf(stderr, "[lobby] lobby created\n");
         }
@@ -9013,7 +9022,7 @@ namespace ts2lobby
                 ts2fig::matchId.store(ts2fig::id(s_figur));
                 if (!std::getenv("TS2_LADE_AUS")) ts2fig::ladeAb.store(g_ps2xInputTick.load(std::memory_order_relaxed) + 1u);
                 for (const S &x : {S{"x", 120, ""}, S{"x", 120, ""}, S{"x", 150, ""}, S{"sig", 0, "1"}, S{"wait", 0, ""}, S{"", 120, ""}, S{"start", 120, ""}, S{"x", 120, ""}, S{"start", 120, ""}}) plan.push_back(x);
-                ts2botmatch::planStarten(plan);
+                ts2botmatch::planStarten(plan, true);
             }
         }
     }
@@ -9128,7 +9137,7 @@ namespace ts2lobby
                     else if (zz == 0 && schritt == 0) { befehl("connect"); schritt = 1; if (std::getenv("TS2_LOBBY_ZEIGEN")) s_sichtbar.store(true);
                         if (const char *fg = std::getenv("TS2_LOBBY_TEST_FIGUR")) { std::lock_guard<std::mutex> l(s_m); s_figur = std::clamp(std::atoi(fg), 0, kFigurenN - 1); } }
                     else if (zz == 2 && tst == "host" && schritt == 1) { befehl("create"); schritt = 2;
-                        if (const char *mm = std::getenv("TS2_LOBBY_TEST_MODE")) for (int k = std::atoi(mm); k > 0; --k) befehl("mode");
+                        if (const char *mm = std::getenv("TS2_LOBBY_TEST_MODE")) { const int ziel = std::atoi(mm); for (int k = 0; k < 16; ++k) { int jetzt; { std::lock_guard<std::mutex> l(s_m); jetzt = s_modus; } if (jetzt == ziel) break; befehl("mode"); } }
                         if (const char *oo = std::getenv("TS2_LOBBY_TEST_OPT")) { std::lock_guard<std::mutex> l(s_m); for (const char *c = oo; c && *c;) { const int id = std::atoi(c); const char *g = std::strchr(c, '='); if (!g) break; if (id >= 0 && id < 32 && s_opt[id] >= 0) s_opt[id] = std::atoi(g + 1); c = std::strchr(g, ','); if (c) ++c; } }
                         if (std::getenv("TS2_LOBBY_TEST_OPTSEITE")) befehl("optseite"); }
                     else if (zz == 2 && tst == "guest" && schritt == 1 && erste) { befehl("join " + std::to_string(erste)); schritt = 2; }

@@ -11,7 +11,7 @@ fast machine. Paced to 60 FPS the whole game uses about 0.37 CPU cores. What mat
 
 | Change | Why | Effect |
 |---|---|---|
-| **No GPU readback every frame** (`HWDownloadMode=2`) | TS2 reads the 512x448 frame back from the GS every frame; with hardware rendering that was a full GPU to CPU copy and a stall, about 0.86 times per frame | 0 readbacks, screenshots identical |
+| **GPU readback** (`HWDownloadMode=0` again since 1.4.5) | TS2 copies the 512x448 frame back from the GS about 0.86 times per frame. 1.4.3 switched that off for speed, but the game uses the copy to test if lamps are hidden behind walls (#45), so it is on again | lamps hidden correctly |
 | **Auto resolution** | Auto picked 4x on 1080p and only stepped down slowly, starting high again every time | starts lower (2x on the Deck), steps down faster, remembers the step |
 | **Weak PC preset** | one switch for everything that costs GPU time | |
 | **PGO for the player build** | the setup compiles the game on the player's PC with the shipped zig clang 22; the profile comes from an instrumented LLVM 22 build run through story, sniper and deathmatch | 231 to 236 FPS without, 261 to 262 FPS with the profile: about **+12 %** (story route, 2 cores, unpaced, 3 runs each). USA disc; the PAL code has other function names and gets its own profile next |

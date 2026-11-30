@@ -5,6 +5,16 @@
 Every runtime build gets a number (`pcNNN`). Only builds that changed something visible are listed; the bug details
 are in [FINDINGS](FINDINGS.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md).
 
+## 30 November 2026: 1.4.5 Hotfix: lights, mouse aiming and lobbies
+
+| Area | What changed | Checked |
+|---|---|---|
+| **GPU readbacks** (#45, #42) | back on (`HWDownloadMode=0`, as up to 1.4.2): TS2 tests lamp occlusion through the copied back frame, without it lamps and sparks shone through walls | Siberia route, same spots with both settings: the lamp behind the pillar is hidden again |
+| **Mouse priority** (1.4.4) | slow mouse aiming (1 to 2 counts per frame) is no longer taken for sensor jitter: the counts of the last 16 frames are summed, jitter cancels out; the pad only takes over while its stick is moving | regression suite |
+| **Steady crosshair** (#46) | works with the classic controller setup too | regression suite |
+| **Online lobby** (#47) | a new lobby starts as Deathmatch | |
+| **Online match setup** | runs at normal speed on every PC (no fast forward), so slower guests reach the match | host plus a guest on 2 cores |
+
 ## 30 November 2026: 1.4.4 Hotfix: controller aiming and scopes
 
 | Area | What changed | Checked |
