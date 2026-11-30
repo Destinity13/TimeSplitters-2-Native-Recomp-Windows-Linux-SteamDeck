@@ -1494,7 +1494,7 @@ namespace ps2xmenu
 			{"Gamepad", "Gamepad"}, {"Rumble", "Vibration"}, {"Rumble strength", "Vibrationsstaerke"},
 			{"Any modern gamepad is detected automatically (Xbox, PlayStation, Switch, Deck).", "Jedes moderne Gamepad wird automatisch erkannt (Xbox, PlayStation, Switch, Deck)."},
 			{"Mouse", "Maus"}, {"Mouse aiming", "Maus-Zielen"}, {"Mouse and gamepad together", "Maus und Gamepad zusammen"}, {"The gamepad (right stick, gyro) no longer releases the mouse. Both can aim at the same time.", "Das Gamepad (rechter Stick, Gyro) gibt die Maus nicht mehr frei. Beide können gleichzeitig zielen."}, {"Sensitivity", "Empfindlichkeit"}, {"Zoom sensitivity", "Zoom-Empfindlichkeit"},
-			{"Invert vertical", "Oben/unten vertauscht"}, {"Field of view", "Sichtfeld"}, {"60 = original. Aiming and scopes keep the zoom of the weapon.", "60 = Original. Zielen und Zielfernrohr behalten den Zoom der Waffe."}, {"Field of view: 60 (original). The slider comes back in a later update.", "Sichtfeld: 60 (Original). Der Regler kommt in einem spaeteren Update zurueck."}, {"Infinite health", "Unendlich Leben"}, {"Infinite armor", "Unendlich Ruestung"}, {"Infinite ammo", "Unendlich Munition"}, {"Cheats for single player and split screen. Off in Online+ and in online matches.", "Cheats fuer Einzelspieler und Splitscreen. Aus in Online+ und in Online-Partien."}, {"Auto-aim (pulls the aim to enemies, like on the PS2)", "Zielhilfe (zieht das Ziel zu Gegnern, wie auf der PS2)"}, {"Always hold aim mode (original crosshair, slower walking)", "Zielmodus immer halten (Original-Fadenkreuz, langsameres Laufen)"}, {"Crosshair", "Fadenkreuz"}, {"Sniper scope", "Zielfernrohr"}, {"Impact effects (Online+)", "Treffer-Effekte (Online+)"}, {"Extra feedback on top of the original game. Off = the game exactly as on the PS2.", "Zusaetzliches Feedback zum Originalspiel. Aus = das Spiel genau wie auf der PS2."}, {"Hit and kill markers", "Treffer- und Kill-Marker"}, {"Play online", "Online spielen"}, {"Open server browser", "Serverbrowser oeffnen"}, {"Join a server, then pick Network Game in the game.", "Server beitreten, dann im Spiel Netzwerkspiel waehlen."}, {"Online play is not available in this start mode.", "Online-Spiel ist in diesem Startmodus nicht verfuegbar."}, {"Effects", "Effekte"}, {"BOT MATCH", "BOT-MATCH"}, {"* = has to be unlocked in the game first (Arcade League / Challenge).", "* = muss erst im Spiel freigeschaltet werden (Arcade-Liga / Challenge)."}, {"Mode", "Modus"}, {"Map", "Karte"}, {"START BOT MATCH", "BOT-MATCH STARTEN"}, {"Jump straight into a match against bots. Pick a mode and a map, the game sets everything up for you.", "Direkt in ein Match gegen Bots. Modus und Karte waehlen, das Spiel stellt alles fuer dich ein."}, {"Don't touch the controller for a few seconds while the menus run.", "Ein paar Sekunden nichts druecken, waehrend die Menues durchlaufen."}, {"Opponents", "Gegner"}, {"Next rank:", "Naechster Rang:"}, {"Recoil punch when firing", "Rueckstoss beim Schiessen"}, {"Multi-kill and streak announcer", "Ansager fuer Multikills und Serien"}, {"Red screen edge when hit", "Roter Bildschirmrand bei Treffern"}, {"PLAY ONLINE", "ONLINE SPIELEN"}, {"PROFILE & STATS", "PROFIL & STATS"}, {"SETTINGS", "EINSTELLUNGEN"}, {"Total XP", "XP gesamt"}, {"XP to next level", "XP bis zum naechsten Level"}, {"  Back to main menu  ", "  Zurueck zum Hauptmenue  "}, {"All other settings: F1 during the game.", "Alle weiteren Einstellungen: F1 im Spiel."}, {"TimeSplitters 2 Online+ - online play, progression and extra impact.", "TimeSplitters 2 Online+ - Online-Spiel, Fortschritt und mehr Wucht."}, {"Hit and kill sounds", "Treffer- und Kill-Sound"}, {"Progress", "Fortschritt"}, {"Kills", "Abschuesse"}, {"Hits", "Treffer"}, {"Hit +10 XP, kill +100 XP. Saved locally; online servers will track it later.", "Treffer +10 XP, Abschuss +100 XP. Lokal gespeichert; Online-Server zaehlen spaeter mit."}, {"Camera kick when hit", "Kamerastoss bei Treffern"}, {"Look up/down limit", "Blick hoch/runter bis"},
+			{"Invert vertical", "Oben/unten vertauscht"}, {"Weak PC", "Schwacher PC"}, {"Original resolution without extra filters: for older PCs, laptops and onboard graphics.", "Originalauflösung ohne Zusatzfilter: für ältere PCs, Laptops und Onboard-Grafik."}, {"Steady crosshair (no aim sway)", "Ruhiges Fadenkreuz (kein Wackeln beim Zielen)"}, {"Off = the original sway while aiming. On: the crosshair stays in the centre and shots go there.", "Aus = das originale Wackeln beim Zielen. An: das Fadenkreuz bleibt in der Mitte und die Schüsse gehen dorthin."}, {"Field of view", "Sichtfeld"}, {"60 = original. Aiming and scopes keep the zoom of the weapon.", "60 = Original. Zielen und Zielfernrohr behalten den Zoom der Waffe."}, {"Field of view: 60 (original). The slider comes back in a later update.", "Sichtfeld: 60 (Original). Der Regler kommt in einem spaeteren Update zurueck."}, {"Infinite health", "Unendlich Leben"}, {"Infinite armor", "Unendlich Ruestung"}, {"Infinite ammo", "Unendlich Munition"}, {"Cheats for single player and split screen. Off in Online+ and in online matches.", "Cheats fuer Einzelspieler und Splitscreen. Aus in Online+ und in Online-Partien."}, {"Auto-aim (pulls the aim to enemies, like on the PS2)", "Zielhilfe (zieht das Ziel zu Gegnern, wie auf der PS2)"}, {"Always hold aim mode (original crosshair, slower walking)", "Zielmodus immer halten (Original-Fadenkreuz, langsameres Laufen)"}, {"Crosshair", "Fadenkreuz"}, {"Sniper scope", "Zielfernrohr"}, {"Impact effects (Online+)", "Treffer-Effekte (Online+)"}, {"Extra feedback on top of the original game. Off = the game exactly as on the PS2.", "Zusaetzliches Feedback zum Originalspiel. Aus = das Spiel genau wie auf der PS2."}, {"Hit and kill markers", "Treffer- und Kill-Marker"}, {"Play online", "Online spielen"}, {"Open server browser", "Serverbrowser oeffnen"}, {"Join a server, then pick Network Game in the game.", "Server beitreten, dann im Spiel Netzwerkspiel waehlen."}, {"Online play is not available in this start mode.", "Online-Spiel ist in diesem Startmodus nicht verfuegbar."}, {"Effects", "Effekte"}, {"BOT MATCH", "BOT-MATCH"}, {"* = has to be unlocked in the game first (Arcade League / Challenge).", "* = muss erst im Spiel freigeschaltet werden (Arcade-Liga / Challenge)."}, {"Mode", "Modus"}, {"Map", "Karte"}, {"START BOT MATCH", "BOT-MATCH STARTEN"}, {"Jump straight into a match against bots. Pick a mode and a map, the game sets everything up for you.", "Direkt in ein Match gegen Bots. Modus und Karte waehlen, das Spiel stellt alles fuer dich ein."}, {"Don't touch the controller for a few seconds while the menus run.", "Ein paar Sekunden nichts druecken, waehrend die Menues durchlaufen."}, {"Opponents", "Gegner"}, {"Next rank:", "Naechster Rang:"}, {"Recoil punch when firing", "Rueckstoss beim Schiessen"}, {"Multi-kill and streak announcer", "Ansager fuer Multikills und Serien"}, {"Red screen edge when hit", "Roter Bildschirmrand bei Treffern"}, {"PLAY ONLINE", "ONLINE SPIELEN"}, {"PROFILE & STATS", "PROFIL & STATS"}, {"SETTINGS", "EINSTELLUNGEN"}, {"Total XP", "XP gesamt"}, {"XP to next level", "XP bis zum naechsten Level"}, {"  Back to main menu  ", "  Zurueck zum Hauptmenue  "}, {"All other settings: F1 during the game.", "Alle weiteren Einstellungen: F1 im Spiel."}, {"TimeSplitters 2 Online+ - online play, progression and extra impact.", "TimeSplitters 2 Online+ - Online-Spiel, Fortschritt und mehr Wucht."}, {"Hit and kill sounds", "Treffer- und Kill-Sound"}, {"Progress", "Fortschritt"}, {"Kills", "Abschuesse"}, {"Hits", "Treffer"}, {"Hit +10 XP, kill +100 XP. Saved locally; online servers will track it later.", "Treffer +10 XP, Abschuss +100 XP. Lokal gespeichert; Online-Server zaehlen spaeter mit."}, {"Camera kick when hit", "Kamerastoss bei Treffern"}, {"Look up/down limit", "Blick hoch/runter bis"},
 			{"Click into the game to capture the mouse, F1 (menu) releases it.", "Klick ins Spiel faengt die Maus, F1 (Menue) gibt sie wieder frei."},
 			{"Key bindings", "Tastenbelegung"}, {"Click a field, then press a key or mouse button. Delete clears, ESC cancels.", "Feld anklicken, dann Taste oder Maustaste druecken. Entf leert, ESC bricht ab."},
 			{"Action", "Aktion"}, {"Primary", "Taste 1"}, {"Secondary", "Taste 2"}, {"... press a key ...", "... Taste druecken ..."}, {"Reset to defaults", "Standardbelegung"},
@@ -1632,6 +1632,7 @@ namespace ps2xmenu
 	static constexpr int kAnzCc = static_cast<int>(sizeof(kCc) / sizeof(kCc[0]));
 	struct Cfg
 	{
+		int autoMax = 0;         // learned upper limit of the auto resolution (frame rate guard, kept between sessions; 0 = none)
 		int upscale = 9 /* auto: fits the screen, steps down when the PC cannot hold the frame rate */, aspect = 4, cas = 1, casSharp = 25, tv = 0, filter = 2, aniso = 16, dither = 0;
 		int sbB = 50, sbC = 50, sbS = 50, rumblePct = 100, hz = 50, volume = 100, camBlur = 0, nachzieh = 0, reizarm = 100, lebensbogen = 100, weichSchnitt = 0;   // camBlur: haze overlay (off = clear picture)
 		bool fxaa = false, shadeboost = false, fullscreen = false, showFps = false, rumble = true, vsync = false, startMenu = false;   // start menu: the launcher already did the setup
@@ -1659,6 +1660,7 @@ namespace ps2xmenu
 		int fov = 60;            // TS2: field of view of the normal first-person view in degrees (60 = original; aiming and scopes keep their zoom)
 		int cheatHealth = 0, cheatArmor = 0, cheatAmmo = 0; // TS2 single player helpers: infinite health / armor / reserve ammo (off by default, never in Online+)
 		int autoAim = 0;         // TS2 mouse aiming: keep the game's auto-aim (pulls the aim to enemies); off = shots go to the crosshair
+		int ruhigZiel = 0;       // TS2 mouse / modern pad aiming: steady crosshair, no aim sway (issue #35, port reads it as option 45)
 		int padModern = 0;       // TS2: modern gamepad aiming (right stick turns the view, crosshair fixed in the centre)
 		int unlockAll = 0;       // TS2: everything unlocked while the option is on (levels, characters, cheats)
 		int leichtPlus = 1;      // TS2: Extended Easy Mode (on by default since Crystal Cut), full levels on Easy (port reads it as option 44)
@@ -1703,14 +1705,14 @@ namespace ps2xmenu
 	// if settings.ini is missing, the old einstellungen.ini is taken over once.
 	bool cfgEnglish() { const char* e = std::getenv("PS2XGS_CFG_EN"); return e && *e == '1'; }
 	static constexpr const char* kKeyMap[][2] = {
-		{"aufloesung", "resolution"}, {"bildformat", "aspect"}, {"cas_staerke", "cas_strength"}, {"farbe", "color_adjust"},
+		{"aufloesung", "resolution"}, {"aufloesung_auto_max", "resolution_auto_max"}, {"bildformat", "aspect"}, {"cas_staerke", "cas_strength"}, {"farbe", "color_adjust"},
 		{"helligkeit", "brightness"}, {"kontrast", "contrast"}, {"saettigung", "saturation"}, {"texturfilter", "texture_filter"},
 		{"anisotrop", "anisotropic"}, {"vollbild", "fullscreen"}, {"fps_anzeige", "show_fps"}, {"vibration_staerke", "vibration_strength"},
 		{"startmenue", "start_menu"}, {"bildrate", "refresh_rate"}, {"lautstaerke", "volume"}, {"kamera_unschaerfe", "camera_blur"}, {"treffer_toenung", "hit_tint"}, {"lebensbogen", "health_arc"}, {"weiche_schnitte", "soft_cuts"},
 		{"nachzieheffekt", "motion_trail"}, {"maus_zielen", "mouse_aim"}, {"maus_empfindlichkeit", "mouse_sensitivity"},
 		{"maus_invertiert", "mouse_invert"}, {"maus_zielmodus_dauer", "aim_mode_hold"}, {"sprache", "language"},
 		{"eingabeanzeige", "show_input"}, {"maus_mit_pad", "mouse_with_gamepad"}, {"zoom_empfindlichkeit", "zoom_sensitivity"}, {"belegung_version", "bindings_version"},
-		{"effekte", "effects"}, {"alles_frei", "unlock_all"}, {"leicht_plus", "extended_easy"}, {"fruehere_stimmen", "earlier_voices"}, {"mapmaker_gegner", "mapmaker_spawns"}, {"menue_taste", "menu_key"}, {"pad_modern", "modern_gamepad_aim"}, {"pad_tempo", "gamepad_aim_speed"}, {"auto_ziel", "auto_aim"}, {"leben_unendlich", "infinite_health"}, {"ruestung_unendlich", "infinite_armor"}, {"munition_unendlich", "infinite_ammo"}, {"sichtfeld", "field_of_view"}, {"fadenkreuz", "crosshair"}, {"zielfernrohr", "scope"}, {"online_plus_effekte", "impact_effects"}, {"schaden_stoss", "damage_kick"}, {"treffermarker", "hit_markers"}, {"treffer_klang", "hit_sound"}, {"blickwinkel_max", "pitch_limit"}, {"texturpakete", "texture_packs"}, {"online_passwort", "online_password"}, {"online_favoriten", "online_favorites"}};
+		{"effekte", "effects"}, {"alles_frei", "unlock_all"}, {"leicht_plus", "extended_easy"}, {"fruehere_stimmen", "earlier_voices"}, {"mapmaker_gegner", "mapmaker_spawns"}, {"menue_taste", "menu_key"}, {"pad_modern", "modern_gamepad_aim"}, {"pad_tempo", "gamepad_aim_speed"}, {"auto_ziel", "auto_aim"}, {"ruhiges_fadenkreuz", "steady_crosshair"}, {"leben_unendlich", "infinite_health"}, {"ruestung_unendlich", "infinite_armor"}, {"munition_unendlich", "infinite_ammo"}, {"sichtfeld", "field_of_view"}, {"fadenkreuz", "crosshair"}, {"zielfernrohr", "scope"}, {"online_plus_effekte", "impact_effects"}, {"schaden_stoss", "damage_kick"}, {"treffermarker", "hit_markers"}, {"treffer_klang", "hit_sound"}, {"blickwinkel_max", "pitch_limit"}, {"texturpakete", "texture_packs"}, {"online_passwort", "online_password"}, {"online_favoriten", "online_favorites"}};
 	static constexpr const char* kFxMap[][2] = {{"aus", "off"}, {"klar", "clear"}, {"filmisch", "cinematic"}};
 	// Line "key=value": translate the key (and the effects value) to the other language; nachEnglisch=false -> internal (German) names
 	std::string cfgZeile(const std::string& line, bool nachEnglisch)
@@ -1758,6 +1760,7 @@ namespace ps2xmenu
 			const std::string k = line.substr(0, eq);
 			const int v = std::atoi(line.c_str() + eq + 1);
 			if (k == "aufloesung") cfg.upscale = std::clamp(v, 1, 9);   // 9 = auto (supersampling)
+			else if (k == "aufloesung_auto_max") cfg.autoMax = std::clamp(v, 0, 6);
 			else if (k == "bildformat") { cfg.aspect = std::clamp(v, 0, 4); aspektAlt = cfg.aspect == 0; }
 			else if (k == "bildformat_v2") aspektNeu = true;
 			else if (k == "fxaa") cfg.fxaa = v != 0;
@@ -1812,6 +1815,7 @@ namespace ps2xmenu
 			else if (k == "pad_modern") cfg.padModern = v != 0 ? 1 : 0;
 			else if (k == "pad_tempo") cfg.padSens = std::clamp(v, 20, 300);
 			else if (k == "auto_ziel") cfg.autoAim = v != 0 ? 1 : 0;
+			else if (k == "ruhiges_fadenkreuz") cfg.ruhigZiel = v != 0 ? 1 : 0;
 			else if (k == "leben_unendlich") cfg.cheatHealth = v != 0 ? 1 : 0;
 			else if (k == "ruestung_unendlich") cfg.cheatArmor = v != 0 ? 1 : 0;
 			else if (k == "munition_unendlich") cfg.cheatAmmo = v != 0 ? 1 : 0;
@@ -1901,11 +1905,11 @@ namespace ps2xmenu
 		{ std::lock_guard<std::mutex> lk(m); c = cfg; }
 		std::ostringstream f;
 		f << "# " << cfgName() << " - settings (changed in the game menu, ESC/F1 or the Guide button)\n"
-		  << "aufloesung=" << c.upscale << "\nbildformat=" << c.aspect << "\nbildformat_v2=1\nfxaa=" << c.fxaa << "\ncas=" << c.cas
+		  << "aufloesung=" << c.upscale << "\naufloesung_auto_max=" << c.autoMax << "\nbildformat=" << c.aspect << "\nbildformat_v2=1\nfxaa=" << c.fxaa << "\ncas=" << c.cas
 		  << "\ncas_staerke=" << c.casSharp << "\ndithering=" << c.dither << "\ntv_shader=" << c.tv << "\nfarbe=" << c.shadeboost << "\nhelligkeit=" << c.sbB
 		  << "\nkontrast=" << c.sbC << "\nsaettigung=" << c.sbS << "\ntexturfilter=" << c.filter << "\nanisotrop=" << c.aniso
 		  << "\nvollbild=" << c.fullscreen << "\nfps_anzeige=" << c.showFps << "\nvibration=" << c.rumble
-		  << "\nvibration_staerke=" << c.rumblePct << "\nvsync=" << c.vsync << "\nbildrate=" << c.hz << "\nlautstaerke=" << c.volume << "\nkamera_unschaerfe=" << c.camBlur << "\nnachzieheffekt=" << c.nachzieh << "\ntreffer_toenung=" << c.reizarm << "\nlebensbogen=" << c.lebensbogen << "\nweiche_schnitte=" << c.weichSchnitt << "\nstartmenue=" << c.startMenu << "\neffekte=" << (c.fx == 1 ? "original-plus" : c.fx == 2 ? "klar" : c.fx == 3 ? "filmisch" : "aus") << "\ntrilinear=" << c.tri << "\nhd_text=" << c.hdText << "\nmaus_zielen=" << c.maus << "\nmaus_empfindlichkeit=" << c.mausSens << "\nmaus_invertiert=" << c.mausInvert << "\nmaus_zielmodus_dauer=" << c.mausZielmodus << "\nsprache=" << c.lang << "\neingabeanzeige=" << c.showInput << "\nmaus_mit_pad=" << (c.mausMitPad ? 1 : 0) << "\nbelegung_version=" << c.belVersion << "\nzoom_empfindlichkeit=" << c.zoomSens << "\nfadenkreuz=" << c.fadenkreuz << "\nzielfernrohr=" << c.scope << "\nonline_plus_effekte=" << c.impact << "\nschaden_stoss=" << c.impactKick << "\ntreffermarker=" << c.impactMarker << "\ntreffer_klang=" << c.impactSound << "\nrueckstoss=" << c.impactRecoil << "\nansager=" << c.impactAnsage << "\nschaden_rand=" << c.impactRand << "\nblickwinkel_max=" << c.nickMax << "\nmenue_taste=" << c.menuTaste << "\nalles_frei=" << c.unlockAll << "\nleicht_plus=" << c.leichtPlus << "\nfruehere_stimmen=" << c.fruehStimmen << "\nmapmaker_gegner=" << c.mmGegner << "\npad_modern=" << c.padModern << "\npad_tempo=" << c.padSens << "\nauto_ziel=" << c.autoAim << "\nleben_unendlich=" << c.cheatHealth << "\nruestung_unendlich=" << c.cheatArmor << "\nmunition_unendlich=" << c.cheatAmmo << "\nsichtfeld=" << c.fov << ccZeilen(c) << "\ntexturpakete=" << c.packs << "\nonline_server=" << c.onlineServer << "\nonline_name=" << c.onlineName << "\nonline_passwort=" << c.onlinePw << "\nonline_favoriten=" << c.onlineFavs << "\n";
+		  << "\nvibration_staerke=" << c.rumblePct << "\nvsync=" << c.vsync << "\nbildrate=" << c.hz << "\nlautstaerke=" << c.volume << "\nkamera_unschaerfe=" << c.camBlur << "\nnachzieheffekt=" << c.nachzieh << "\ntreffer_toenung=" << c.reizarm << "\nlebensbogen=" << c.lebensbogen << "\nweiche_schnitte=" << c.weichSchnitt << "\nstartmenue=" << c.startMenu << "\neffekte=" << (c.fx == 1 ? "original-plus" : c.fx == 2 ? "klar" : c.fx == 3 ? "filmisch" : "aus") << "\ntrilinear=" << c.tri << "\nhd_text=" << c.hdText << "\nmaus_zielen=" << c.maus << "\nmaus_empfindlichkeit=" << c.mausSens << "\nmaus_invertiert=" << c.mausInvert << "\nmaus_zielmodus_dauer=" << c.mausZielmodus << "\nsprache=" << c.lang << "\neingabeanzeige=" << c.showInput << "\nmaus_mit_pad=" << (c.mausMitPad ? 1 : 0) << "\nbelegung_version=" << c.belVersion << "\nzoom_empfindlichkeit=" << c.zoomSens << "\nfadenkreuz=" << c.fadenkreuz << "\nzielfernrohr=" << c.scope << "\nonline_plus_effekte=" << c.impact << "\nschaden_stoss=" << c.impactKick << "\ntreffermarker=" << c.impactMarker << "\ntreffer_klang=" << c.impactSound << "\nrueckstoss=" << c.impactRecoil << "\nansager=" << c.impactAnsage << "\nschaden_rand=" << c.impactRand << "\nblickwinkel_max=" << c.nickMax << "\nmenue_taste=" << c.menuTaste << "\nalles_frei=" << c.unlockAll << "\nleicht_plus=" << c.leichtPlus << "\nfruehere_stimmen=" << c.fruehStimmen << "\nmapmaker_gegner=" << c.mmGegner << "\npad_modern=" << c.padModern << "\npad_tempo=" << c.padSens << "\nauto_ziel=" << c.autoAim << "\nruhiges_fadenkreuz=" << c.ruhigZiel << "\nleben_unendlich=" << c.cheatHealth << "\nruestung_unendlich=" << c.cheatArmor << "\nmunition_unendlich=" << c.cheatAmmo << "\nsichtfeld=" << c.fov << ccZeilen(c) << "\ntexturpakete=" << c.packs << "\nonline_server=" << c.onlineServer << "\nonline_name=" << c.onlineName << "\nonline_passwort=" << c.onlinePw << "\nonline_favoriten=" << c.onlineFavs << "\n";
 		for (int i = 0; i < kAnzAktionen; ++i)
 			f << "taste_" << i << "=" << c.bel[i][0] << "," << c.bel[i][1] << "   # " << kAktionen[i].name << "\n";
 		std::ofstream aus(iniPath(), std::ios::trunc);
@@ -1970,11 +1974,11 @@ namespace ps2xmenu
 	}
 	bool sameCfg(const Cfg& a, const Cfg& b)
 	{
-		return a.upscale == b.upscale && a.aspect == b.aspect && a.cas == b.cas && a.casSharp == b.casSharp && a.tv == b.tv && a.filter == b.filter &&
+		return a.upscale == b.upscale && a.autoMax == b.autoMax && a.aspect == b.aspect && a.cas == b.cas && a.casSharp == b.casSharp && a.tv == b.tv && a.filter == b.filter &&
 		       a.aniso == b.aniso && a.dither == b.dither && a.sbB == b.sbB && a.sbC == b.sbC && a.sbS == b.sbS && a.rumblePct == b.rumblePct &&
 		       a.hz == b.hz && a.volume == b.volume && a.camBlur == b.camBlur && a.nachzieh == b.nachzieh && a.reizarm == b.reizarm && a.lebensbogen == b.lebensbogen && a.weichSchnitt == b.weichSchnitt && a.fxaa == b.fxaa && a.shadeboost == b.shadeboost &&
 		       a.fullscreen == b.fullscreen && a.showFps == b.showFps && a.rumble == b.rumble && a.vsync == b.vsync && a.startMenu == b.startMenu &&
-		       a.hdText == b.hdText && a.unlockAll == b.unlockAll && a.leichtPlus == b.leichtPlus && a.fruehStimmen == b.fruehStimmen && a.mmGegner == b.mmGegner && std::memcmp(a.cc, b.cc, sizeof(a.cc)) == 0 && a.padModern == b.padModern && a.padSens == b.padSens && a.autoAim == b.autoAim && a.cheatHealth == b.cheatHealth && a.cheatArmor == b.cheatArmor && a.cheatAmmo == b.cheatAmmo && a.fov == b.fov && a.maus == b.maus && a.mausSens == b.mausSens && a.mausInvert == b.mausInvert && a.mausZielmodus == b.mausZielmodus && a.fadenkreuz == b.fadenkreuz && a.scope == b.scope && a.impact == b.impact && a.impactKick == b.impactKick && a.impactMarker == b.impactMarker && a.impactSound == b.impactSound && a.impactRecoil == b.impactRecoil && a.impactAnsage == b.impactAnsage && a.impactRand == b.impactRand && a.nickMax == b.nickMax && a.menuTaste == b.menuTaste && a.lang == b.lang && a.showInput == b.showInput && a.mausMitPad == b.mausMitPad &&
+		       a.hdText == b.hdText && a.unlockAll == b.unlockAll && a.leichtPlus == b.leichtPlus && a.fruehStimmen == b.fruehStimmen && a.mmGegner == b.mmGegner && std::memcmp(a.cc, b.cc, sizeof(a.cc)) == 0 && a.padModern == b.padModern && a.padSens == b.padSens && a.autoAim == b.autoAim && a.ruhigZiel == b.ruhigZiel && a.cheatHealth == b.cheatHealth && a.cheatArmor == b.cheatArmor && a.cheatAmmo == b.cheatAmmo && a.fov == b.fov && a.maus == b.maus && a.mausSens == b.mausSens && a.mausInvert == b.mausInvert && a.mausZielmodus == b.mausZielmodus && a.fadenkreuz == b.fadenkreuz && a.scope == b.scope && a.impact == b.impact && a.impactKick == b.impactKick && a.impactMarker == b.impactMarker && a.impactSound == b.impactSound && a.impactRecoil == b.impactRecoil && a.impactAnsage == b.impactAnsage && a.impactRand == b.impactRand && a.nickMax == b.nickMax && a.menuTaste == b.menuTaste && a.lang == b.lang && a.showInput == b.showInput && a.mausMitPad == b.mausMitPad &&
 		       a.zoomSens == b.zoomSens && std::memcmp(a.bel, b.bel, sizeof(a.bel)) == 0 && a.packs == b.packs && a.fx == b.fx && a.tri == b.tri &&
 		       a.onlineServer == b.onlineServer && a.onlineName == b.onlineName && a.onlinePw == b.onlinePw && a.onlineFavs == b.onlineFavs;
 	}
@@ -2076,8 +2080,9 @@ namespace ps2xmenu
 			return false;
 #endif
 		}();
-		if (deck) return 2;
-		return std::clamp(std::clamp(static_cast<int>((h * 3u + 2u * 448u - 1u) / (2u * 448u)), 2, 6) - autoAbzug.load(), 2, 6);
+		int basis = deck ? 2 : std::clamp(static_cast<int>((h * 3u + 2u * 448u - 1u) / (2u * 448u)), 2, 6);
+		{ std::lock_guard<std::mutex> lk(m); if (cfg.autoMax > 0) basis = std::min(basis, cfg.autoMax); }   // learned in an earlier session (1.4.3)
+		return std::clamp(basis - autoAbzug.load(), 1, 6);
 	}
 	// Frame rate guard for the "auto" resolution: if the game stays clearly below its normal rate for 10 seconds (GPU too
 	// weak for the supersampling), auto goes down one step (not below 2x) and stays there for this session. A fixed
@@ -2089,7 +2094,7 @@ namespace ps2xmenu
 		static double schlechtSeit = -1.0, letzte = -1000.0; static float beste = 0.f;
 		const double jetzt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 		int u; { std::lock_guard<std::mutex> lk(m); u = cfg.upscale; }
-		if (u != 9 || autoStufe.load() <= 2 || open.load() || ps2xhot::turbo.load() || jetzt < 25.0) { schlechtSeit = -1.0; return; }
+		if (u != 9 || autoStufe.load() <= 1 || open.load() || ps2xhot::turbo.load() || jetzt < 12.0) { schlechtSeit = -1.0; return; }
 		if (testVps > 0.f) { vps = testVps; beste = std::max(beste, 60.f); }
 		// nominal rate: the game runs at 50 (PAL) or 60 (NTSC) VBlanks per second; short catch-up bursts above that do not count
 		// (taken over only after 6 measurements in a row at that rate)
@@ -2100,14 +2105,15 @@ namespace ps2xmenu
 		}
 		// a PC that is too slow from the first frame never shows the nominal rate: assume 60 after 45 s, otherwise the
 		// guard would never step down exactly where it is needed (GTX 1050 at 1080p: auto = 4x, about 20 fps)
-		if (beste < 45.f && jetzt > 45.0) beste = 60.f;
+		if (beste < 45.f && jetzt > 30.0) beste = 60.f;
 		if (beste < 45.f || vps <= 1.f || vps >= 0.88f * beste) { schlechtSeit = -1.0; return; }
 		if (schlechtSeit < 0.0) { schlechtSeit = jetzt; return; }
-		if (jetzt - schlechtSeit < 10.0 || jetzt - letzte < 20.0) return;
+		if (jetzt - schlechtSeit < 6.0 || jetzt - letzte < 10.0) return;
 		letzte = jetzt; schlechtSeit = -1.0;
 		const int neu = autoAbzug.fetch_add(1) + 1;
 		Console.WriteLn(fmt::format("[ps2xmenu] frame rate guard: {:.1f} of {:.1f} per second for 10 s - auto resolution one step down ({}x -> {}x)", vps, beste, autoStufe.load(), autoAufloesung()));
 		(void)neu;
+		{ const int stufe = autoAufloesung(); { std::lock_guard<std::mutex> lk(m); cfg.autoMax = stufe; } autoAbzug.store(0); save(); }   // keep it for the next sessions (1.4.3); the cap now holds the step
 		applyPending.store(true);
 	}
 	// window size changed (fullscreen, resize): with "auto" re-apply the settings when the level changes
@@ -3972,10 +3978,14 @@ static const int kBotSetsN = 9;
 				ImGui::SameLine();
 				if (ImGui::Button(tr("Performance")))
 				{ c.upscale = 2; c.aniso = 4; c.filter = 2; c.cas = 1; c.casSharp = 40; c.fxaa = false; c.tv = 0; }
+				ImGui::SameLine();
+				if (ImGui::Button(tr("Weak PC")))   // 1.4.3: older PCs, onboard graphics: original resolution, no extra filters
+				{ c.upscale = 1; c.autoMax = 0; c.aniso = 0; c.filter = 2; c.cas = 0; c.fxaa = false; c.tv = 0; c.shadeboost = false; c.dither = 0; }
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Original resolution without extra filters: for older PCs, laptops and onboard graphics."));
 				head(tr("Resolution & filtering"));
 				static const char* kRes[] = {"1x  original (512x448)", "2x  (~720p)", "3x  (~1080p)", "4x  (~1440p)", "5x", "6x  (~4K)", "7x", "8x  (~5K)", "Auto (best for this screen, smooth edges)"};
 				int r = c.upscale - 1;
-				if (combo(tr("Internal resolution"), &r, kRes, 9)) c.upscale = r + 1;
+				if (combo(tr("Internal resolution"), &r, kRes, 9)) { c.upscale = r + 1; c.autoMax = 0; }   // a new choice forgets what auto learned
 				static const char* kAspEn[] = {"16:9 widescreen (more view)", "As set in the game's options", "4:3 original", "Fill window (stretched)", "Fit any screen (16:9, 16:10, 21:9, 32:9)"};
 				static const char* kAspDe[] = {"16:9 Breitbild (mehr Sichtfeld)", "Wie im Spiel-Optionsmenue", "4:3 Original", "Fenster fuellen (gestreckt)", "Passt zu jedem Bildschirm (16:9, 16:10, 21:9, 32:9)"};
 				combo(tr("Aspect ratio"), &c.aspect, sprache.load() == 1 ? kAspDe : kAspEn, 5);
@@ -4095,7 +4105,9 @@ static const int kBotSetsN = 9;
 					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
 					ImGui::SliderInt(tr("Zoom sensitivity"), &c.zoomSens, 5, 200, "%d %%");
 					ImGui::Checkbox(tr("Invert vertical"), &c.mausInvert);
-					{ bool aa = c.autoAim != 0; if (ImGui::Checkbox(tr("Auto-aim (pulls the aim to enemies, like on the PS2)"), &aa)) c.autoAim = aa ? 1 : 0; }
+					{ bool aa = c.autoAim != 0; if (ImGui::Checkbox(tr("Auto-aim (pulls the aim to enemies, like on the PS2)"), &aa)) c.autoAim = aa ? 1 : 0;
+						{ bool rz = c.ruhigZiel != 0; if (ImGui::Checkbox(tr("Steady crosshair (no aim sway)"), &rz)) c.ruhigZiel = rz ? 1 : 0;
+						  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Off = the original sway while aiming. On: the crosshair stays in the centre and shots go there.")); } }
 					(void)c.mausZielmodus;   // mouse aiming always uses the exact aim mode now (ts2_override maus::tick)
 					{
 						const char* kFkEn[] = {"Cross", "Dot", "Circle", "Off"};
@@ -4118,6 +4130,8 @@ static const int kBotSetsN = 9;
 						ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14); ImGui::SliderInt(tr("Turn speed"), &c.padSens, 20, 300, "%d %%");
 						// issue #27: the game's auto-aim with modern aiming too (same switch as for the mouse, bridge option 34)
 						bool aa = c.autoAim != 0; if (ImGui::Checkbox(tr("Auto-aim (pulls the aim to enemies, like on the PS2)"), &aa)) c.autoAim = aa ? 1 : 0;
+						{ bool rz = c.ruhigZiel != 0; if (ImGui::Checkbox(tr("Steady crosshair (no aim sway)"), &rz)) c.ruhigZiel = rz ? 1 : 0;
+						  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Off = the original sway while aiming. On: the crosshair stays in the centre and shots go there.")); }
 					}
 				}
 				head(tr("Key bindings"));
@@ -6452,6 +6466,7 @@ PS2XGS_API int ps2xgs_option(int id, int fallback)
 		case 32: return ps2xmenu::cfg.padModern;
 		case 33: return ps2xmenu::cfg.padSens;
 		case 34: return ps2xmenu::cfg.autoAim;
+		case 45: return ps2xmenu::cfg.ruhigZiel;   // steady crosshair (issue #35)
 		case 35: return ps2xmenu::onlinePlus() ? 0 : ps2xmenu::cfg.cheatHealth;
 		case 36: return ps2xmenu::onlinePlus() ? 0 : ps2xmenu::cfg.cheatArmor;
 		case 37: return ps2xmenu::onlinePlus() ? 0 : ps2xmenu::cfg.cheatAmmo;
