@@ -2809,6 +2809,23 @@ static std::atomic<int> g_ts2FovWunsch{60};
 
             static const int envModern = [] { const char *e = std::getenv("TS2_PAD_MODERN"); return (e && *e == '1') ? 1 : 0; }();
             static int modern = 0; if ((tick & 31u) == 0u) modern = ::ps2xGsBridgeOption(32, envModern);
+
+            {
+                static const bool vorrangAn = [] { const char *e = std::getenv("TS2_PAD_VORRANG"); return !(e && *e == '0'); }();
+                static uint64_t mausEcht = 0, padStick = 0;
+                if (std::abs(dx) + std::abs(dy) >= 3) mausEcht = tick;
+                if (modern != 0 && !g_skriptPadDa)
+                {
+                    const unsigned a = g_ps2xPadAchsenRoh.load(std::memory_order_relaxed);
+                    const int sx = static_cast<int>((a >> 16) & 0xFFu) - 128, sy = static_cast<int>((a >> 24) & 0xFFu) - 128;
+                    if (sx * sx + sy * sy > 30 * 30) padStick = tick;
+                }
+                if (vorrangAn && modern != 0 && gefangen && padStick > mausEcht && tick - mausEcht > 30u)
+                {
+                    static uint64_t logAb = 0; if (tick >= logAb) { logAb = tick + 600u; std::fprintf(stderr, "[maus] modern pad: right stick in use, mouse only jitters - pad aims\n"); }
+                    gefangen = false; dx = dy = 0;
+                }
+            }
             const bool padZiel = modern != 0 && !gefangen;
             float padX = 0.f, padY = 0.f;
             if (padZiel)
@@ -4298,6 +4315,7 @@ static std::atomic<int> g_ts2FovWunsch{60};
             if (tick < t || tick >= t + hold) continue;
             if (key == "lup") ly = 0x00; else if (key == "ldown") ly = 0xFF; else if (key == "lleft") lx = 0x00; else if (key == "lright") lx = 0xFF;
             else if (key == "rup") ry = 0x00; else if (key == "rdown") ry = 0xFF; else if (key == "rleft") rx = 0x00; else if (key == "rright") rx = 0xFF;
+            else if (key.rfind("rx=", 0) == 0) rx = static_cast<uint8_t>(std::clamp(std::atoi(key.c_str() + 3), 0, 255)); else if (key.rfind("ry=", 0) == 0) ry = static_cast<uint8_t>(std::clamp(std::atoi(key.c_str() + 3), 0, 255));
             static const struct { const char *name; int byte; int bit; } kKeys[] = {
                 {"select", 2, 0}, {"start", 2, 3}, {"up", 2, 4}, {"right", 2, 5}, {"down", 2, 6}, {"left", 2, 7},
                 {"l2", 3, 0}, {"r2", 3, 1}, {"l1", 3, 2}, {"r1", 3, 3}, {"t", 3, 4}, {"o", 3, 5}, {"x", 3, 6}, {"s", 3, 7}};
@@ -4946,14 +4964,51 @@ void ts2PadZoomTick(uint8_t *rdram, uint64_t t)
     const float fz = std::max(f, 0.3f);
 
     auto skal = [&](int v) { const int d = v - 128, dz = 24; if (std::abs(d) <= dz) return v; const float teil = std::min(static_cast<float>(std::abs(d) - dz) / static_cast<float>(127 - dz), 1.f);
-        constexpr float kRand = 0.85f;
-        float m = static_cast<float>(gameDz) + std::min(teil, kRand) * static_cast<float>(127 - gameDz) * fz;
-        if (teil > kRand) { const float a0 = m, w = (teil - kRand) / (1.f - kRand); m = a0 + (127.f - a0) * w; }
+        static const bool kurve = [] { const char *e = std::getenv("TS2_PADZOOM_KURVE"); return !(e && *e == '0'); }();
+        float m;
+        if (kurve)
+        {
+            const float pw = fz < 0.5f ? 2.f : 1.5f, x = std::min(teil / 0.9f, 1.f);
+            m = static_cast<float>(gameDz) + std::pow(x, pw) * static_cast<float>(127 - gameDz);
+        }
+        else
+        {
+            constexpr float kRand = 0.85f;
+            m = static_cast<float>(gameDz) + std::min(teil, kRand) * static_cast<float>(127 - gameDz) * fz;
+            if (teil > kRand) { const float a0 = m, w = (teil - kRand) / (1.f - kRand); m = a0 + (127.f - a0) * w; }
+        }
         const float n = (d > 0 ? 1.f : -1.f) * m; return std::clamp(128 + static_cast<int>(std::lround(n)), 0, 255); };
-    const int rx = skal(static_cast<int>((a >> 16) & 0xFFu)), ry = skal(static_cast<int>((a >> 24) & 0xFFu));
+    int rx = skal(static_cast<int>((a >> 16) & 0xFFu)), ry = skal(static_cast<int>((a >> 24) & 0xFFu));
+
+    {
+        static const bool radial = [] { const char *e = std::getenv("TS2_PADZOOM_RADIAL"); return !(e && *e == '0'); }();
+        const float dx = static_cast<float>(static_cast<int>((a >> 16) & 0xFFu) - 128), dy = static_cast<float>(static_cast<int>((a >> 24) & 0xFFu) - 128);
+        const float len = std::sqrt(dx * dx + dy * dy);
+        if (radial && len > 24.f)
+        {
+            const float teil = std::min((std::min(len, 127.f) - 24.f) / 103.f, 1.f);
+            const float pw = fz < 0.5f ? 2.f : 1.5f, M = std::pow(std::min(teil / 0.9f, 1.f), pw);
+            auto achse = [&](float c) { const float u = c / len, w = std::fabs(u) * M; if (w < 0.02f) return 128;
+                const float m = static_cast<float>(gameDz) + w * static_cast<float>(127 - gameDz); return std::clamp(128 + static_cast<int>(std::lround(u > 0.f ? m : -m)), 0, 255); };
+            rx = achse(dx); ry = achse(dy);
+        }
+        else if (radial) { rx = 128; ry = 128; }
+    }
+
+    static const bool kante = [] { const char *e = std::getenv("TS2_PADZOOM_KANTE"); return !(e && *e == '0'); }();
+    float ksx = 0.f, ksy = 0.f;
+    { uint32_t pb = 0; std::memcpy(&pb, rdram + 0x0059DC0Cu, 4); pb &= PS2_RAM_MASK;
+      if (pb >= 0x100000u && pb < PS2_RAM_SIZE - 0x900u) { std::memcpy(&ksx, rdram + pb + 0x8B8u, 4); std::memcpy(&ksy, rdram + pb + 0x8BCu, 4); }
+      if (!std::isfinite(ksx)) ksx = 0.f; if (!std::isfinite(ksy)) ksy = 0.f; }
+    if (kante)
+    {
+        const int ax = static_cast<int>((a >> 16) & 0xFFu), ay = static_cast<int>((a >> 24) & 0xFFu);
+        if (std::fabs(ksx) >= 0.9f && std::abs(ax - 128) > 24 && (ax - 128) * ksx > 0.f && std::abs(ax - 128) > std::abs(rx - 128)) rx = ax;
+        if (std::fabs(ksy) >= 0.9f && std::abs(ay - 128) > 24 && std::abs(ay - 128) > std::abs(ry - 128)) ry = ay;
+    }
     g_ps2xPadRStickSetzen.store(0x10000u | static_cast<unsigned>(rx) | (static_cast<unsigned>(ry) << 8), std::memory_order_relaxed); gesetzt = true;
     static const bool lg = std::getenv("TS2_PADZOOMLOG") != nullptr; static uint64_t n = 0;
-    if (lg && (n++ % 30u) == 0u) std::fprintf(stderr, "[padzoom] t=%llu fov %.1f factor %.2f stick %u,%u -> %d,%d\n", static_cast<unsigned long long>(t), fov, f, (a >> 16) & 0xFFu, (a >> 24) & 0xFFu, rx, ry);
+    if (lg && (n++ % 30u) == 0u) std::fprintf(stderr, "[padzoom] t=%llu fov %.1f factor %.2f stick %u,%u -> %d,%d edge %.2f %.2f\n", static_cast<unsigned long long>(t), fov, f, (a >> 16) & 0xFFu, (a >> 24) & 0xFFu, rx, ry, ksx, ksy);
 }
 
 }

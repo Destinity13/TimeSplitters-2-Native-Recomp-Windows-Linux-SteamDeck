@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-11-30T18:00:00Z",
+    "title": "Crystal Cut 1.4.4 Hotfix: controller aiming, scopes, Steam Deck launcher and PAL speed",
+    "tag": "Hotfix",
+    "body": "**Hotfix right after 1.4.3**\n- **Modern controller aiming works again** (a mouse lying on the desk blocked it)\n- **Scopes:** sniper rifle and crossbow pan with the classic gamepad aim, diagonal aiming no longer jumps\n- **Steady crosshair** is now saved from the launcher\n- **Steam Deck:** launcher rebuilt for controllers\n- **PAL disc** gets the speed boost too\nPress Update. The game is set up again by itself, your saves are kept.",
+    "url": "https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/blob/main/news/2026-11-30-patch-notes-1-4-4.md"
+  },
+  {
     "date": "2026-11-30T12:00:00Z",
     "title": "Crystal Cut 1.4.3: TimeSplitters 2 goes online, and runs on weak PCs too",
     "tag": "Release",

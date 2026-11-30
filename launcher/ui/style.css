@@ -263,3 +263,8 @@ td.pl small.games { display:block; opacity:.6; font-size:11px; margin-top:2px; }
 
 /* controller navigation highlight (1.4.3, issue #34) */
 .gpf { outline: 2px solid #ff8a1f !important; outline-offset: 2px; box-shadow: 0 0 0 4px rgba(255,138,31,.25) !important; }
+tr.gpf { outline: 0 !important; box-shadow: none !important; } tr.gpf td { background: rgba(255,138,31,.16) !important; box-shadow: inset 0 2px 0 #ff8a1f, inset 0 -2px 0 #ff8a1f; }
+.gphint { position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 40; padding: 6px 14px; border-radius: 20px; background: rgba(12,14,20,.88); border: 1px solid #2c3037;
+  font-size: 12px; color: #c9ced8; pointer-events: none; opacity: 0; transition: opacity .25s; white-space: nowrap; }
+.gphint.on { opacity: 1; } .gphint b { color: #ff8a1f; font-weight: 600; }
+body.gp :focus:not(.gpf) { outline: none !important; box-shadow: none; }

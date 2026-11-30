@@ -245,7 +245,7 @@ fn status(st: State<Launcher>) -> Status {
 
 // Schlüssel, die der Launcher schreiben darf (gleiche Namen wie im Spielmenü, Bridge.cpp Cfg::load/save)
 const KEYS: &[&str] = &[
-    "aufloesung", "bildformat", "bildformat_v2", "alles_frei", "pad_modern", "pad_tempo", "auto_ziel", "leben_unendlich", "ruestung_unendlich", "munition_unendlich", "fxaa", "cas", "cas_staerke", "dithering", "tv_shader", "farbe", "helligkeit", "kontrast",
+    "aufloesung", "bildformat", "bildformat_v2", "alles_frei", "pad_modern", "pad_tempo", "auto_ziel", "ruhiges_fadenkreuz", "leben_unendlich", "ruestung_unendlich", "munition_unendlich", "fxaa", "cas", "cas_staerke", "dithering", "tv_shader", "farbe", "helligkeit", "kontrast",
     "saettigung", "texturfilter", "anisotrop", "vollbild", "fps_anzeige", "vibration", "vibration_staerke", "vsync",
     "lautstaerke", "kamera_unschaerfe", "treffer_toenung", "lebensbogen", "weiche_schnitte", "nachzieheffekt", "startmenue", "effekte", "trilinear", "hd_text", "maus_zielen",
     "maus_empfindlichkeit", "maus_invertiert", "maus_zielmodus_dauer", "sprache", "eingabeanzeige", "zoom_empfindlichkeit", "fadenkreuz", "blickwinkel_max",
@@ -352,7 +352,26 @@ fn profile_delete(name: String) -> Result<(), String> {
 
 #[tauri::command]
 fn settings_load(st: State<Launcher>) -> Settings {
-    Settings { ini: read_kv(&ini_read_path(&st.root)), start: read_start(&st.root) }
+    // Issue #41 (1.4.4): older launchers wrote toggles as "true"/"false"; the game reads numbers and took "true" as off
+    // (modern aiming showed as on here but stayed off in the game). Such lines are turned into 1/0 in the file itself.
+    let p = ini_read_path(&st.root);
+    if let Ok(old) = std::fs::read_to_string(&p) {
+        let mut changed = false;
+        let fixed: String = old
+            .lines()
+            .map(|l| match l.split_once('=') {
+                Some((k, v)) if !l.starts_with('#') && (v.trim() == "true" || v.trim() == "false") => {
+                    changed = true;
+                    format!("{}={}\n", k, if v.trim() == "true" { "1" } else { "0" })
+                }
+                _ => format!("{l}\n"),
+            })
+            .collect();
+        if changed {
+            let _ = write_atomic(&p, &fixed);
+        }
+    }
+    Settings { ini: read_kv(&p), start: read_start(&st.root) }
 }
 
 fn write_atomic(p: &Path, text: &str) -> Result<(), String> {

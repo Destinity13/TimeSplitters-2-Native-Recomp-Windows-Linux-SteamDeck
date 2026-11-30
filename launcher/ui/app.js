@@ -659,95 +659,210 @@ function wire() {
 }
 
 
-// ---------------- Controller navigation (Steam Deck, gamepads; issue #34) ----------------
-// D-pad / left stick (or the arrow keys) move a highlight between the controls, A = press, B = back, Start = play,
-// L1/R1 = previous/next page. Sliders change with left/right while highlighted. The Deck's trackpad cursor is not
-// needed any more (it is invisible in Game Mode on some setups).
-const GP = { cur: null, held: {}, next: 0, raf: 0 };
-const gpSel = 'button:not([disabled]), .tog, input:not([type=hidden]), select, a[href]';
-function gpVisible(el) {
-  const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return false;
+// ---------------- Controller navigation (Steam Deck, gamepads) ----------------
+// Rebuilt for 1.4.4 (user report: stuck at some points, needed the mouse again, did not scroll everywhere):
+//  * every clickable thing counts (news links, server rows, feed entries, setup cards), not only buttons
+//  * the highlight survives re-renders (a toggle redraws the page): it is found again by a stable key, otherwise the
+//    nearest control to where it was
+//  * nothing to go to in that direction: the page scrolls instead (long news, the bottom of the settings); the right
+//    stick scrolls freely
+//  * text fields: A starts typing (Steam + X opens the Deck keyboard), B / D-pad up/down leave the field
+//  * Deck trackpads and gyro send tiny mouse moves: only a real mouse move hides the highlight
+// D-pad / left stick = move, A = press, B = back, X = refresh (online), Start = play, L1/R1 = main pages,
+// L2/R2 = sub pages (settings), right stick = scroll. Arrow keys, Enter, Escape, PageUp/PageDown do the same.
+const GP = { cur: null, key: "", pos: null, held: {}, next: {}, raf: 0, lastPad: 0, mouse: null, hint: null };
+const gpSel = ['button:not([disabled])', '.tog', 'input:not([type=hidden]):not([disabled])', 'select', 'a[href]', '[data-go]', '[data-url]',
+  '[data-srv]', '#srvBody tr[data-addr]', 'th[data-s]', '.edc', '[tabindex]:not([tabindex="-1"])'].join(",");
+const gpKeyAttrs = ["id", "data-k", "data-v", "data-tab", "data-view", "data-addr", "data-fav", "data-srv", "data-go", "data-url", "data-act",
+  "data-preset", "data-prof", "data-n", "data-q", "data-edsel", "data-f", "data-s", "data-join", "data-ed"];
+function gpShown(el) {
   if (el.closest(".view") && !el.closest(".view.on")) return false;
   const ov = el.closest(".overlay"); if (ov && !ov.classList.contains("on")) return false;
-  return getComputedStyle(el).visibility !== "hidden";
+  const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return false;
+  const cs = getComputedStyle(el); return cs.visibility !== "hidden" && cs.display !== "none" && cs.pointerEvents !== "none";
 }
-function gpItems() {
-  const ov = [...document.querySelectorAll(".overlay.on")].pop();
-  return [...(ov || document).querySelectorAll(gpSel)].filter(gpVisible);
+function gpScope() { return [...document.querySelectorAll(".overlay.on")].pop() || document; }
+function gpItems() { return [...gpScope().querySelectorAll(gpSel)].filter((e) => !e.matches("#wMin, #wClose") && gpShown(e)); }   // closing stays with Steam / the mouse
+function gpKey(el) {
+  if (!el) return "";
+  let k = el.tagName + "|" + gpKeyAttrs.map((a) => el.getAttribute(a) || "").join("|");
+  const p = el.parentElement && el.parentElement.closest("[data-k],[id]"); if (p) k += "|" + (p.getAttribute("data-k") || p.id);
+  if (!gpKeyAttrs.some((a) => el.hasAttribute(a))) k += "|" + (el.textContent || "").trim().slice(0, 40);
+  return k;
 }
-function gpSet(el) {
-  if (GP.cur) GP.cur.classList.remove("gpf");
-  GP.cur = el; if (!el) return;
-  el.classList.add("gpf"); el.scrollIntoView({ block: "nearest", inline: "nearest" });
-  if (el.matches("input, select, button")) el.focus({ preventScroll: true });
-}
-function gpMove(dx, dy) {
-  const all = gpItems(); if (!all.length) return;
-  if (!GP.cur || !all.includes(GP.cur)) { const p = $("#playBtn"); gpSet(p && all.includes(p) ? p : all[0]); return; }
-  if (GP.cur.matches("input[type=range]") && dx) {
-    const r = GP.cur, st = parseFloat(r.step) || 1; r.value = Math.min(parseFloat(r.max), Math.max(parseFloat(r.min), parseFloat(r.value) + dx * st));
-    r.dispatchEvent(new Event("input", { bubbles: true })); r.dispatchEvent(new Event("change", { bubbles: true })); return;
+function gpCenter(el) { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }
+function gpScroller(el) {   // the scrolling box the control sits in (a view, a dialog, a log box)
+  for (let n = el; n && n !== document.body; n = n.parentElement) {
+    const cs = getComputedStyle(n); if (/(auto|scroll)/.test(cs.overflowY) && n.scrollHeight > n.clientHeight + 2) return n;
   }
-  const a = GP.cur.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
+  return document.querySelector(".overlay.on .dialog") || document.querySelector(".view.on");
+}
+function gpShowHint(on) {
+  if (!GP.hint) {
+    GP.hint = document.createElement("div"); GP.hint.className = "gphint"; document.body.appendChild(GP.hint);
+  }
+  GP.hint.innerHTML = lang === "de" ? "<b>A</b> Auswählen · <b>B</b> Zurück · <b>L1/R1</b> Seiten · <b>L2/R2</b> Reiter · <b>R-Stick</b> Scrollen"
+    : "<b>A</b> Select · <b>B</b> Back · <b>L1/R1</b> Pages · <b>L2/R2</b> Tabs · <b>R stick</b> Scroll";
+  GP.hint.classList.toggle("on", on);
+}
+function gpSet(el, scroll = true) {
+  if (GP.cur && GP.cur !== el) GP.cur.classList.remove("gpf");
+  GP.cur = el; if (!el) { GP.key = ""; return; }
+  GP.key = gpKey(el); GP.pos = gpCenter(el);
+  el.classList.add("gpf");
+  if (scroll) el.scrollIntoView({ block: "center", inline: "nearest", behavior: "smooth" });
+  if (el.matches("button, select, [tabindex]")) el.focus({ preventScroll: true });
+  else if (document.activeElement && document.activeElement !== document.body && !document.activeElement.matches("input, textarea")) document.activeElement.blur();
+  document.body.classList.add("gp");
+}
+function gpDefault(all) {
+  const ov = document.querySelector(".overlay.on");
+  if (ov) return ov.querySelector("button.hot") && all.includes(ov.querySelector("button.hot")) ? ov.querySelector("button.hot") : all[0];
+  const v = document.querySelector(".view.on");
+  const pick = { "v-home": "#playBtn", "v-online": "#srvBody tr[data-addr], #srvRefresh", "v-news": "#newsList [data-url]", "v-settings": "#setTabs button.on" }[v && v.id];
+  const p = pick && document.querySelector(pick); return p && all.includes(p) ? p : (all.find((e) => !e.closest("header")) || all[0]);
+}
+function gpRestore() {   // after a re-render the highlighted element is gone: find it again
+  if (GP.cur && GP.cur.isConnected && gpShown(GP.cur)) { GP.cur.classList.add("gpf"); return; }
+  if (!GP.key) return;
+  const all = gpItems(); let el = all.find((e) => gpKey(e) === GP.key);
+  if (!el && GP.pos) { let bd = 1e9; for (const e of all) { const c = gpCenter(e), d = Math.hypot(c.x - GP.pos.x, c.y - GP.pos.y); if (d < bd) { bd = d; el = e; } } }
+  if (el) gpSet(el, false);
+}
+function gpScroll(dy) { const s = gpScroller(GP.cur || document.querySelector(".view.on")); if (s) s.scrollBy({ top: dy, behavior: "auto" }); }
+function gpMove(dx, dy) {
+  const all = gpItems(); if (!all.length) { if (dy) gpScroll(dy * 160); return; }
+  gpRestore();
+  if (!GP.cur || !all.includes(GP.cur)) { gpSet(gpDefault(all)); return; }
+  const c = GP.cur;
+  if (c.matches("input[type=range]") && dx) {
+    const st = parseFloat(c.step) || 1; c.value = Math.min(parseFloat(c.max), Math.max(parseFloat(c.min), parseFloat(c.value) + dx * st));
+    c.dispatchEvent(new Event("input", { bubbles: true })); c.dispatchEvent(new Event("change", { bubbles: true })); return;
+  }
+  if (c.matches("select") && dx) {
+    c.selectedIndex = Math.min(c.options.length - 1, Math.max(0, c.selectedIndex + dx)); c.dispatchEvent(new Event("change", { bubbles: true })); return;
+  }
+  if (c.matches("input:not([type=range]), textarea") && document.activeElement === c) c.blur();
+  const a = c.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
   let best = null, bs = 1e9;
   for (const el of all) {
-    if (el === GP.cur) continue;
+    if (el === c || el.contains(c)) continue;   // not the row the control sits in
     const b = el.getBoundingClientRect(), bx = b.left + b.width / 2, by = b.top + b.height / 2;
-    const ddx = bx - ax, ddy = by - ay;
-    const vor = dx ? ddx * dx : ddy * dy; if (vor <= 4) continue;
-    const quer = dx ? Math.abs(ddy) : Math.abs(ddx);
-    const sc = vor + quer * 2.5; if (sc < bs) { bs = sc; best = el; }
+    // overlap on the cross axis counts as "in line" (rows of toggles, button bars, table rows)
+    const vor = dx ? (dx > 0 ? b.left - a.right : a.left - b.right) : (dy > 0 ? b.top - a.bottom : a.top - b.bottom);
+    const vorC = dx ? (bx - ax) * dx : (by - ay) * dy; if (vorC <= 2) continue;
+    const ueber = dx ? Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) : Math.min(a.right, b.right) - Math.max(a.left, b.left);
+    const quer = ueber > 0 ? 0 : (dx ? Math.abs(by - ay) : Math.abs(bx - ax));
+    if (ueber <= 0 && quer > Math.abs(vorC) * (dx ? 1.2 : 3)) continue;   // only within a cone in that direction, no jumps across the window
+    const sc = Math.max(vor, 0) + vorC * 0.1 + quer * 2.2; if (sc < bs) { bs = sc; best = el; }
   }
-  if (best) gpSet(best);
+  if (best) {
+    // a long gap (text, pictures) between here and the next control: scroll the text first so it can be read
+    const s = gpScroller(c);
+    if (dy && s && s !== document.body) {
+      const br = best.getBoundingClientRect(), sr = s.getBoundingClientRect();
+      const weg = dy > 0 ? br.top - sr.bottom : sr.top - br.bottom;
+      if (weg > sr.height * 0.6 && (dy > 0 ? s.scrollTop + s.clientHeight < s.scrollHeight - 2 : s.scrollTop > 0)) { gpScroll(dy * sr.height * 0.6); return; }
+    }
+    gpSet(best);
+  } else if (dy) {
+    // nothing straight below/above: scroll on; at the end of the page take the nearest control in that direction
+    // anywhere in the row (the Save bar under a two-column page)
+    const s = gpScroller(c); const kannS = s && (dy > 0 ? s.scrollTop + s.clientHeight < s.scrollHeight - 2 : s.scrollTop > 0);
+    if (kannS) { gpScroll(dy * 200); return; }
+    let nb = null, nd = 1e9;
+    for (const el of all) { if (el === c || el.contains(c)) continue; const b = el.getBoundingClientRect(); const d = dy > 0 ? b.top - a.bottom : a.top - b.bottom; if (d > -2 && d < nd) { nd = d; nb = el; } }
+    if (nb) gpSet(nb);
+  }
 }
 function gpPress() {
+  gpRestore();
   if (!GP.cur || !gpItems().includes(GP.cur)) { gpMove(0, 0); return; }
-  if (GP.cur.matches("input[type=text], input:not([type])")) { GP.cur.focus(); return; }
-  GP.cur.click();
+  const c = GP.cur;
+  if (c.matches("input:not([type=range]):not([type=checkbox]), textarea")) {
+    if (document.activeElement === c) { c.blur(); return; }
+    c.focus(); if (S.status && S.status.platform === "steamdeck") toast(lang === "de" ? "Steam + X öffnet die Tastatur" : "Steam + X opens the keyboard", 3500);
+    return;
+  }
+  if (c.matches("select")) { c.selectedIndex = (c.selectedIndex + 1) % c.options.length; c.dispatchEvent(new Event("change", { bubbles: true })); return; }
+  c.click();
+  setTimeout(gpRestore, 0); setTimeout(gpRestore, 120);
 }
 function gpBack() {
-  const ov = [...$$(".overlay.on")].filter((o) => o.id !== "setup");
-  if (ov.length) { ov.forEach((o) => o.classList.remove("on")); return; }
-  if (!$("#v-home").classList.contains("on")) { const h = $('#nav button[data-view="home"]'); if (h) h.click(); gpSet($("#playBtn")); }
+  const a = document.activeElement;
+  if (a && a.matches("input, textarea") && a !== document.body) { a.blur(); return; }
+  const ov = [...$$(".overlay.on")].filter((o) => o.id !== "setup" || !o.querySelector(".prog"));
+  if (ov.length) { const o = ov.pop(); const c = o.querySelector("#suCancel, #pwCancel, #updLater, #stLater, #finClose, #exOk, #updBg"); if (c) c.click(); else o.classList.remove("on"); GP.cur = null; setTimeout(() => gpMove(0, 0), 0); return; }
+  if (!$("#v-home").classList.contains("on")) { const h = $('#nav button[data-view="home"]'); if (h) h.click(); setTimeout(() => gpSet($("#playBtn")), 0); }
 }
 function gpPage(d) {
+  if ($(".overlay.on")) return;
   const tabs = [...$$("#nav button[data-view]")]; const i = tabs.findIndex((b) => b.classList.contains("on"));
-  const n = tabs[(i + d + tabs.length) % tabs.length]; if (n) { n.click(); GP.cur = null; gpMove(0, 0); }
+  const n = tabs[(i + d + tabs.length) % tabs.length]; if (n) { n.click(); GP.cur = null; GP.key = ""; setTimeout(() => gpMove(0, 0), 0); }
 }
-function gpTick(ts) {
+function gpSubPage(d) {
+  if ($(".overlay.on") || !$("#v-settings").classList.contains("on")) return;
+  const tabs = [...$$("#setTabs button")]; const i = tabs.findIndex((b) => b.classList.contains("on"));
+  const n = tabs[(i + d + tabs.length) % tabs.length]; if (n) { n.click(); setTimeout(() => { const t2 = $("#setTabs button.on"); if (t2) gpSet(t2); }, 0); }
+}
+function gpTick() {
   const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
-  const now = {};
+  const now = {}; let sy = 0;
   for (const p of pads) {
-    const b = (i) => p.buttons[i] && p.buttons[i].pressed;
-    const ax = p.axes[0] || 0, ay = p.axes[1] || 0;
-    now.up = now.up || b(12) || ay < -0.55; now.down = now.down || b(13) || ay > 0.55;
-    now.left = now.left || b(14) || ax < -0.55; now.right = now.right || b(15) || ax > 0.55;
-    now.a = now.a || b(0); now.b = now.b || b(1); now.start = now.start || b(9); now.l1 = now.l1 || b(4); now.r1 = now.r1 || b(5);
+    const b = (i) => p.buttons[i] && (p.buttons[i].pressed || p.buttons[i].value > 0.5);
+    const ax = p.axes[0] || 0, ay = p.axes[1] || 0, ry = p.axes[3] || 0;
+    const halt = (k, v) => GP.held[k] ? v > 0.35 : v > 0.6;   // hysteresis: no flicker at the edge of the stick
+    now.up = now.up || b(12) || halt("up", -ay); now.down = now.down || b(13) || halt("down", ay);
+    now.left = now.left || b(14) || halt("left", -ax); now.right = now.right || b(15) || halt("right", ax);
+    now.a = now.a || b(0); now.b = now.b || b(1); now.x = now.x || b(2); now.start = now.start || b(9);
+    now.l1 = now.l1 || b(4); now.r1 = now.r1 || b(5); now.l2 = now.l2 || b(6); now.r2 = now.r2 || b(7);
+    if (Math.abs(ry) > 0.2) sy = ry;
   }
   const t0 = performance.now();
+  if (Object.values(now).some(Boolean) || sy) { if (!GP.lastPad || t0 - GP.lastPad > 4000) { gpShowHint(true); gpRestore(); } GP.lastPad = t0; }
   const flanke = (k) => now[k] && !GP.held[k];
   for (const [k, dx, dy] of [["up", 0, -1], ["down", 0, 1], ["left", -1, 0], ["right", 1, 0]]) {
-    if (flanke(k)) { gpMove(dx, dy); GP.next = t0 + 380; }
-    else if (now[k] && t0 >= GP.next) { gpMove(dx, dy); GP.next = t0 + 110; }
+    if (flanke(k)) { gpMove(dx, dy); GP.next[k] = t0 + 380; }
+    else if (now[k] && t0 >= (GP.next[k] || 0)) { gpMove(dx, dy); GP.next[k] = t0 + 110; }
   }
+  if (sy) gpScroll(Math.sign(sy) * Math.pow(Math.abs(sy), 1.6) * 22);
   if (flanke("a")) gpPress();
   if (flanke("b")) gpBack();
+  if (flanke("x") && $("#v-online").classList.contains("on") && !$(".overlay.on")) $("#srvRefresh").click();
   if (flanke("start") && $("#v-home").classList.contains("on") && !$(".overlay.on")) play();
   if (flanke("l1")) gpPage(-1);
   if (flanke("r1")) gpPage(1);
+  if (flanke("l2")) gpSubPage(-1);
+  if (flanke("r2")) gpSubPage(1);
   GP.held = now;
   GP.raf = requestAnimationFrame(gpTick);
 }
 function gpInit() {
   if (!GP.raf) GP.raf = requestAnimationFrame(gpTick);
-  // arrow keys (Steam Input desktop templates send them) move the same highlight
+  // re-renders (toggle, tab, server list refresh) replace the DOM: put the highlight back on the same control
+  new MutationObserver(() => { if (GP.cur && !GP.cur.isConnected) requestAnimationFrame(gpRestore); }).observe(document.body, { childList: true, subtree: true });
   document.addEventListener("keydown", (e) => {
-    if (e.target.closest("input[type=text], input:not([type]), textarea")) return;
+    const inField = e.target.closest && e.target.closest("input:not([type=range]), textarea");
+    if (inField) {
+      if (e.key === "Escape" || ((e.key === "ArrowUp" || e.key === "ArrowDown") && e.target.type !== "number")) { e.preventDefault(); e.target.blur(); if (e.key !== "Escape") gpMove(0, e.key === "ArrowUp" ? -1 : 1); }
+      return;
+    }
     const m = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
-    if (m) { e.preventDefault(); gpMove(m[0], m[1]); }
-    else if (e.key === " " && GP.cur) { e.preventDefault(); gpPress(); }
+    if (m) { e.preventDefault(); GP.lastPad = performance.now(); gpMove(m[0], m[1]); }
+    else if ((e.key === " " || e.key === "Enter") && GP.cur) { e.preventDefault(); gpPress(); }
+    else if (e.key === "Escape") { e.preventDefault(); gpBack(); }
+    else if (e.key === "PageDown" || e.key === "PageUp") { e.preventDefault(); gpScroll((e.key === "PageDown" ? 1 : -1) * 400); }
   });
-  document.addEventListener("mousemove", () => { if (GP.cur && !GP.cur.matches("input")) { GP.cur.classList.remove("gpf"); GP.cur = null; } });
+  // only a real mouse move hides the highlight (the Deck's trackpads and gyro send tiny moves all the time)
+  document.addEventListener("mousemove", (e) => {
+    const t = performance.now();
+    if (!GP.mouse || t - GP.mouse.t > 300) { GP.mouse = { x: e.screenX, y: e.screenY, t }; return; }
+    if (Math.hypot(e.screenX - GP.mouse.x, e.screenY - GP.mouse.y) < 40 || t - GP.lastPad < 1500) return;
+    GP.mouse = null;
+    if (GP.cur && !(GP.cur.matches("input") && document.activeElement === GP.cur)) { GP.cur.classList.remove("gpf"); GP.cur = null; GP.key = ""; }
+    document.body.classList.remove("gp");
+    gpShowHint(false);
+  });
 }
 
 // ---------------- Automatische Updates ----------------

@@ -4,6 +4,7 @@ Patch notes, dev logs and what we're working on next. The same posts also show u
 
 | Date | Post | Type |
 |---|---|---|
+| 2026-11-30 | [Crystal Cut 1.4.4 Hotfix: controller aiming, scopes, Steam Deck launcher and PAL speed](2026-11-30-patch-notes-1-4-4.md) | Hotfix |
 | 2026-11-30 | [Crystal Cut 1.4.3: TimeSplitters 2 goes online, and runs on weak PCs too](2026-11-30-patch-notes-1-4-3.md) | Release |
 | 2026-11-29 | [Crystal Cut 1.4.2: TimeSplitters 2 goes online](2026-11-29-patch-notes-1-4-2.md) (shipped in 1.4.3) | Release notes |
 | 2026-11-28 | [Online lobbies are coming to TimeSplitters 2](2026-11-28-devlog-online-lobbies.md) | Coming soon |

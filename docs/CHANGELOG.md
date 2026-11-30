@@ -5,6 +5,19 @@
 Every runtime build gets a number (`pcNNN`). Only builds that changed something visible are listed; the bug details
 are in [FINDINGS](FINDINGS.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md).
 
+## 30 November 2026: 1.4.4 Hotfix: controller aiming and scopes
+
+| Area | What changed | Checked |
+|---|---|---|
+| **Modern pad aiming** (#41) | the right stick takes over while a captured mouse only jitters (under 3 counts per frame, no real move for 0.5 s); a real mouse move takes control back (`TS2_PAD_VORRANG=0` = old rule) | real controller path with a mouse jittering 1 count per frame: before the stick did nothing, now it turns the view |
+| **Launcher settings** (#41) | switches saved as `true`/`false` by older launchers are turned into `1`/`0` when the launcher opens (the game read `true` as off) | |
+| **Scope stick** (#41) | dead zone and curve work on the length of the stick push, the direction is kept: diagonals no longer snap to an axis (`TS2_PADZOOM_RADIAL=0` = per axis) | scope at 56 % on both axes moves the crosshair evenly on both |
+| **Scope panning** (#21) | classic gamepad aim: curve instead of a flat slow-down, from about 90 % the view turns at the edge like the original | 84 % stick turns the view like the original; regression case `padscope` |
+| **Scope red dot** (#21) | compared with the original in PCSX2: the red dot shows where the shot goes and moves with the sway; the port draws it in the same place | PCSX2 (software and Vulkan) against the port, same spot in Siberia |
+| **Steady crosshair** (#35) | the launcher saves the switch (the key was missing from its list) | launcher keys checked against the settings it shows |
+| **Steam Deck launcher** | controller navigation rebuilt: every control reachable, scrolling, right stick scroll, L1/R1 pages, L2/R2 option tabs, button hints | |
+| **PGO** | the profile now also covers the PAL disc | over 99 % of the functions match on both discs |
+
 ## 30 November 2026: 1.4.3 Online and performance
 
 1.4.2 was never released on its own, everything below is in 1.4.3.
