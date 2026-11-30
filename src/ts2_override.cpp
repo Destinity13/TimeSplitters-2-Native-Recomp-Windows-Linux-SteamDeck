@@ -2773,6 +2773,7 @@ namespace
     std::atomic<bool> g_ts2EigenesZiel{false};
 static std::atomic<bool> g_ts2EgoAktiv{false};
 static std::atomic<bool> g_ts2KameraGeschuetz{false};
+static std::atomic<bool> g_ts2RuhigZiel{false};
 static std::atomic<bool> g_ts2ZoomAktiv{false};
 static std::atomic<int> g_ts2FovWunsch{60};
     std::atomic<bool> g_ts2MausZielt{false};
@@ -2900,8 +2901,14 @@ static std::atomic<int> g_ts2FovWunsch{60};
                 if (seqAn && cam >= 0x100000u && cam < (PS2_RAM_SIZE - 0x1000u) && (pb & PS2_RAM_MASK) + 0x1B0u < PS2_RAM_SIZE)
                 {
                     const uint32_t q = pb & PS2_RAM_MASK;
-                    const bool seq = std::fabs(rf(r, cam + 0x27C) - rf(r, q + 0x1A0)) > 0.5f || std::fabs(rf(r, cam + 0x280) - rf(r, q + 0x1A4)) > 0.5f ||
-                                     std::fabs(rf(r, cam + 0x284) - rf(r, q + 0x1A8)) > 0.5f;
+                    bool seq = std::fabs(rf(r, cam + 0x27C) - rf(r, q + 0x1A0)) > 0.5f || std::fabs(rf(r, cam + 0x280) - rf(r, q + 0x1A4)) > 0.5f ||
+                               std::fabs(rf(r, cam + 0x284) - rf(r, q + 0x1A8)) > 0.5f;
+
+                    {
+                        static const bool treppeAn = [] { const char *e = std::getenv("TS2_TREPPE"); return !(e && *e == '0'); }();
+                        const float tx = rf(r, cam + 0x27C) - rf(r, q + 0x1A0), ty = rf(r, cam + 0x280) - rf(r, q + 0x1A4), tz = rf(r, cam + 0x284) - rf(r, q + 0x1A8);
+                        if (treppeAn && seq && std::sqrt(tx * tx + tz * tz) < 0.3f && std::fabs(ty) < 1.2f) seq = false;
+                    }
 
                     static const bool nahAn = [] { const char *e = std::getenv("TS2_KAMERA_NAH"); return !(e && *e == '0'); }();
                     const float kdx = rf(r, cam + 0x27C) - rf(r, q + 0x1A0), kdy = rf(r, cam + 0x280) - rf(r, q + 0x1A4), kdz = rf(r, cam + 0x284) - rf(r, q + 0x1A8);
@@ -2922,6 +2929,8 @@ static std::atomic<int> g_ts2FovWunsch{60};
                     static bool altSeq = false, altNah = false;
                     if (seq != altSeq || nah != altNah) { altSeq = seq; altNah = nah; std::fprintf(stderr, "[maus] %s\n", !seq ? "cutscene over" : nah ? "camera near the player (mounted gun or camera shake): mouse layer stays on" : "cutscene camera: mouse layer paused"); }
 
+                    static const bool probeAn = [] { const char *e = std::getenv("TS2_KAMERA_PROBE"); return e && *e == '1'; }();
+                    if (probeAn)
                     {
                         static uint64_t probeBis = 0; static std::vector<uint32_t> alt;
                         if (seq && probeBis == 0) { probeBis = tick + 40; alt.clear();
@@ -2971,6 +2980,15 @@ static std::atomic<int> g_ts2FovWunsch{60};
             static const bool immerZiel = [] { const char *e = std::getenv("TS2_MAUS_ZIELMODUS"); return !(e && *e == '0'); }();
             bool dauer = gefangen && ego && (immerZiel || ::ps2xGsBridgeOption(5, 0) != 0);
             const bool dauerBasis = dauer;
+
+            {
+                static const int envRuhig = [] { const char *e = std::getenv("TS2_RUHIG"); return (e && *e == '1') ? 1 : 0; }();
+                static int ruhig = 0; if ((tick & 31u) == 0u) ruhig = ::ps2xGsBridgeOption(45, envRuhig);
+                const bool an = ruhig != 0 && ego && (gefangen || padZiel);
+                g_ts2RuhigZiel.store(an, std::memory_order_relaxed);
+                const uint32_t q = pb & PS2_RAM_MASK;
+                if (an && q >= 0x100000u && q + 0x8C0u < PS2_RAM_SIZE) { const float null = 0.f; std::memcpy(const_cast<uint8_t *>(r) + q + 0x8B8u, &null, 4); std::memcpy(const_cast<uint8_t *>(r) + q + 0x8BCu, &null, 4); }
+            }
 
             { static const std::pair<uint64_t, uint64_t> pz = [] { const char *e = std::getenv("TS2_ZIEL_PAUSE"); uint64_t a = 0, b = 0; if (e) std::sscanf(e, "%llu-%llu", reinterpret_cast<unsigned long long *>(&a), reinterpret_cast<unsigned long long *>(&b)); return std::make_pair(a, b); }();
               if (pz.second && tick >= pz.first && tick < pz.second) dauer = false; }
@@ -3139,7 +3157,9 @@ static std::atomic<int> g_ts2FovWunsch{60};
                 altZoom = zoomt; altL2 = roh; altGehalten = zielmodus || roh;
 
                 static const bool dpadAlt = [] { const char *e = std::getenv("TS2_DPAD_ZOOM"); return e && *e == '1'; }();
-                const uint32_t dpadMaske = (!dpadAlt && dauer && !zoomt) ? 0x0050u : 0u;
+
+                const bool pausiertJetzt = g_ps2xSpielPause.load(std::memory_order_relaxed) != 0;
+                const uint32_t dpadMaske = (!dpadAlt && dauer && !zoomt && !pausiertJetzt) ? 0x0050u : 0u;
                 g_ps2xPadMaske.store((loslassen > 0 ? 0x0100u : 0u) | dpadMaske, std::memory_order_relaxed);
                 if (loslassen > 0) --loslassen;
             }
@@ -5380,6 +5400,28 @@ namespace
                 (void)rt;
             });
 
+        if (kTs2PalBuild)
+        {
+            static PS2Runtime::RecompiledFunction s_sprintf = runtime.lookupFunction(0x00490A40u);
+            static const bool zeitAn = [] { const char *e = std::getenv("TS2_PAL_ZEIT"); return !(e && *e == '0'); }();
+            if (s_sprintf && zeitAn)
+                runtime.registerFunction(0x00490A40u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
+                    int reg = 0;
+                    switch (GPR_U32(c, 31))
+                    {
+                        case 0x00324EE8u: reg = 8; break;
+                        case 0x00327C20u: case 0x00327CA4u: case 0x00327DACu: case 0x00327E64u: reg = 9; break;
+                        default: break;
+                    }
+                    if (reg)
+                    {
+                        const int32_t v = static_cast<int32_t>(GPR_U32(c, reg));
+                        if (v >= 0 && v < 120) SET_GPR_U32(c, reg, static_cast<uint32_t>(v * 5 / 6));
+                    }
+                    s_sprintf(r, c, rt);
+                });
+        }
+
         {
             static PS2Runtime::RecompiledFunction s_lstart = runtime.lookupFunction(kTs2PalBuild ? 0x00235600u : 0x002355B0u);
             if (s_lstart)
@@ -5668,6 +5710,7 @@ namespace
                     {
                         static const bool an = [] { const char *e = std::getenv("TS2_KREUZ_FIX"); return !(e && *e == '0'); }();
                         uint32_t pb = 0; std::memcpy(&pb, r + ts2impact::kSpielerZeiger, 4); pb &= PS2_RAM_MASK;
+                        if (g_ts2RuhigZiel.load(std::memory_order_relaxed) && pb >= 0x100000u && pb < PS2_RAM_SIZE - 0x900u) { const float null = 0.f; std::memcpy(r + pb + 0x8B8u, &null, 4); std::memcpy(r + pb + 0x8BCu, &null, 4); }
                         if (an && pb >= 0x100000u && pb < PS2_RAM_SIZE - 0x900u)
                         { float sx = 0.f, sy = 0.f; std::memcpy(&sx, r + pb + 0x8B8u, 4); std::memcpy(&sy, r + pb + 0x8BCu, 4);
                           if (std::isfinite(sx) && std::isfinite(sy) && std::fabs(sx) <= 1.5f && std::fabs(sy) <= 1.5f) ps2xKreuzPunkt(320.f + sx * 203.3f, 224.f + sy * (kTs2PalBuild ? 202.8f : 178.2f)); }
@@ -5683,6 +5726,7 @@ namespace
                 runtime.registerFunction(0x003362B0u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
                     static const bool an = [] { const char *e = std::getenv("TS2_KREUZ_FIX"); return !(e && *e == '0'); }();
                     uint32_t pb = 0; std::memcpy(&pb, r + 0x0059EAACu, 4); pb &= PS2_RAM_MASK;
+                    if (g_ts2RuhigZiel.load(std::memory_order_relaxed) && pb >= 0x100000u && pb < PS2_RAM_SIZE - 0x900u) { const float null = 0.f; std::memcpy(r + pb + 0x8B8u, &null, 4); std::memcpy(r + pb + 0x8BCu, &null, 4); }
                     if (an && pb >= 0x100000u && pb < PS2_RAM_SIZE - 0x900u)
                     { float sx = 0.f, sy = 0.f; std::memcpy(&sx, r + pb + 0x8B8u, 4); std::memcpy(&sy, r + pb + 0x8BCu, 4);
                       if (std::isfinite(sx) && std::isfinite(sy) && std::fabs(sx) <= 1.5f && std::fabs(sy) <= 1.5f) ps2xKreuzPunkt(320.f + sx * 203.3f, 224.f + sy * (kTs2PalBuild ? 202.8f : 178.2f));
@@ -5708,6 +5752,7 @@ namespace
             if (s_zielHud)
                 runtime.registerFunction(0x002E18E8u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
                     static unsigned n = 0, weg = 0; const bool aus = g_ts2EigenesZiel.load(std::memory_order_relaxed);
+                    if (g_ts2RuhigZiel.load(std::memory_order_relaxed)) { uint32_t pz = 0; std::memcpy(&pz, r + ts2impact::kSpielerZeiger, 4); pz &= PS2_RAM_MASK; if (pz >= 0x100000u && pz < PS2_RAM_SIZE - 0x900u) { const float null = 0.f; std::memcpy(r + pz + 0x8B8u, &null, 4); std::memcpy(r + pz + 0x8BCu, &null, 4); } }
                     if (aus) ++weg;
                     if (++n == 1 || n % 600 == 0) std::fprintf(stderr, "[zielhud] %u calls, %u hidden\n", n, weg);
                     {

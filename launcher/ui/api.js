@@ -17,9 +17,14 @@
       status: () => inv("status"),
       settingsLoad: () => inv("settings_load"),
       settingsSave: (ini, start) => inv("settings_save", { ini, start }),
+      profileList: () => inv("profile_list"),
+      profileSave: (name) => inv("profile_save", { name }),
+      profileLoad: (name) => inv("profile_load", { name }),
+      profileDelete: (name) => inv("profile_delete", { name }),
       pickIso: () => inv("pick_iso"),
       setup: (iso) => inv("setup_start", { iso }),
-      play: () => inv("play"),
+      play: (lobby, browser) => inv("play", { lobby: lobby ?? null, browser: !!browser }),
+      queryLobbies: (addr) => inv("query_lobbies", { addr }),
       queryServers: (addrs) => inv("query_servers", { addrs }),
       queryBoard: (addr) => inv("query_board", { addr }),
       fetchText: (url) => inv("fetch_text", { url }),
@@ -45,11 +50,12 @@
   const listeners = {};
   const emit = (ev, p) => (listeners[ev] || []).forEach((cb) => cb(p));
   let ini = { aufloesung: "4", bildformat: "4", fxaa: "0", cas: "1", cas_staerke: "25", texturfilter: "2", anisotrop: "16", tv_shader: "0",
-    effekte: "aus", vsync: "0", fps_anzeige: "0", hd_text: "1", lautstaerke: "100", maus_zielen: "1", maus_empfindlichkeit: "30",
+    effekte: "aus", vsync: "0", fps_anzeige: "0", hd_text: "1", treffer_toenung: "100", lebensbogen: "100", weiche_schnitte: "0", lautstaerke: "100", maus_zielen: "1", maus_empfindlichkeit: "30",
     maus_invertiert: "0", maus_zielmodus_dauer: "0", zoom_empfindlichkeit: "50", vibration: "1", vibration_staerke: "100", sprache: "-1",
     trilinear: "2", dithering: "0", vollbild: "0", online_name: "", online_server: "", online_favoriten: "" };
-  let start = { widescreen: true, fullscreen: false, letterbox: false, renderer: "3" };
+  let start = { widescreen: true, fullscreen: false, letterbox: false, renderer: "3", game_lang: "en" };
   const fakeSrv = {
+    "31.70.93.64:27713": { name: "TS2 Online EU", players: 23, max: 64, pw: false, motd: "Official Online+ gateway", ping: 18 },
     "ts2.example.net": { name: "Siberia Night Club", players: 7, max: 16, pw: false, motd: "Deathmatch rotation · EU", ping: 24 },
     "eu1.timesplit.example": { name: "Chicago Arcade [EU]", players: 12, max: 16, pw: false, motd: "Bots on, monkeys welcome", ping: 41 },
     "us.timesplit.example": { name: "Neo Tokyo US-East", players: 3, max: 12, pw: false, motd: "Capture the bag Fridays", ping: 112 },
@@ -57,14 +63,19 @@
     "lan.example.com": { name: "Monkey Assistant Party", players: 16, max: 16, pw: false, motd: "Full house!", ping: 58 },
   };
   let hosting = false;
+  const profs = { "Steam Deck": {}, "Couch co-op": {} };   // browser preview only
   window.API = {
     real: false, URLS,
-    status: async () => ({ platform: /Win/.test(navigator.platform) ? "windows" : "linux", version: "1.0.1", ready: true, iso: "TimeSplitters 2 (USA).iso", build: "pc034" }),
+    status: async () => ({ platform: /Win/.test(navigator.platform) ? "windows" : "linux", version: "1.2.0", ready: true, iso: "TimeSplitters 2 (USA).iso", build: "game" }),
     settingsLoad: async () => ({ ini: { ...ini }, start: { ...start } }),
     settingsSave: async (i, s) => { ini = { ...ini, ...i }; start = { ...start, ...s }; return true; },
+    profileList: async () => Object.keys(profs).sort(),
+    profileSave: async (n) => { profs[n] = { ...ini }; return true; },
+    profileLoad: async (n) => { ini = { ...(profs[n] || ini) }; return true; },
+    profileDelete: async (n) => { delete profs[n]; return true; },
     pickIso: async () => "TimeSplitters 2 (USA).iso",
     setup: async () => {
-      const steps = ["Disc prüfen (SLUS-203.14)", "Dateien entpacken", "ELF rekompilieren", "Laufzeit bauen", "Fertig"];
+      const steps = ["Disc prüfen (SLUS-20314 / SLES-50877)", "Dateien entpacken", "ELF rekompilieren", "Laufzeit bauen", "Fertig"];
       let p = 0;
       const t = setInterval(() => {
         p += 4; emit("setup", { kind: "pct", value: String(Math.min(p, 100)) });
@@ -75,10 +86,13 @@
       return true;
     },
     play: async () => { emit("game", { state: "running" }); setTimeout(() => emit("game", { state: "exited", code: 0 }), 4000); return true; },
+    queryLobbies: async (addr) => { await new Promise((r) => setTimeout(r, 300)); return addr.startsWith("31.70") ? [{ session: 1, host: "Destinity13", players: 3 }, { session: 2, host: "Lukas", players: 1 }] : []; },
     queryServers: async (addrs) => { await new Promise((r) => setTimeout(r, 600));
       return addrs.map((a) => fakeSrv[a] ? { addr: a, ok: true, proto: 1, ...fakeSrv[a], ping: fakeSrv[a].ping + Math.round(Math.random() * 8) } : { addr: a, ok: false }); },
     fetchText: async (url) => {
       if (url === URLS.servers) return Object.keys(fakeSrv).join("\n") + "\nold.example.net\n";
+      if (url === URLS.news && window.__MOCK_NEWS) return JSON.stringify(window.__MOCK_NEWS);
+      if (url === URLS.releases && window.__MOCK_NEWS) return "[]";
       if (url === URLS.news) return JSON.stringify([{ date: "2026-11-12", title: "Neuer Launcher", tag: "Launcher", body: "Komplett neuer Start-Launcher mit Serverbrowser, News und allen Einstellungen an einem Ort." }]);
       if (url === URLS.releases) return JSON.stringify([
         { tag_name: "v1.0.1", name: "1.0.1 – Windows is here", published_at: "2026-11-11T10:00:00Z", html_url: URLS.repo + "/releases/tag/v1.0.1",

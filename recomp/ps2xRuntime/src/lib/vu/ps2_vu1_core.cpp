@@ -1,3 +1,4 @@
+#include <array>
 #include <set>
 #include <immintrin.h>
 #include <mutex>
@@ -1992,6 +1993,29 @@ extern VU1Interpreter::CompiledFn vu1CompiledMatch(const uint8_t *code, uint32_t
     return nullptr;
 }
 
+// CRC32C step (same result as _mm_crc32_u64). The prebuilt runtime is built for SSE4.1 only (old CPUs, issue #26),
+// so the SSE4.2 instruction is used only where the CPU has it; otherwise a table gives the identical value.
+#if defined(__x86_64__) || defined(_M_X64)
+__attribute__((target("sse4.2,crc32"))) static uint64_t ps2xCrc32cHw(uint64_t c, uint64_t v) { return _mm_crc32_u64(c, v); }
+#endif
+static uint64_t ps2xCrc32cU64(uint64_t c, uint64_t v)
+{
+#if defined(__x86_64__) || defined(_M_X64)
+    static const bool hw = __builtin_cpu_supports("sse4.2");
+    if (hw) return ps2xCrc32cHw(c, v);
+#endif
+    static const auto tab = [] { std::array<uint32_t, 256> t{}; for (uint32_t i = 0; i < 256; ++i) { uint32_t r = i; for (int k = 0; k < 8; ++k) r = (r >> 1) ^ (0x82F63B78u & (0u - (r & 1u))); t[i] = r; } return t; }();
+    uint32_t r = static_cast<uint32_t>(c);
+    for (int k = 0; k < 8; ++k) { r = tab[(r ^ static_cast<uint32_t>(v)) & 0xFFu] ^ (r >> 8); v >>= 8; }
+    return r;
+}
+
+void VU1Interpreter::dumpDecodedImage(const uint8_t *vuCode, uint32_t codeSize, const char *path)
+{
+    VU1Interpreter vu(Unit::VU1);
+    vu.dumpDecoded(vuCode, codeSize, path);
+}
+
 void VU1Interpreter::dumpDecoded(const uint8_t *vuCode, uint32_t codeSize, const char *path) const
 {
     FILE *w = std::fopen(path, "w");
@@ -2307,7 +2331,7 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                 for (; k + 16u <= codeSize; k += 16u, q += 16)
                 {
                     uint64_t w0, w1; std::memcpy(&w0, q, 8); std::memcpy(&w1, q + 8, 8);
-                    c0 = _mm_crc32_u64(c0, w0); c1 = _mm_crc32_u64(c1, w1);
+                    c0 = ps2xCrc32cU64(c0, w0); c1 = ps2xCrc32cU64(c1, w1);
                 }
                 recHash = ((c0 << 32) | (c1 & 0xFFFFFFFFu)) ^ (0xC2B2AE3D27D4EB4Full * codeSize) ^ 0x5A5A000000000000ull;
             }

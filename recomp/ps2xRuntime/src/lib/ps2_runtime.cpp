@@ -609,6 +609,7 @@ namespace ps2x_mtvu
     std::atomic<uint32_t> g_fbrst{0};    // VU0 FBRST at the time of handover (D/T bit enable)
     std::atomic<uint32_t> g_stopBits{0}; // D/T stop of the last program
     static std::atomic<uint64_t> g_waits{0}, g_jobCount{0}, g_waitUs{0}, g_busyUs{0}, g_cpuUs{0};
+    static bool statAn() { static const bool on = [] { const char *e = std::getenv("PS2X_MTVU_STAT"); return e && *e == '1'; }(); return on; }   // 1.4.3
 
     bool enabled()
     {
@@ -619,6 +620,12 @@ namespace ps2x_mtvu
     {
         if (!g_ps2xVu1Pending.load(std::memory_order_acquire) || g_ps2xOnVu1Worker)
             return;
+        if (!statAn())
+        {
+            std::unique_lock<std::mutex> lk(g_mutex);
+            g_cvIdle.wait(lk, [] { return !g_running && g_jobs.empty(); });
+            return;
+        }
         const auto t0 = std::chrono::steady_clock::now();
         {
             std::unique_lock<std::mutex> lk(g_mutex);
@@ -652,13 +659,21 @@ namespace ps2x_mtvu
                 g_jobs.pop_front();
                 g_running = true;
             }
-            const auto tj = std::chrono::steady_clock::now();
-            timespec c0{}, c1{}; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &c0);
-            job();
-            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &c1); // pure computing time of the job (without waiting for the GS thread)
-            g_cpuUs.fetch_add((uint64_t)((c1.tv_sec - c0.tv_sec) * 1000000LL + (c1.tv_nsec - c0.tv_nsec) / 1000LL), std::memory_order_relaxed);
-            ::ps2xGsBridgeFlush(); // Grafikpakete dieses Auftrags abgeben
-            g_busyUs.fetch_add(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - tj).count(), std::memory_order_relaxed);
+            if (statAn())
+            {
+                const auto tj = std::chrono::steady_clock::now();
+                timespec c0{}, c1{}; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &c0);
+                job();
+                clock_gettime(CLOCK_THREAD_CPUTIME_ID, &c1); // pure computing time of the job (without waiting for the GS thread)
+                g_cpuUs.fetch_add((uint64_t)((c1.tv_sec - c0.tv_sec) * 1000000LL + (c1.tv_nsec - c0.tv_nsec) / 1000LL), std::memory_order_relaxed);
+                ::ps2xGsBridgeFlush(); // Grafikpakete dieses Auftrags abgeben
+                g_busyUs.fetch_add(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - tj).count(), std::memory_order_relaxed);
+            }
+            else
+            {
+                job();
+                ::ps2xGsBridgeFlush();
+            }
             bool idle;
             {
                 std::lock_guard<std::mutex> lk(g_mutex);

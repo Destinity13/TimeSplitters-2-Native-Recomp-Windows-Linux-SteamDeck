@@ -23,7 +23,7 @@
 
 class GS;
 
-constexpr uint32_t PS2_RAM_SIZE = 32u * 1024u * 1024u; // 32MB
+constexpr uint32_t PS2_RAM_SIZE = 128u * 1024u * 1024u; // TS2 default since 19 Nov: 128MB (the override moves the game heap above 32MB; TS2_RAM32=1 builds keep 32MB)
 constexpr uint32_t PS2_RAM_MASK = PS2_RAM_SIZE - 1u;   // Mask for 32MB alignment
 constexpr uint32_t PS2_RAM_BASE = 0x00000000;          // Physical base of RDRAM
 constexpr uint32_t PS2_SCRATCHPAD_BASE = 0x70000000;

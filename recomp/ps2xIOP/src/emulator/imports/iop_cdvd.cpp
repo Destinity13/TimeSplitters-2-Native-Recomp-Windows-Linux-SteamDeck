@@ -2,6 +2,10 @@
 #include <cstdlib>
 #include "iop_cdvd.h"
 
+// Game hook (TS2 port): serve sectors of patched archives at virtual LSNs past the disc end. Returns true when it
+// filled the buffer. Set by the game override; null = off.
+extern "C" { bool (*g_ps2xCdOverlay)(unsigned lsn, unsigned sectors, unsigned char *out) = nullptr; }
+
 #include "../core/iop_cpu.h"
 #include "../core/iop_kernel.h"
 #include "../core/iop_memory.h"
@@ -764,8 +768,8 @@ namespace ps2x::iop::detail
             const size_t byteCount = static_cast<size_t>(byteCount64);
             std::vector<uint8_t> bytes(byteCount, 0u);
 
-            bool read = false;
-            const std::string imagePath = host.hostPath(HostPathKind::CdImage);
+            bool read = g_ps2xCdOverlay && g_ps2xCdOverlay(lsn, sectors, bytes.data());
+            const std::string imagePath = read ? std::string() : host.hostPath(HostPathKind::CdImage);
             if (!imagePath.empty())
             {
                 if (imageHandle == 0u)
@@ -795,6 +799,25 @@ namespace ps2x::iop::detail
                 }
             }
 
+            // TS2 restored content (Vanilla+ text, user request 18 Nov): unused text slots that the restored weapons use get
+            // their weapon names. Content based (whole string incl. the terminating zero, same length), so every disc and
+            // every read position works; TS2_RESTORED=0 = off.
+            if (read)
+            {
+                static const bool an = [] { const char *e = std::getenv("TS2_RESTORED"); return !(e && *e == '0'); }();
+                struct Txt { const char *alt, *neu; size_t n; };
+                static const Txt kTxt[] = {{"Gun Sounds", "Mox Weapon", 11}, {"All Enemies Small", "Desert Eagle (x2)", 18}, {"Barrel Robot", "Desert Eagle", 13}};
+                if (an)
+                    for (const Txt &t : kTxt)
+                        for (size_t i = 0; i + t.n <= bytes.size();)
+                        {
+                            const void *f = std::memchr(bytes.data() + i, t.alt[0], bytes.size() - i - t.n + 1);
+                            if (!f) break;
+                            const size_t k = static_cast<size_t>(static_cast<const uint8_t *>(f) - bytes.data());
+                            if (std::memcmp(bytes.data() + k, t.alt, t.n) == 0) { std::memcpy(bytes.data() + k, t.neu, t.n); i = k + t.n; }
+                            else i = k + 1;
+                        }
+            }
             if (!read || !memory.writeRam(destination, bytes.data(), bytes.size()))
             {
                 lastError = kCdvdErrorRead;

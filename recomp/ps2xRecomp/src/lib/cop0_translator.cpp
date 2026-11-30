@@ -44,9 +44,7 @@ namespace ps2recomp
             case COP0_REG_BADVADDR:
                 return fmt::format("SET_GPR_S32(ctx, {}, (int32_t)ctx->cop0_badvaddr);", rt);
             case COP0_REG_COUNT:
-                // Count laeuft auf der PS2 mit dem EE-Takt (294,912 MHz). Spiele messen damit Zeit (TS2: Netzwerk-Uhr);
-                // ein eingefrorener Wert haelt solche Uhren an. Die Laufzeit liefert einen echten, laufenden Zaehler.
-                return fmt::format("SET_GPR_S32(ctx, {}, (int32_t)[] {{ extern uint32_t ps2xCop0Count(); return ps2xCop0Count(); }}());", rt);
+                return fmt::format("SET_GPR_S32(ctx, {}, (int32_t)ctx->cop0_count);", rt);
             case COP0_REG_ENTRYHI:
                 return fmt::format("SET_GPR_S32(ctx, {}, (int32_t)ctx->cop0_entryhi);", rt);
             case COP0_REG_COMPARE:

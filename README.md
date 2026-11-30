@@ -6,7 +6,8 @@
 
 **The PS2 classic, recompiled into a real PC game. No emulator.<br>
 Windows, Linux and Steam Deck. USA and PAL disc. Cut content restored from your own disc.<br>
-And now online: lobbies, a server browser and Story co-op for up to 4 PCs.**
+Online for the first time ever: lobbies, a server browser and Story co-op for up to 4 PCs.<br>
+And light enough for old laptops and handhelds.**
 
 [![Download](https://img.shields.io/github/v/release/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck?style=for-the-badge&label=download&color=2ea44f)](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/latest)
 [![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4?style=for-the-badge&logo=windows&logoColor=white)](#play-it)
@@ -19,7 +20,7 @@ And now online: lobbies, a server browser and Story co-op for up to 4 PCs.**
 [![AI-assisted](https://img.shields.io/badge/AI--assisted-Claude-d97757)](#ai-disclosure)
 [![License](https://img.shields.io/badge/license-GPL--3.0-green)](LICENSE)
 
-[News](news/README.md) · [Play it](#play-it) · [Online](#online) · [Crystal Cut](#crystal-cut-restored-from-the-disc) · [Your way](#play-it-your-way) · [Gallery](#gallery) · [FAQ](#faq) · [Docs](#documentation)
+[News](news/README.md) · [Original vs Crystal Cut](#original-vs-crystal-cut) · [Play it](#play-it) · [Launcher](#the-launcher) · [Online](#online) · [Weak PCs](#runs-on-weak-pcs-too) · [Crystal Cut](#crystal-cut-restored-from-the-disc) · [Gallery](#gallery) · [FAQ](#faq) · [Guide](docs/GUIDE.md) · [Legal](LEGAL.md)
 
 </div>
 
@@ -28,8 +29,8 @@ And now online: lobbies, a server browser and Story co-op for up to 4 PCs.**
 
 <table>
 <tr>
-<td width="50%" valign="top"><a href="news/2026-11-29-patch-notes-1-4-2.md"><img src="news/img/online-hero.jpg" width="100%" alt=""></a><br><sub>2026-11-29 · Release</sub><br><b><a href="news/2026-11-29-patch-notes-1-4-2.md">Crystal Cut 1.4.2: TimeSplitters 2 goes online</a></b><br><sub>Online lobbies in the game, a server browser, Story co-op for up to 4 PCs with a full screen each, and an official EU gateway. Press Update, your saves are kept.</sub></td>
-<td width="50%" valign="top"><a href="news/2026-11-28-devlog-online-lobbies.md"><img src="news/img/online-lobby-ready.jpg" width="100%" alt=""></a><br><sub>2026-11-28 · Devlog</sub><br><b><a href="news/2026-11-28-devlog-online-lobbies.md">Online lobbies are coming to TimeSplitters 2</a></b><br><sub>How the lobby works, step by step, and how we tested it.</sub></td>
+<td width="50%" valign="top"><a href="news/2026-11-30-patch-notes-1-4-3.md"><img src="news/img/online-hero.jpg" width="100%" alt=""></a><br><sub>2026-11-30 · Release</sub><br><b><a href="news/2026-11-30-patch-notes-1-4-3.md">Crystal Cut 1.4.3: TimeSplitters 2 goes online, and runs on weak PCs too</a></b><br><sub>Online lobbies, server browser, Story co-op for up to 4 PCs, a free gateway we sponsor, and the biggest performance update so far.</sub></td>
+<td width="50%" valign="top"><a href="news/2026-11-28-devlog-online-lobbies.md"><img src="news/img/online-lobby-ready.jpg" width="100%" alt=""></a><br><sub>2026-11-28 · Devlog</sub><br><b><a href="news/2026-11-28-devlog-online-lobbies.md">How the online lobbies were built</a></b><br><sub>Host a lobby, your friends see it in the list and join, everyone votes on the map. All inside the game.</sub></td>
 </tr>
 </table>
 
@@ -37,7 +38,7 @@ And now online: lobbies, a server browser and Story co-op for up to 4 PCs.**
 <!-- news:end -->
 
 > [!IMPORTANT]
-> **Current version: Crystal Cut 1.4.2.** [Patch notes](news/2026-11-29-patch-notes-1-4-2.md)
+> **Current version: Crystal Cut 1.4.3.** [Patch notes](news/2026-11-30-patch-notes-1-4-3.md) · [▶ Trailer](https://www.youtube.com/watch?v=yokI0wn3hA0) · [Step by step guide](docs/GUIDE.md)
 > On 1.3.1 or newer: start the launcher and press **Update**. Saves and settings are kept, the game is set up again by itself.
 > On 1.2 or older: extract the new version into a new folder and set it up once with your disc. Copy your old `savedata` folder over to keep your saves.
 
@@ -50,7 +51,34 @@ and built on your PC. There is no CPU emulation at runtime. Only graphics and so
 - **Faithful:** the game logic runs as it came off the disc. Every change is checked against PCSX2.
 - **Restored:** content cut before release, found again on the disc and switched on (Crystal Cut).
 - **Online:** what the PS2 version never had. Lobbies, a server browser and online Story co-op.
+- **Light:** no GPU readbacks every frame, an auto resolution that fits your PC, a Weak PC preset and a build optimized from real play.
 - **Legal:** no game data in the download. You bring your own disc, USA or PAL.
+
+## Original vs Crystal Cut
+
+Same disc, same game logic. What changes is everything around it.
+
+<img src="docs/screenshots/compare-resolution.jpg" width="100%" alt="The same detail at PS2 resolution and at 4x internal resolution">
+<sub>Same frame, same spot: the PS2 resolution on the left, 4x internal resolution on the right. Up to 8x, or Auto.</sub>
+
+<img src="docs/screenshots/compare-widescreen.jpg" width="100%" alt="Original 4:3 next to real 16:9 of the same frame">
+<sub>Real widescreen, not stretched: the camera sees more of the scene. 16:9, 16:10, 21:9 and 32:9.</sub>
+
+<img src="docs/screenshots/compare-online.jpg" width="100%" alt="The PS2 LAN screen next to the Online+ lobby">
+<sub>The PS2 version could only find games on the same LAN. Online+ brings lobbies over the internet, right in the game's own menus.</sub>
+
+| | Original (PS2, 2002) | Crystal Cut 1.4.3 |
+|---|---|---|
+| **Runs on** | PS2 | Windows 10/11, Linux, Steam Deck, natively |
+| **Frame rate** | 60 in most scenes, drops in busy ones | locked 60, also in split screen |
+| **Picture** | 4:3, 512x448 | 4:3 or real 16:9 / 21:9 / 32:9, 1x to 8x, FXAA, CAS, texture packs |
+| **Multiplayer** | split screen, LAN with the network adapter | split screen, **online lobbies**, **online Story co-op for 4 PCs**, LAN through your own gateway |
+| **Controls** | DualShock 2 | any gamepad, mouse and keyboard, modern aiming, everything rebindable |
+| **Content** | what the menus showed | plus 9 Arcade maps, 25 characters, One on One, cut story enemies and more, found on the disc |
+| **Discs** | USA or PAL, PAL at 50 Hz | one download for both, PAL at 60 Hz, both play together online |
+| **Saves** | memory card | memory card files, kept across updates |
+
+Want it exactly like 2002? Pick **Original** in the launcher. Nothing added, just 60 FPS and a sharper picture if you want them.
 
 ## Play it
 
@@ -59,7 +87,7 @@ and built on your PC. There is no CPU emulation at runtime. Only graphics and so
 3. Start the launcher and pick **your** disc image (`.iso`, USA or PAL). It checks the disc and builds the game once, with a progress bar. About 3 minutes on a desktop PC.
 4. Pick **Original** or **Online+** and press **Start Game**.
 
-Nothing to install. Each package brings its own compiler and prebuilt libraries.
+Nothing to install. Each package brings its own compiler and prebuilt libraries. Every step with pictures, updating, online and troubleshooting: **[the guide](docs/GUIDE.md)**.
 
 <table>
 <tr><th width="33%">🪟 Windows 10 / 11</th><th width="33%">🐧 Linux</th><th width="33%">🎮 Steam Deck</th></tr>
@@ -84,12 +112,37 @@ Set it up in Desktop Mode with the Linux package, add **`TS2-SteamDeck.sh`** to 
 **In the game:** F1, Guide or Select+Start = settings menu · F9 = FPS · F11 or Alt+Enter = fullscreen · F12 = screenshot.
 Mouse and keyboard, gamepads (SDL3, rumble, pressure buttons), everything rebindable. [Mouse details](docs/MOUSE.md)
 
+## The launcher
+
+You are never alone with a terminal. The launcher sets the game up from your disc, keeps it up to date and has every option in one place.
+
+<table>
+<tr>
+<td width="50%"><img src="news/img/launcher-home.jpg" width="100%" alt="Launcher start page with Original and Online+"></td>
+<td width="50%"><img src="news/img/launcher-options.jpg" width="100%" alt="Launcher options with the Crystal Cut presets"></td>
+</tr>
+<tr>
+<td><sub><b>Start:</b> pick Original or Online+, press Start Game. Players online and open games at a glance.</sub></td>
+<td><sub><b>Options:</b> presets (Crystal Cut, Original, Steam Deck 60 fps, Performance, Low stimulus) and a switch for everything.</sub></td>
+</tr>
+</table>
+
+- **Setup** from your own disc image, USA or PAL, with a progress bar. Checks the disc first.
+- **Two editions:** Original (the game from 2002) and Online+ (lobbies, online co-op, everything unlocked). Separate saves.
+- **Updates** with one press. Saves and settings are kept, the game is set up again by itself when needed.
+- **Online tab:** gateway list with ping, your nickname, and a button to host your own gateway.
+- **News** from this repository, right on the start page.
+- **Works with a controller:** D-pad or stick to move, A to select, B to go back, L1/R1 for the pages. Made for the Steam Deck.
+- English and German.
+
 ## Online
 
 <img src="news/img/online-four-players.jpg" width="100%" alt="Four players in one online match">
 
-The PS2 version only had a LAN mode for the network adapter. **Online+** takes TimeSplitters 2 online, with everything
-happening inside the game, in the game's own menus. No overlay, no extra window.
+**Then:** the PS2 version had a LAN mode for the network adapter. Online play was cut before release, so you needed
+the adapter, a second console and a second TV in the same room.<br>
+**Now:** **Online+** takes TimeSplitters 2 online, for the first time ever. Everything happens inside the game, in the
+game's own menus and fonts. No overlay, no extra window, no account.
 
 | | |
 |---|---|
@@ -114,16 +167,37 @@ happening inside the game, in the game's own menus. No overlay, no extra window.
 </tr>
 </table>
 
-### Gateways
+### Our sponsored gateway, and yours
 
 Everything runs through a **gateway**, a small server that passes the game traffic between the players.
 
-- **The official EU gateway is built in**, so you can play right away. We sponsor it for now as a proof of concept. It is in Europe because we tested from here.
+> [!TIP]
+> **We pay for an official EU gateway out of our own pocket, as a proof of concept.** It is built into the game and the
+> launcher, so you can play online the minute the setup is done. No sign-up, no port forwarding, nothing to configure.
+> If enough of you play, more regions are the next step.
+
+- **The official EU gateway is built in.** It is in Europe because we tested from here, so players far away see a higher ping.
 - **Anyone can run one**, in the US or anywhere else: one button in the launcher, or `ts2-server` on a Windows or Linux PC or a small VPS. Open port **27713 (TCP and UDP)** and share the address. [How to host](server/README.md)
 - **Players need no port forwarding** and **never see each other's IP address**. Everyone only talks to the gateway.
 - Running a gateway that is on most of the time? Add it to [server/servers.txt](server/servers.txt) with a pull request.
 
+- **What the gateway sees:** like any server, your IP address, your nickname and the game traffic. Other players never see your IP. No account, no e-mail. Exactly what is logged and stored: [LEGAL](LEGAL.md#privacy-online).
+
 How it works under the hood: [ONLINE](docs/ONLINE.md)
+
+## Runs on weak PCs too
+
+Lots of people play TimeSplitters 2 in an emulator on old laptops, handhelds and office PCs. A native port should never need more than that. 1.4.3 went through everything the port does per frame and cut what was not needed:
+
+| | What it does |
+|---|---|
+| **No GPU readbacks every frame** | the port used to copy the whole picture back from the graphics card every frame. Gone, with no visible difference. The big one for integrated and older GPUs |
+| **Smarter Auto resolution** | starts at 4x at most on a 1080p screen and 2x on the Deck, steps down faster when the frame rate drops, and remembers it |
+| **Weak PC preset** | one click: 1x resolution, no extra filtering, everything that costs GPU time off |
+| **Profile guided build** | the game you build on your PC is optimized with a profile recorded from real play. About 12% faster on the CPU in our tests. USA disc for now, PAL follows. |
+| **Less work per frame** | shorter checks in the graphics path, statistics only when you turn them on |
+
+Still too slow? Pick the **Weak PC** preset, set the resolution to 1x and turn the FPS counter on (F9) to see what changes. The [guide](docs/GUIDE.md#weak-pcs) has more tips, and [PERFORMANCE](docs/PERFORMANCE.md) the measurements.
 
 ## Crystal Cut: restored from the disc
 
@@ -213,12 +287,16 @@ Everything we found on the disc, including what can't be played: [1.3.0 patch no
 | **I'm in the US, the ping is high** | The official gateway is in Europe for now. Anyone can host a gateway in one click, see [How to host](server/README.md). Tell us about it and we list it. |
 | **Can I play on a LAN?** | Yes. Start a gateway on one PC in your network and everyone adds that address. |
 | **Windows blocks the launcher or the setup stops at "Recompiling"** | That is Smart App Control (Windows 11). It blocks every unsigned program, and your build is compiled on your own PC, so it can never be signed. Turn it off: Windows Security, App & browser control, Smart App Control, Off. Then start the setup again. |
+| **My PC is old, will it run?** | Very likely. Pick the Weak PC preset in the launcher or the game menu, 1x resolution is enough for a sharp picture on a laptop screen. See [Weak PCs](#runs-on-weak-pcs-too). |
+| **Can I use the launcher with a controller?** | Yes, completely: D-pad or stick, A, B, L1 and R1. That is how it works on the Steam Deck in Game Mode. |
 | **Does it change how the game plays?** | Not unless you want it to. The Original edition is the game from 2002. Every extra is a switch. |
 
 ## Documentation
 
 | | |
 |---|---|
+| [GUIDE](docs/GUIDE.md) | step by step: install, update, online, hosting, weak PCs, problems, reporting bugs |
+| [LEGAL](LEGAL.md) | what you need, what is in the download and what is not, licenses, trademarks, privacy online |
 | [ONLINE](docs/ONLINE.md) | how online play works · [host a gateway](server/README.md) |
 | [STEAM_DECK](docs/STEAM_DECK.md) | setup and Game Mode on the Deck |
 | [MOUSE](docs/MOUSE.md) | mouse and keyboard play |
@@ -250,16 +328,19 @@ disc. Every build is numbered and tested on both discs before a package goes out
 
 ## Legal
 
-- Tooling and runtime under GPL-3.0 (a fork of PS2Recomp), plus a patch and bridge for PCSX2 under PCSX2's license.
-- **No code, data, textures, text, audio or BIOS from the game or from Sony.** The translated game code is made locally from your own disc and never shared.
-- You must own the game and dump your own disc. Do not share dumps or generated code.
-- *TimeSplitters* is a trademark of its respective owners. This is an unofficial fan project, not affiliated with or endorsed by them.
+- **You need your own copy of the game** and a dump of your own disc (USA `SLUS-203.14` or PAL `SLES-508.77`). Do not share disc images or the code generated from them.
+- **No game content in this repository or the download:** no code, data, textures, text, audio or BIOS from the game or from Sony. The translated game code is made on your own PC from your own disc.
+- **Open source:** tooling and runtime under GPL-3.0 (a fork of PS2Recomp), the GS/SPU2 bridge as a patch for PCSX2 under its license. The full source of every release is in this repository.
+- **Unofficial fan project.** *TimeSplitters* is a trademark of its respective owners. This project is not affiliated with or endorsed by them.
+- **Privacy online:** no accounts, no e-mail, no tracking, no analytics. What a gateway logs and stores is listed openly in LEGAL.
+
+Everything in detail, including what the gateway sees and how to reach us: **[LEGAL](LEGAL.md)**.
 
 ## Credits
 
 [PS2Recomp](https://github.com/ran-j/PS2Recomp) (recompiler and runtime base) · [PCSX2](https://pcsx2.net) (GS/SPU2 and
 the hardware reference) · [ps2autotests](https://github.com/unknownbrackets/ps2autotests) · ps2sdk and the PS2 homebrew
-community · everyone who reported bugs and sent clips.
+community · Lowkas, who tests every Windows build · everyone who reported bugs and sent clips.
 
 ## AI disclosure
 

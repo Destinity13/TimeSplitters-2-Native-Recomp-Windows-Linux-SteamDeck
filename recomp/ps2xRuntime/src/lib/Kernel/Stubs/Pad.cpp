@@ -1,7 +1,11 @@
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include "Common.h"
 #include "Pad.h"
+#include <algorithm>
+#include <cstring>
+void ps2xGsBridgeRumble(int smallOn, int large);   // gs_frontend.cpp: vibration to the gamepad through the GS bridge
 
 bool ps2xPadPortPresent(int port);
 bool ps2xPadPlayerPresent(int player);
@@ -734,17 +738,69 @@ namespace ps2_stubs
         setReturnS32(ctx, 0);
     }
 
+    // Vibration (rumble). The game tells the pad which of the 6 actuator bytes drives which motor (scePadSetActAlign:
+    // value 0 = small motor, on/off; value 1 = large motor, strength 0..255; 0xFF = unused) and then sends the bytes
+    // every frame (scePadSetActDirect). Both were empty stubs, so no controller ever rumbled in TS2 (report 17 Nov:
+    // DualShock 4 and Xbox pad, rumble enabled in the launcher and in the game). Port 0 goes to the gamepad through the
+    // GS bridge (the bridge applies the rumble switch and strength of the settings menu). PS2X_PADLOG logs changes.
+    namespace
+    {
+        uint8_t g_actAlign[2][6] = {{0, 1, 0xFF, 0xFF, 0xFF, 0xFF}, {0, 1, 0xFF, 0xFF, 0xFF, 0xFF}};
+    }
     void scePadSetActAlign(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        (void)rdram;
         (void)runtime;
+        const uint32_t port = getRegU32(ctx, 4);
+        if (const uint8_t *d = getConstMemPtr(rdram, getRegU32(ctx, 6)); d && port < 2u)
+        {
+            std::lock_guard<std::mutex> lock(g_padStateMutex);
+            std::memcpy(g_actAlign[port], d, 6);
+        }
         setReturnS32(ctx, 1);
     }
 
     void scePadSetActDirect(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        (void)rdram;
         (void)runtime;
+        const uint32_t port = getRegU32(ctx, 4);
+        if (const uint8_t *d = getConstMemPtr(rdram, getRegU32(ctx, 6)); d && port < 2u)
+        {
+            int klein = 0, gross = 0;
+            {
+                std::lock_guard<std::mutex> lock(g_padStateMutex);
+                for (int i = 0; i < 6; ++i)
+                {
+                    if (g_actAlign[port][i] == 0) klein = (d[i] & 1) ? 1 : klein;
+                    else if (g_actAlign[port][i] == 1) gross = std::max<int>(gross, d[i]);
+                }
+            }
+            if (port == 0u)
+            {
+                static int altK = -1, altG = -1;
+                if (klein != altK || gross != altG)
+                {
+                    altK = klein; altG = gross;
+                    static const bool lg = std::getenv("PS2X_PADLOG") != nullptr;
+                    if (lg) std::fprintf(stderr, "[PAD] rumble small %d large %d\n", klein, gross);
+                }
+                // Rumble too weak (user test 18 Nov): the bridge sends "small" to SDL's low-frequency (strong) motor
+                // and "large" to the high-frequency (weak) one, so the game's strong rumble came out on the weak motor.
+                // Remap here: any real large-motor value (or the small motor) switches the strong motor on, and the
+                // weak motor gets the large value raised so short hits are felt too.
+                int stark = (klein || gross >= 40) ? 1 : 0;
+                int schwach = gross ? std::min(255, 110 + gross) : (klein ? 255 : 0);
+                // Shots felt too weak (user test 18 Nov, evening): the game switches the motor on for one or two frames per
+                // shot, too short for a motor to spin up. Every pulse is held for at least 140 ms (PS2X_RUMBLE_HALTEN_MS).
+                {
+                    static const int halteMs = [] { const char *e = std::getenv("PS2X_RUMBLE_HALTEN_MS"); return e && *e ? std::clamp(std::atoi(e), 0, 1000) : 140; }();
+                    static std::chrono::steady_clock::time_point bis{}; static int hStark = 0, hSchwach = 0;
+                    const auto jetzt = std::chrono::steady_clock::now();
+                    if (stark || schwach) { bis = jetzt + std::chrono::milliseconds(halteMs); hStark = stark; hSchwach = schwach; }
+                    else if (jetzt < bis) { stark = hStark; schwach = hSchwach; }
+                }
+                ::ps2xGsBridgeRumble(stark, schwach);
+            }
+        }
         setReturnS32(ctx, 1);
     }
 

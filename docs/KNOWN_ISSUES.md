@@ -2,7 +2,7 @@
 
 # Known issues
 
-An honest list, as of 29 November 2026 (release 1.4.2). Found something else? Please report it on GitHub, Reddit or
+An honest list, as of 30 November 2026 (release 1.4.3). Found something else? Please report it on GitHub, Reddit or
 YouTube with a screenshot or clip and `app/build/play.log`.
 
 ## Being looked at
@@ -11,7 +11,8 @@ YouTube with a screenshot or clip and `app/build/play.log`.
 - **Anaconda can get stuck.** The menu stops reacting, so you can't leave, and the screen edges glitch.
 - **Shots can land slightly above the crosshair** with some weapons.
 - **Cutscene sounds can play too early,** and the turrets in the intro cutscene fire too long.
-- **Slowdowns on older 4-core CPUs** reported on 1.3.2. A `play.log` from such a PC helps a lot.
+- **Mouse can drop out for a few seconds** on some setups (#37). If it still happens on 1.4.3, a `play.log` helps.
+- **Slowdowns on older PCs:** 1.4.3 is a big performance update. If your PC still struggles, tell us your CPU and GPU.
 
 ## Online
 
@@ -21,7 +22,7 @@ YouTube with a screenshot or clip and `app/build/play.log`.
 
 ## Wishes on the list
 
-- An option to turn off weapon spread and the aim wobble.
+- An option to turn off weapon spread (the aim wobble option is in 1.4.3: Steady crosshair).
 - More low stimulus options, for example against flashes.
 - HD texture packs.
 

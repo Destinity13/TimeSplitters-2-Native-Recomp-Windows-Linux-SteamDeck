@@ -32,6 +32,9 @@ static const char *dlerror() { static char b[64]; std::snprintf(b, sizeof(b), "L
 #include "ps2_runtime.h"
 #include "runtime/ee_scheduler.h"
 #include <atomic>
+#include <mutex>
+#include <vector>
+#include <cstring>
 #include <thread>
 #include <algorithm>
 #include <cmath>
@@ -47,8 +50,27 @@ static const char *dlerror() { static char b[64]; std::snprintf(b, sizeof(b), "L
 // waiting for the interrupt (TS2: SIGNAL at the end of the frame) lost one VBlank per frame (30 instead of 60 fps).
 // ExternalWake with type 0xFFFFFFFF matches no waiting thread but triggers processPendingEvents/pollGsInterrupt.
 extern PS2Runtime *g_ps2xMtvuRuntime;
+// Netplay (PS2X_DETERMINISTIC=1): CSR bits raised by the VU1 worker (XGKICK packets) are staged and only published by
+// the EE at fixed points (after it waited for the worker: idle, reads of GS/VU registers), never when the worker thread
+// happens to get there. Otherwise a faster or slower PC saw SIGNAL/FINISH at another point of the game frame.
+extern thread_local bool g_ps2xOnVu1Worker;
+bool ps2xDeterministisch();
+std::atomic<uint64_t> g_ps2xCsrStaged{0};
+static bool ps2xCsrStage(std::atomic<uint64_t> &csr, uint64_t bits)
+{
+    if (ps2xDeterministisch() && g_ps2xOnVu1Worker) { g_ps2xCsrStaged.fetch_or(bits, std::memory_order_acq_rel); return true; }
+    csr.fetch_or(bits);
+    return false;
+}
+// called by the EE right after it waited for the VU1 worker (EeScheduler::waitForEvent, ps2xVu1FenceAddr)
+void ps2xDetPublishCsr(std::atomic<uint64_t> &csr)
+{
+    const uint64_t b = g_ps2xCsrStaged.exchange(0, std::memory_order_acq_rel);
+    if (b) csr.fetch_or(b);
+}
 static void ps2xWakeForGsEvent()
 {
+    if (ps2xDeterministisch() && g_ps2xOnVu1Worker) return;   // published by the EE (ps2xDetPublishCsr)
     static const bool aus = std::getenv("PS2X_GS_EVENT_NO_WAKE") != nullptr;
     if (!aus && g_ps2xMtvuRuntime)
         g_ps2xMtvuRuntime->eeScheduler().postEvent(EeEvent{EeEventType::ExternalWake, 0xFFFFFFFFu, 0u});
@@ -188,6 +210,8 @@ namespace ps2xbridge
     MenuFn s_wideMode = nullptr;
     MenuFn s_aspectMilli = nullptr;
     MenuFn s_turbo = nullptr;
+    using MenuModeFn = void (*)(int);
+    MenuModeFn s_menuMode = nullptr;
     using WideFn = void (*)(int);
     WideFn s_gameWide = nullptr;
     using OptFn = int (*)(int, int);
@@ -237,6 +261,7 @@ namespace ps2xbridge
         s_wideMode = reinterpret_cast<MenuFn>(dlsym(h, "ps2xgs_wide_mode"));
         s_aspectMilli = reinterpret_cast<MenuFn>(dlsym(h, "ps2xgs_aspect_milli"));   // newer bridges only (ultrawide)
         s_turbo = reinterpret_cast<MenuFn>(dlsym(h, "ps2xgs_turbo"));
+        s_menuMode = reinterpret_cast<MenuModeFn>(dlsym(h, "ps2xgs_menu_mode"));   // newer bridges only (mouse in menus)
         s_gameWide = reinterpret_cast<WideFn>(dlsym(h, "ps2xgs_game_wide"));
         s_option = reinterpret_cast<OptFn>(dlsym(h, "ps2xgs_option"));
         s_onlineBrowser = reinterpret_cast<OnlineFn>(dlsym(h, "ps2xgs_online_browser"));
@@ -315,11 +340,105 @@ __attribute__((constructor)) static void ps2xEarlyXInitThreads()
             fn();
 }
 extern std::atomic<unsigned> g_ps2xPadZusatz;
+extern std::atomic<unsigned> g_ps2xPadPuls;
 extern std::atomic<unsigned> g_ps2xPadMaske;
 extern std::atomic<unsigned> g_ps2xPadRoh;
 extern std::atomic<unsigned> g_ps2xPadRStickAus;
 extern std::atomic<unsigned> g_ps2xPadAchsenRoh;
 extern std::atomic<unsigned> g_ps2xPadRStickSetzen;
+
+// ---- Input recording / jump (TS2_REC=<file> records, TS2_JUMP=<file> replays in turbo up to the end, then live) ----
+// Records what the game window hands to the game: gamepad/keyboard (raw, before the override's changes) and mouse
+// movement, stamped with the VBlank tick. Replaying the same input from the start gives the same game, so a run can be
+// fast-forwarded to any point (dam turret, MapMaker ...) instead of playing there by hand.
+std::atomic<uint64_t> g_ps2xInputTick{0};
+std::atomic<int> g_ps2xSpielPause{0};   // TS2: pause menu open in a level (ts2_override.cpp, widescreen HUD treats it as a menu)
+namespace ps2xrec
+{
+    struct Ev { uint64_t t; int v[5]; };
+    std::mutex mu;
+    int mode = -1;                  // -1 not set up, 0 off, 1 record, 2 replay
+    std::FILE *out = nullptr;
+    std::vector<Ev> pads, mice;
+    struct An { uint64_t t; float v[5]; };
+    std::vector<An> anchors;
+    size_t pi = 0, mi = 0;
+    uint64_t endTick = 0, lastT[2] = {~0ull, ~0ull};
+    std::atomic<bool> replaying{false};
+    void setup()
+    {
+        if (mode >= 0) return;
+        mode = 0;
+        if (const char *j = std::getenv("TS2_JUMP"); j && *j)
+        {
+            if (std::FILE *f = std::fopen(j, "r"))
+            {
+                char line[256];
+                while (std::fgets(line, sizeof line, f))
+                {
+                    char k = 0; unsigned long long t = 0; int v[5]; float a[5];
+                    if (line[0] == 'S' && std::sscanf(line, "%c %llu %f %f %f %f %f", &k, &t, &a[0], &a[1], &a[2], &a[3], &a[4]) == 7)
+                    { An e{t, {a[0], a[1], a[2], a[3], a[4]}}; anchors.push_back(e); continue; }
+                    if (std::sscanf(line, "%c %llu %d %d %d %d %d", &k, &t, &v[0], &v[1], &v[2], &v[3], &v[4]) != 7) continue;
+                    Ev e{t, {v[0], v[1], v[2], v[3], v[4]}};
+                    (k == 'P' ? pads : mice).push_back(e);
+                    endTick = std::max<uint64_t>(endTick, t);
+                }
+                std::fclose(f);
+            }
+            if (const char *e = std::getenv("TS2_JUMP_TICK"); e && *e) endTick = std::strtoull(e, nullptr, 10);
+            if (!pads.empty() || !mice.empty()) { mode = 2; replaying.store(true); }
+            std::fprintf(stderr, "[jump] %zu pad / %zu mouse entries, fast-forward to tick %llu\n", pads.size(), mice.size(), (unsigned long long)endTick);
+        }
+        else if (const char *r = std::getenv("TS2_REC"); r && *r)
+        {
+            out = std::fopen(r, "w");
+            if (out) mode = 1;
+            std::fprintf(stderr, "[jump] recording input to %s\n", r);
+        }
+    }
+    // returns true if the values were replaced from the recording
+    bool take(int kind, int *v)
+    {
+        std::lock_guard<std::mutex> g(mu);
+        setup();
+        const uint64_t t = g_ps2xInputTick.load(std::memory_order_relaxed);
+        if (mode == 1)
+        {
+            if (out) { std::fprintf(out, "%c %llu %d %d %d %d %d\n", kind ? 'M' : 'P', (unsigned long long)t, v[0], v[1], v[2], v[3], v[4]); if ((t & 63u) == 0) std::fflush(out); }
+            return false;
+        }
+        if (mode != 2) return false;
+        if (t > endTick)
+        {
+            mode = 0; replaying.store(false);
+            std::fprintf(stderr, "[jump] reached tick %llu, you have control\n", (unsigned long long)t);
+            return false;
+        }
+        std::vector<Ev> &q = kind ? mice : pads;
+        size_t &i = kind ? mi : pi;
+        while (i < q.size() && q[i].t < t) ++i;               // entries of ticks already gone
+        if (i < q.size() && q[i].t == t) { std::memcpy(v, q[i].v, sizeof q[i].v); ++i; return true; }
+        // no entry for this call: neutral (pad: last state of the recording, mouse: no movement)
+        if (kind) { v[0] = q.empty() ? 0 : 1; v[1] = v[2] = 0; return true; }
+        if (i > 0) { std::memcpy(v, q[i - 1].v, sizeof q[i - 1].v); return true; }
+        v[0] = 0; v[1] = v[2] = v[3] = v[4] = 0x80; return true;
+    }
+}
+// Anchors: while recording, the game override stores the player's position and view every second ('S' lines); while
+// replaying it gets the stored values back for the same tick and corrects tiny drift (float timing differences).
+// Returns 1 = recorded now, 2 = values returned for replay, 0 = nothing.
+int ps2xRecAnchor(uint64_t t, float *v)
+{
+    std::lock_guard<std::mutex> g(ps2xrec::mu);
+    ps2xrec::setup();
+    if (ps2xrec::mode == 1 && ps2xrec::out)
+    { std::fprintf(ps2xrec::out, "S %llu %.5f %.5f %.5f %.4f %.4f\n", (unsigned long long)t, v[0], v[1], v[2], v[3], v[4]); return 1; }
+    if (ps2xrec::mode != 2) return 0;
+    for (const auto &a : ps2xrec::anchors) if (a.t == t) { std::memcpy(v, a.v, sizeof a.v); return 2; }
+    return 0;
+}
+bool ps2xInputReplaying() { return ps2xrec::replaying.load(std::memory_order_relaxed); }
 // Input from the PCSX2 game window (keyboard) + SDL3 gamepad. false = bridge without input -> old path (raylib).
 bool ps2xGsBridgePad(uint16_t &pressed, uint8_t axes[4])
 {
@@ -327,6 +446,8 @@ bool ps2xGsBridgePad(uint16_t &pressed, uint8_t axes[4])
     if (!ps2xbridge::s_active || !ps2xbridge::s_pad) return false;
     unsigned short p = 0;
     if (!ps2xbridge::s_pad(&p, axes)) return false;
+    { int v[5] = {p, axes[0], axes[1], axes[2], axes[3]};
+      if (ps2xrec::take(0, v)) { p = static_cast<unsigned short>(v[0]); for (int i = 0; i < 4; ++i) axes[i] = static_cast<uint8_t>(v[1 + i]); } }
     // Mouse aiming (TS2): hold the aim mode button while playing -> original crosshair (ts2_override sets the bit)
     g_ps2xPadRoh.store(p, std::memory_order_relaxed);
     // axes as the player moved them (lx, ly, rx, ry); modern gamepad aiming (TS2) turns the view itself and takes the
@@ -336,12 +457,14 @@ bool ps2xGsBridgePad(uint16_t &pressed, uint8_t axes[4])
     // right stick set by the game override (TS2: the mouse steers a turret through the right stick)
     if (const unsigned rs = g_ps2xPadRStickSetzen.load(std::memory_order_relaxed); rs & 0x10000u) { axes[2] = static_cast<uint8_t>(rs); axes[3] = static_cast<uint8_t>(rs >> 8); }
     p |= static_cast<unsigned short>(g_ps2xPadZusatz.load(std::memory_order_relaxed));
+    p |= static_cast<unsigned short>(g_ps2xPadPuls.load(std::memory_order_relaxed));   // TS2 number keys: short D-pad presses
     // released for a few VBlanks so the game sees a fresh press (sniper scope opens only on an L2 edge)
     p &= static_cast<unsigned short>(~g_ps2xPadMaske.load(std::memory_order_relaxed));
     pressed = p;
     return true;
 }
 std::atomic<unsigned> g_ps2xPadZusatz{0};   // PS2 buttons additionally pressed by the game override (player 1)
+std::atomic<unsigned> g_ps2xPadPuls{0};     // PS2 buttons pressed briefly by the override (TS2 weapon number keys)
 std::atomic<unsigned> g_ps2xPadMaske{0};    // PS2 buttons the override forces released (player 1), after Zusatz
 std::atomic<unsigned> g_ps2xPadRStickAus{0};        // 1 = the game gets a centred right stick (player 1)
 std::atomic<unsigned> g_ps2xPadRStickSetzen{0};     // 0x10000 | rx | ry << 8 = right stick set by the override (player 1)
@@ -359,7 +482,10 @@ int ps2xGsBridgeMouse(int &dx, int &dy)
 {
     dx = dy = 0;
     if (!ps2xbridge::s_active || !ps2xbridge::s_mouse) return 0;
-    return ps2xbridge::s_mouse(&dx, &dy);
+    int r = ps2xbridge::s_mouse(&dx, &dy);
+    int v[5] = {r, dx, dy, 0, 0};
+    if (ps2xrec::take(1, v)) { r = v[0]; dx = v[1]; dy = v[2]; }
+    return r;
 }
 void ps2xGsBridgeRumble(int smallOn, int large)
 {
@@ -435,13 +561,23 @@ void ps2xGsBridgeText(int id, const char *text)
 {
     if (ps2xbridge::s_active && ps2xbridge::s_text) ps2xbridge::s_text(id, text);
 }
+void ps2xGsBridgeMenuMode(bool on)
+{
+    if (ps2xbridge::s_active && ps2xbridge::s_menuMode) ps2xbridge::s_menuMode(on ? 1 : 0);
+}
 int ps2xGsBridgeOption(int id, int fallback)
 {
     return (ps2xbridge::s_active && ps2xbridge::s_option) ? ps2xbridge::s_option(id, fallback) : fallback;
 }
+// The game itself can switch the frame limiter off for a while (TS2 Online+: the lobby walks the game's menus to set a
+// network match up; behind the loading screen that runs at full speed instead of taking a minute).
+std::atomic<bool> g_ps2xAutoTurbo{false};
 // F10 in the game window: turbo (frame limiter off)
 bool ps2xGsBridgeTurbo()
 {
+    if (g_ps2xAutoTurbo.load(std::memory_order_relaxed)) return true;
+    static const bool jumpTurbo = !std::getenv("TS2_JUMP_NOTURBO");
+    if (jumpTurbo && ps2xrec::replaying.load(std::memory_order_relaxed)) return true;
     return ps2xbridge::s_active && ps2xbridge::s_turbo && ps2xbridge::s_turbo() != 0;
 }
 // Spielmenue offen -> EE pausiert am VBlank
@@ -2059,7 +2195,7 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
             uint32_t lo = static_cast<uint32_t>(m_privRegs->siglblid & 0xFFFFFFFF);
             lo = (lo & ~mask) | (id & mask);
             m_privRegs->siglblid = (m_privRegs->siglblid & 0xFFFFFFFF00000000ULL) | lo;
-            m_privRegs->csr.fetch_or(0x1);
+            ps2xCsrStage(m_privRegs->csr, 0x1);
             ps2xWakeForGsEvent();
             { static const bool sl = std::getenv("PS2X_SIGLOG") != nullptr; static int n = 0;
               if (sl && n < 400) { ++n; std::fprintf(stderr, "[SIG] SIGNAL id=%08x tick=%llu\n", id, (unsigned long long)m_privRegs->vsyncTick.load()); } }
@@ -2075,7 +2211,7 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
         }
         if (m_privRegs)
         {
-            m_privRegs->csr.fetch_or(0x2);
+            ps2xCsrStage(m_privRegs->csr, 0x2);
             ps2xWakeForGsEvent();
         }
         break;

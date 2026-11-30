@@ -5,7 +5,23 @@
 Every runtime build gets a number (`pcNNN`). Only builds that changed something visible are listed; the bug details
 are in [FINDINGS](FINDINGS.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md).
 
-## 29 November 2026: 1.4.2 Online
+## 30 November 2026: 1.4.3 Online and performance
+
+1.4.2 was never released on its own, everything below is in 1.4.3.
+
+| Area | What changed | Checked |
+|---|---|---|
+| **GPU readbacks** | the frame is no longer copied back from the graphics card every frame (`HWDownloadMode=2` by default) | screenshots compared, no visible difference; 0 readbacks per frame instead of 0.86 |
+| **Auto resolution** | starts at 4x at most on 1080p, 2x on the Deck; faster step down, the step is remembered; Weak PC preset | |
+| **PGO** | the player build (USA disc, PAL follows) uses a profile recorded from story, deathmatch and sniper runs (LLVM 22, same version as the shipped compiler) | story route, 2 cores, unpaced, 3 runs each: 231 to 236 FPS without, 261 to 262 FPS with the profile |
+| **Runtime** | shorter fog and frame tracking checks, VU1 statistics only with `PS2X_MTVU_STAT=1`, test logs off by default | regression suite |
+| **PAL timer** (#33) | the remaining 50 Hz time math in the PAL code (challenge result times) uses 60 Hz | PAL setup |
+| **Stairs** (#38) | mouse aiming stays smooth on stairs | |
+| **Steady crosshair** (#35) | option to turn off the aim sway, mouse and modern pad | |
+| **Steam Deck** (#34) | D-pad zoom off in the pause menu; launcher fully usable with a controller | |
+| **Packages** | every package is checked part by part against the current sources before it can be finished (bridge, launcher, profile, tables, scripts, runtime, privacy) | |
+
+## 29 November 2026: 1.4.2 Online (released as part of 1.4.3)
 
 | Area | What changed | Checked |
 |---|---|---|
@@ -16,7 +32,7 @@ are in [FINDINGS](FINDINGS.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md).
 | **Gateways** | official EU gateway built in; gateway list in the launcher and the game; one-button gateway in the launcher; `ts2-server` with lobby and stats | fresh installs from USA and PAL discs, Windows and Linux, over a real internet gateway |
 | **Launcher** | Start Online+ goes straight to the server browser | |
 | **Steam Deck** | default internal resolution 2x instead of 3x (only when the player has not picked one) | |
-| **Updates** | the 1.4.2 update sets the game up again by itself, saves and settings are kept | update files checked file by file |
+| **Updates** | the update sets the game up again by itself, saves and settings are kept | update files checked file by file |
 
 ## 20 November 2026 — 1.3.0 Crystal Cut
 

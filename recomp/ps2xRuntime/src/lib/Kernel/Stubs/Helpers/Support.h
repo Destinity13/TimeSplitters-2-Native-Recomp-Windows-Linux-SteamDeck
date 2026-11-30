@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cctype>
+extern "C" { extern bool (*g_ps2xCdOverlay)(unsigned lsn, unsigned sectors, unsigned char *out); }
 
 namespace
 {
@@ -434,6 +435,12 @@ namespace
 
     bool readCdSectors(uint32_t lbn, uint32_t sectors, uint8_t *dst, size_t byteCount)
     {
+        // TS2 port: patched archives at virtual sector numbers past the disc end (ts2_nachliefern in the game override).
+        if (g_ps2xCdOverlay && dst && byteCount >= static_cast<size_t>(sectors) * 2048u && g_ps2xCdOverlay(lbn, sectors, dst))
+        {
+            g_lastCdError = 0;
+            return true;
+        }
         if (std::getenv("SOTC_TRACE_CDREAD"))
             std::fprintf(stderr, "[cdread] lbn=%u sectors=%u dst=%p bytes=%zu\n", lbn, sectors, (void *)dst, byteCount);
         for (const auto &[key, entry] : g_cdFilesByKey)

@@ -1,7 +1,14 @@
 [
   {
+    "date": "2026-11-30T12:00:00Z",
+    "title": "Crystal Cut 1.4.3: TimeSplitters 2 goes online, and runs on weak PCs too",
+    "tag": "Release",
+    "body": "**The PS2 version never went online. Now it does.**\n- **Online+ lobby** in the game: Quick Match, Server Browser, Create Game\n- **Story co-op for up to 4 PCs**, a full screen for every player\n- **Free EU gateway** sponsored by us, and anyone can host their own\n- **Performance update:** no GPU readbacks every frame, smarter Auto resolution, Weak PC preset, about 12% faster CPU side\n- Fixes: PAL challenge timer, mouse on stairs, steady crosshair option, Steam Deck controls, launcher with a controller\nPress Update. The game is set up again by itself, your saves are kept.\nTrailer: https://www.youtube.com/watch?v=yokI0wn3hA0",
+    "url": "https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/blob/main/news/2026-11-30-patch-notes-1-4-3.md"
+  },
+  {
     "date": "2026-11-29T21:00:00Z",
-    "title": "Crystal Cut 1.4.2: TimeSplitters 2 goes online",
+    "title": "Crystal Cut 1.4.2: TimeSplitters 2 goes online (now in 1.4.3)",
     "tag": "Release",
     "body": "**The PS2 version never went online. Now it does.**\n- **Online+ lobby** in the game: Quick Match, Server Browser, Create Game\n- **Votes** on the mode and the map, about 20 seconds from Start to playing\n- **Story co-op for up to 4 PCs**, a full screen for every player, cutscenes on every screen\n- **Official EU gateway** built in, and anyone can host their own\nPress Update. The game is set up again by itself, your saves are kept.",
     "url": "https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/blob/main/news/2026-11-29-patch-notes-1-4-2.md"

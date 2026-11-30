@@ -101,11 +101,11 @@ const KEYMAP: &[(&str, &str)] = &[
     ("aufloesung", "resolution"), ("bildformat", "aspect"), ("cas_staerke", "cas_strength"), ("farbe", "color_adjust"),
     ("helligkeit", "brightness"), ("kontrast", "contrast"), ("saettigung", "saturation"), ("texturfilter", "texture_filter"),
     ("anisotrop", "anisotropic"), ("vollbild", "fullscreen"), ("fps_anzeige", "show_fps"), ("vibration_staerke", "vibration_strength"),
-    ("startmenue", "start_menu"), ("bildrate", "refresh_rate"), ("lautstaerke", "volume"), ("kamera_unschaerfe", "camera_blur"),
+    ("startmenue", "start_menu"), ("bildrate", "refresh_rate"), ("lautstaerke", "volume"), ("kamera_unschaerfe", "camera_blur"), ("treffer_toenung", "hit_tint"), ("lebensbogen", "health_arc"), ("weiche_schnitte", "soft_cuts"),
     ("nachzieheffekt", "motion_trail"), ("maus_zielen", "mouse_aim"), ("maus_empfindlichkeit", "mouse_sensitivity"),
     ("maus_invertiert", "mouse_invert"), ("maus_zielmodus_dauer", "aim_mode_hold"), ("sprache", "language"),
     ("eingabeanzeige", "show_input"), ("zoom_empfindlichkeit", "zoom_sensitivity"), ("belegung_version", "bindings_version"),
-    ("effekte", "effects"), ("alles_frei", "unlock_all"), ("pad_modern", "modern_gamepad_aim"), ("pad_tempo", "gamepad_aim_speed"), ("auto_ziel", "auto_aim"), ("leben_unendlich", "infinite_health"), ("ruestung_unendlich", "infinite_armor"), ("munition_unendlich", "infinite_ammo"), ("fadenkreuz", "crosshair"), ("zielfernrohr", "scope"), ("online_plus_effekte", "impact_effects"), ("schaden_stoss", "damage_kick"), ("treffermarker", "hit_markers"), ("treffer_klang", "hit_sound"), ("blickwinkel_max", "pitch_limit"), ("texturpakete", "texture_packs"), ("online_passwort", "online_password"), ("online_favoriten", "online_favorites"),
+    ("effekte", "effects"), ("alles_frei", "unlock_all"), ("leicht_plus", "extended_easy"), ("menue_taste", "menu_key"), ("fruehere_stimmen", "earlier_voices"), ("mapmaker_gegner", "mapmaker_spawns"), ("pad_modern", "modern_gamepad_aim"), ("pad_tempo", "gamepad_aim_speed"), ("auto_ziel", "auto_aim"), ("ruhiges_fadenkreuz", "steady_crosshair"), ("leben_unendlich", "infinite_health"), ("ruestung_unendlich", "infinite_armor"), ("munition_unendlich", "infinite_ammo"), ("fadenkreuz", "crosshair"), ("zielfernrohr", "scope"), ("online_plus_effekte", "impact_effects"), ("schaden_stoss", "damage_kick"), ("treffermarker", "hit_markers"), ("treffer_klang", "hit_sound"), ("blickwinkel_max", "pitch_limit"), ("texturpakete", "texture_packs"), ("online_passwort", "online_password"), ("online_favoriten", "online_favorites"),
 ];
 const FXMAP: &[(&str, &str)] = &[("aus", "off"), ("klar", "clear"), ("filmisch", "cinematic")];
 
@@ -160,6 +160,7 @@ struct Status {
     build: String,
     launcher: String,
     stale: bool,
+    region: String,
 }
 
 // files the game binary is linked from; when one of them is newer than the binary (an update replaced it) the game has
@@ -219,6 +220,13 @@ fn current_build(root: &Path) -> Option<String> {
     bin.is_file().then_some(n)
 }
 
+// region of the set-up disc ("USA" or "PAL"), written by the setup to build/region.txt; empty before the first setup
+fn disc_region(root: &Path) -> String {
+    std::fs::read_to_string(root.join("build").join("region.txt")).ok()
+        .and_then(|s| s.lines().next().map(|l| l.trim().to_string()))
+        .filter(|r| r == "USA" || r == "PAL").unwrap_or_default()
+}
+
 #[tauri::command]
 fn status(st: State<Launcher>) -> Status {
     let b = current_build(&st.root);
@@ -229,6 +237,7 @@ fn status(st: State<Launcher>) -> Status {
         build: b.unwrap_or_default(),
         launcher: env!("CARGO_PKG_VERSION").into(),
         stale: build_stale(&st.root),
+        region: disc_region(&st.root),
     }
 }
 
@@ -238,10 +247,13 @@ fn status(st: State<Launcher>) -> Status {
 const KEYS: &[&str] = &[
     "aufloesung", "bildformat", "bildformat_v2", "alles_frei", "pad_modern", "pad_tempo", "auto_ziel", "leben_unendlich", "ruestung_unendlich", "munition_unendlich", "fxaa", "cas", "cas_staerke", "dithering", "tv_shader", "farbe", "helligkeit", "kontrast",
     "saettigung", "texturfilter", "anisotrop", "vollbild", "fps_anzeige", "vibration", "vibration_staerke", "vsync",
-    "lautstaerke", "kamera_unschaerfe", "nachzieheffekt", "startmenue", "effekte", "trilinear", "hd_text", "maus_zielen",
+    "lautstaerke", "kamera_unschaerfe", "treffer_toenung", "lebensbogen", "weiche_schnitte", "nachzieheffekt", "startmenue", "effekte", "trilinear", "hd_text", "maus_zielen",
     "maus_empfindlichkeit", "maus_invertiert", "maus_zielmodus_dauer", "sprache", "eingabeanzeige", "zoom_empfindlichkeit", "fadenkreuz", "blickwinkel_max",
     "zielfernrohr", "online_plus_effekte", "schaden_stoss", "treffermarker", "treffer_klang",
     "texturpakete", "online_server", "online_name", "online_passwort", "online_favoriten",
+    // Crystal Cut (same keys as the game menu and the port): restored content, extended easy, voices, MapMaker spawns
+    "more_arcade_maps", "planet_x_arcade", "chicago_spawns", "more_characters", "restored_names", "more_modes", "thief_teams",
+    "skating", "gothic_tileset", "deagle_texture", "story_enemies", "mapmaker_story_coop", "leicht_plus", "fruehere_stimmen", "mapmaker_gegner", "menue_taste",
 ];
 
 #[derive(Serialize, serde::Deserialize, Clone)]
@@ -255,8 +267,14 @@ struct StartOpts {
     editions: String,
     #[serde(default = "ed_default")]
     edition: String,
+    // game language for the PAL disc (en, fr, de, es, it); the USA disc is English only. Kept in launcher.conf,
+    // the in-game menu rewrites the settings file with its own keys only.
+    #[serde(default = "gl_default")]
+    game_lang: String,
 }
 fn ed_default() -> String { "original".into() }
+fn gl_default() -> String { "en".into() }
+fn gl_ok(v: &str) -> bool { ["en", "fr", "de", "es", "it"].contains(&v) }
 
 #[derive(Serialize)]
 struct Settings {
@@ -296,7 +314,40 @@ fn read_start(root: &Path) -> StartOpts {
         renderer,
         editions: kv.get("TS2_EDITIONEN").map(|v| v.trim().to_string()).filter(|v| v == "original" || v == "onlineplus" || v == "both").unwrap_or_else(ed_default),
         edition: kv.get("TS2_EDITION").map(|v| v.trim().to_string()).filter(|v| v == "original" || v == "onlineplus").unwrap_or_else(ed_default),
+        game_lang: kv.get("TS2_GAME_LANGUAGE").map(|v| v.trim().to_string()).filter(|v| gl_ok(v)).unwrap_or_else(gl_default),
     }
+}
+
+// Profiles: complete copies of the settings file in <settings dir>/profiles/<name>.ini, the same folder the game menu
+// (Crystal Cut tab) uses, so a profile saved in one place shows up in the other.
+fn profile_dir() -> PathBuf { let d = cfg_dir().join("profiles"); let _ = std::fs::create_dir_all(&d); d }
+fn profile_name(n: &str) -> Result<String, String> {
+    let o: String = n.chars().filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_' || *c == ' ').take(40).collect();
+    let o = o.trim().to_string();
+    if o.is_empty() { Err("invalid profile name".into()) } else { Ok(o) }
+}
+#[tauri::command]
+fn profile_list() -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(profile_dir()).map(|r| r.filter_map(|e| e.ok()).filter_map(|e| {
+        let p = e.path(); if p.extension().map(|x| x == "ini").unwrap_or(false) { p.file_stem().map(|s| s.to_string_lossy().to_string()) } else { None }
+    }).collect()).unwrap_or_default();
+    v.sort(); v
+}
+#[tauri::command]
+fn profile_save(st: State<Launcher>, name: String) -> Result<(), String> {
+    let n = profile_name(&name)?;
+    std::fs::copy(ini_read_path(&st.root), profile_dir().join(format!("{n}.ini"))).map(|_| ()).map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn profile_load(st: State<Launcher>, name: String) -> Result<(), String> {
+    let n = profile_name(&name)?;
+    let text = std::fs::read_to_string(profile_dir().join(format!("{n}.ini"))).map_err(|e| e.to_string())?;
+    write_atomic(&ini_path(&st.root), &text)
+}
+#[tauri::command]
+fn profile_delete(name: String) -> Result<(), String> {
+    let n = profile_name(&name)?;
+    std::fs::remove_file(profile_dir().join(format!("{n}.ini"))).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -356,12 +407,13 @@ fn settings_save(st: State<Launcher>, ini: BTreeMap<String, String>, start: Star
     write_atomic(
         &cfg_dir().join("launcher.conf"),
         &format!(
-            "TS2_WIDESCREEN={}\nPS2XGS_FULLSCREEN={}\nTS2_LETTERBOX={}\nTS2_EDITIONEN={}\nTS2_EDITION={}\n",
+            "TS2_WIDESCREEN={}\nPS2XGS_FULLSCREEN={}\nTS2_LETTERBOX={}\nTS2_EDITIONEN={}\nTS2_EDITION={}\nTS2_GAME_LANGUAGE={}\n",
             b(start.widescreen),
             b(start.fullscreen),
             b(start.letterbox),
             if ["original", "onlineplus", "both"].contains(&start.editions.as_str()) { start.editions.as_str() } else { "original" },
-            if start.edition == "onlineplus" { "onlineplus" } else { "original" }
+            if start.edition == "onlineplus" { "onlineplus" } else { "original" },
+            if gl_ok(&start.game_lang) { start.game_lang.as_str() } else { "en" }
         ),
     )?;
     if cfg!(windows) && (start.renderer == "3" || start.renderer == "14") {
@@ -378,7 +430,7 @@ async fn pick_iso(app: AppHandle) -> Option<String> {
     let f = app
         .dialog()
         .file()
-        .set_title("TimeSplitters 2 (USA) – SLUS-20314")
+        .set_title("TimeSplitters 2 – USA (SLUS-20314) or Europe (SLES-50877)")
         .add_filter("PS2 disc image (*.iso)", &["iso", "ISO"])
         .blocking_pick_file()?;
     f.into_path().ok().map(|p| p.to_string_lossy().to_string())
@@ -779,7 +831,7 @@ fn log_tail(p: &Path, n: usize) -> String {
 }
 
 #[tauri::command]
-fn play(app: AppHandle, st: State<Launcher>) -> Result<(), String> {
+fn play(app: AppHandle, st: State<Launcher>, lobby: Option<u32>, browser: Option<bool>) -> Result<(), String> {
     {
         let mut g = st.game.lock().unwrap();
         if *g {
@@ -809,6 +861,10 @@ fn play(app: AppHandle, st: State<Launcher>) -> Result<(), String> {
         .env("TS2_LETTERBOX", b(start.letterbox))
         .env("TS2_EDITION", if start.edition == "onlineplus" && start.editions != "original" { "onlineplus" } else { "original" })
         .env("TS2_LAUNCHER", "1")
+        // Online: join a game picked in the launcher, or open the in-game server browser right after the profile
+        .env("TS2_LOBBY_JOIN", lobby.map(|l| l.to_string()).unwrap_or_default())
+        .env("TS2_ONLINE_START", if browser.unwrap_or(false) || lobby.is_some() { "1" } else { "" })
+        .env("TS2_GAME_LANGUAGE", if gl_ok(&start.game_lang) { start.game_lang.as_str() } else { "en" })
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -968,6 +1024,50 @@ async fn query_servers(addrs: Vec<String>) -> Vec<SrvInfo> {
                 .collect();
             hs.into_iter().filter_map(|h| h.join().ok()).collect()
         })
+    })
+    .await
+    .unwrap_or_default()
+}
+
+#[derive(Serialize)]
+struct LobbyInfo {
+    session: u32,
+    host: String,
+    players: u32,
+}
+
+// The games (lobbies) on a gateway: UDP query "T2LB" + nonce, answer "session\thost\tplayers\n" per game
+#[tauri::command]
+async fn query_lobbies(addr: String) -> Vec<LobbyInfo> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out = Vec::new();
+        let (host, port) = split_addr(&addr);
+        let Ok(port) = port.parse::<u16>() else { return out };
+        let Ok(mut it) = (host.as_str(), port).to_socket_addrs() else { return out };
+        let Some(sa) = it.next() else { return out };
+        let Ok(sock) = UdpSocket::bind(if sa.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" }) else { return out };
+        let _ = sock.set_read_timeout(Some(Duration::from_millis(1200)));
+        let nonce: u32 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(13);
+        let mut q = [0u8; 8];
+        q[..4].copy_from_slice(b"T2LB");
+        q[4..].copy_from_slice(&nonce.to_le_bytes());
+        if sock.send_to(&q, sa).is_err() { return out; }
+        let mut b = [0u8; 2048];
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_millis(1200) {
+            let Ok((n, from)) = sock.recv_from(&mut b) else { break };
+            if from.port() != sa.port() || n < 8 || &b[..4] != b"T2LB" || b[4..8] != nonce.to_le_bytes() { continue; }
+            for l in String::from_utf8_lossy(&b[8..n]).lines().take(64) {
+                let f: Vec<&str> = l.split('\t').collect();
+                if f.len() >= 3 {
+                    if let Ok(session) = f[0].parse::<u32>() {
+                        out.push(LobbyInfo { session, host: f[1].chars().take(20).collect(), players: f[2].parse().unwrap_or(1) });
+                    }
+                }
+            }
+            break;
+        }
+        out
     })
     .await
     .unwrap_or_default()
@@ -1206,9 +1306,10 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .manage(Launcher { root, host: Mutex::new(None), game: Mutex::new(false), setup: Mutex::new(false) })
         .invoke_handler(tauri::generate_handler![
-            status, settings_load, settings_save, pick_iso, setup_start, play, query_servers, query_board, fetch_text,
+            status, settings_load, settings_save, pick_iso, setup_start, play, query_servers, query_board, query_lobbies, fetch_text,
             host_start, host_stop, host_running, open_path, open_url, make_shortcut,
-            update_check, update_install, last_iso, restart_launcher, quit_launcher
+            update_check, update_install, last_iso, restart_launcher, quit_launcher,
+            profile_list, profile_save, profile_load, profile_delete
         ])
         .build(tauri::generate_context!())
         .expect("TS2 launcher failed to start");

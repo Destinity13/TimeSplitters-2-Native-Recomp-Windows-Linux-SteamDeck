@@ -247,12 +247,37 @@ namespace ps2_stubs
             return joinMcPathComponents(parts);
         }
 
+        // Shared save data for two regions of one game (TS2: USA and PAL are one port). PS2X_MC_ALIAS="GUEST=HOST" replaces
+        // the guest's save name prefix by another one on the host: the PAL game asks for BESLES-50877-TS2-OPT and gets the
+        // files of BASLUS-20314-TS2-OPT (same format, checked: a USA profile shows up and loads in PAL). Directory
+        // listings are translated back, so the game only ever sees its own names.
+        const std::pair<std::string, std::string> &mcAlias()
+        {
+            static const std::pair<std::string, std::string> a = [] {
+                std::pair<std::string, std::string> r;
+                if (const char *e = std::getenv("PS2X_MC_ALIAS"); e && *e)
+                {
+                    const std::string s(e); const size_t i = s.find('=');
+                    if (i != std::string::npos && i > 0 && i + 1 < s.size()) { r.first = s.substr(0, i); r.second = s.substr(i + 1); }
+                }
+                return r; }();
+            return a;
+        }
+        std::string mcErsetze(std::string s, const std::string &von, const std::string &nach)
+        {
+            if (von.empty()) return s;
+            for (size_t i = s.find(von); i != std::string::npos; i = s.find(von, i + nach.size())) s.replace(i, von.size(), nach);
+            return s;
+        }
+        std::string mcAliasZuHost(const std::string &s) { return mcErsetze(s, mcAlias().first, mcAlias().second); }
+        std::string mcAliasZuGast(const std::string &s) { return mcErsetze(s, mcAlias().second, mcAlias().first); }
+
         std::filesystem::path guestMcPathToHostPath(int32_t port, const std::string &guestPath)
         {
             std::filesystem::path resolved = getMcRootPath(port);
             if (guestPath.size() > 1u)
             {
-                resolved /= std::filesystem::path(guestPath.substr(1));
+                resolved /= std::filesystem::path(mcAliasZuHost(guestPath.substr(1)));
             }
             return resolved.lexically_normal();
         }
@@ -761,7 +786,7 @@ namespace ps2_stubs
                     std::filesystem::path hostDir = getMcRootPath(port);
                     if (!parentRel.empty())
                     {
-                        hostDir /= parentRel;
+                        hostDir /= std::filesystem::path(mcAliasZuHost(parentRel.generic_string()));
                     }
                     hostDir = hostDir.lexically_normal();
 
@@ -805,7 +830,7 @@ namespace ps2_stubs
 
                         for (const auto &entry : dirEntries)
                         {
-                            const std::string name = entry.path().filename().string();
+                            const std::string name = mcAliasZuGast(entry.path().filename().string());
                             if (!wildcardMatch(pattern, name))
                             {
                                 continue;

@@ -1,5 +1,5 @@
 #include <string_view>
-// ps2x-gsbridge: the PCSX2 GS as a library for a native PS2 port (SotC Recomp, TS2 Recomp).
+// ps2x-gsbridge: the PCSX2 GS as a library for the native TimeSplitters 2 port (TS2 Recomp).
 // Derived from pcsx2-gsrunner/Main.cpp (PCSX2 Dev Team, GPL-3.0+): host interface, configuration and the
 // X11 window remain; instead of a dump file the port feeds packets live (GSDumpReplayer live mode).
 // SPDX-License-Identifier: GPL-3.0+
@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <deque>
 #include <csignal>
 #include <exception>
 #include <cstdlib>
@@ -387,6 +388,16 @@ void Host::OnVMResumed()
 void Host::OnGameChanged(const std::string& title, const std::string& elf_override, const std::string& disc_path,
 	const std::string& disc_serial, u32 disc_crc, u32 current_crc)
 {
+}
+
+// forward declarations (input state is defined further down; the menu cursor in ps2xmenu::draw reads it)
+namespace ps2xin
+{
+	extern std::atomic<long long> menuZeigerMs;
+	extern std::atomic<bool> mausGefangen;
+	extern std::atomic<long long> padAktivMs;
+	long long jetztMs();
+	bool menuMausAn();
 }
 
 namespace ps2xmenu { void autoWaechter(float vps); }
@@ -1152,6 +1163,20 @@ static std::atomic<bool> s_shutdown_requested{false};
 
 // ---- ps2x: game menu (ImGui in the game window, gamepad/keyboard/mouse), settings in ~/.config/<name> ----
 #include "imgui.h"
+#include "imgui_internal.h"
+
+// Per-window text scale for the settings menu. Newer Dear ImGui (1.92, Linux build) drops SetWindowFontScale when
+// obsolete functions are disabled, so set the window field directly there.
+static void menuFontScale(float s)
+{
+#if IMGUI_VERSION_NUM >= 19200
+	ImGuiWindow* w = ImGui::GetCurrentWindow();
+	w->FontWindowScale = s;
+	ImGui::UpdateCurrentFontSize(0.0f);
+#else
+	ImGui::SetWindowFontScale(s);
+#endif
+}
 #include "common/HTTPDownloader.h"
 #ifdef _WIN32
 #include <winsock2.h>
@@ -1177,6 +1202,8 @@ namespace ps2xosd { std::atomic<u32> btns{0}, axes{0x80808080u}, keyBtns{0}; std
 	std::atomic<long long> trefferMs{0}, killMs{0}; std::atomic<int> trefferN{0}, killN{0};
 	// Online+ arcade layer: damage edge flash, multi-kill / streak announcer
 	std::atomic<long long> schadenMs{0}; std::atomic<int> schadenStaerke{0}, todN{0};
+	// low stimulus: time of the last hard camera cut reported by the game (soft cuts overlay)
+	std::atomic<long long> schnittMs{0};
 	std::mutex am; std::string ansText; long long ansMs = 0; int ansStufe = 0; int kette = 0, serie = 0; long long letzterKillMs = 0;
 	long long jetztMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); } }
 // Online+ fonts (SIL OFL, shipped in resources/fonts): Michroma = wide arcade headline face, Rajdhani = compact text face.
@@ -1218,6 +1245,7 @@ namespace ps2xfeed
 {
 	struct Zeile { std::string killer, opfer; int fl; long long ms; };
 	std::mutex m; std::vector<Zeile> zeilen; std::string tafel;
+	std::string info;                      // header of the scoreboard from the game: "mode\tmap\trules\tlobby" (text 6), empty outside lobby matches
 	std::atomic<bool> tab{false};          // Tab held (keyboard) -> Online+ scoreboard
 	std::atomic<long long> tafelMs{0};     // last scoreboard data from the game (= a match is running)
 	bool imMatch() { return ps2xosd::jetztMs() - tafelMs.load() < 2000; }
@@ -1380,15 +1408,23 @@ void ps2xSpielRect(float* out4);   // GSRenderer.cpp
 struct ps2xImSpiel
 {
 	ImDrawList* dl; int v0; ImVec2 o, ds;
+	// centre of the whole game picture, relative to o. ds is clipped to the window: where the picture reaches past an
+	// edge (16:9 fill, zoom), ds * 0.5 is the centre of the visible part only and the port crosshair sat beside the
+	// real aim point (issues #25, #21: hip fire shots landed down and to the right of the dot).
+	ImVec2 mitte;
 	explicit ps2xImSpiel(ImDrawList* d) : dl(d), v0(d->VtxBuffer.Size)
 	{
 		const ImGuiIO& io = ImGui::GetIO();
 		float r[4] = {0, 0, 0, 0}; ps2xSpielRect(r);
 		const float ww = g_gs_device ? static_cast<float>(g_gs_device->GetWindowWidth()) : io.DisplaySize.x;
 		const float sk = ww > 0.0f ? io.DisplaySize.x / ww : 1.0f;
-		if (r[2] - r[0] < 16.0f || r[3] - r[1] < 16.0f) { o = ImVec2(0, 0); ds = io.DisplaySize; return; }
+		if (r[2] - r[0] < 16.0f || r[3] - r[1] < 16.0f) { o = ImVec2(0, 0); ds = io.DisplaySize; mitte = ImVec2(ds.x * 0.5f, ds.y * 0.5f); return; }
 		o = ImVec2(std::max(0.0f, r[0] * sk), std::max(0.0f, r[1] * sk));
 		ds = ImVec2(std::min(io.DisplaySize.x - o.x, (r[2] - r[0]) * sk), std::min(io.DisplaySize.y - o.y, (r[3] - r[1]) * sk));
+		mitte = ImVec2((r[0] + r[2]) * 0.5f * sk - o.x, (r[1] + r[3]) * 0.5f * sk - o.y);
+		static const bool lg = std::getenv("PS2XGS_KREUZ_LOG") != nullptr;
+		if (lg) { static int n = 0; if ((n++ % 300) == 0) std::fprintf(stderr, "[kreuzmitte] rect %.1f %.1f %.1f %.1f sk %.3f window %.0fx%.0f o %.1f %.1f ds %.1f %.1f mitte %.1f %.1f (alt %.1f %.1f)\n",
+			r[0], r[1], r[2], r[3], sk, io.DisplaySize.x, io.DisplaySize.y, o.x, o.y, ds.x, ds.y, mitte.x, mitte.y, ds.x * 0.5f, ds.y * 0.5f); }
 	}
 	~ps2xImSpiel() { for (int i = v0; i < dl->VtxBuffer.Size; ++i) { dl->VtxBuffer[i].pos.x += o.x; dl->VtxBuffer[i].pos.y += o.y; } }
 };
@@ -1408,10 +1444,10 @@ namespace ps2xmenu
 	std::atomic<bool> gameWide{false};
 	std::atomic<bool> active{false};   // menu/settings active (not in windowless test runs) // the game renders in its own 16:9 mode (set_screen_wide_and_progressive)
 
-	// Game-specific texts through the environment (start script of each port), default: SotC
+	// Game-specific texts through the environment (start script), default: TimeSplitters 2
 	const char* envOr(const char* k, const char* d) { const char* e = std::getenv(k); return (e && *e) ? e : d; }
-	const char* spielTitel() { return envOr("PS2XGS_TITEL", "SHADOW OF THE COLOSSUS"); }
-	const char* cfgName() { return envOr("PS2XGS_CFGNAME", "sotc-recomp"); }
+	const char* spielTitel() { return envOr("PS2XGS_TITEL", "TIMESPLITTERS 2"); }
+	const char* cfgName() { return envOr("PS2XGS_CFGNAME", "ts2-recomp"); }
 	// Edition: "onlineplus" = TimeSplitters 2 Online+ (separate game: impact effects, progression, Online+ menu); otherwise original
 	bool onlinePlus() { static const bool v = [] { const char* e = std::getenv("PS2XGS_EDITION"); const char* t = std::getenv("TS2_IMPACT"); return (e && std::string_view(e) == "onlineplus") || (t && *t == '1'); }(); return v; }
 	std::atomic<bool> opOeffnen{false};   // the game's main menu item "Online+" was selected
@@ -1434,7 +1470,7 @@ namespace ps2xmenu
 	{
 		if (sprache.load() != 1) return en;
 		static const std::unordered_map<std::string_view, const char*> de = {
-			{"Settings", "Einstellungen"}, {"Gamepad", "Gamepad"}, {"Turn speed", "Drehgeschwindigkeit"}, {"Modern aiming (right stick turns the view, crosshair fixed in the centre)", "Modernes Zielen (rechter Stick dreht die Sicht, Fadenkreuz fest in der Mitte)"}, {"Off = the original PS2 controls. On: no auto-aim, L2 zooms, shots land on the crosshair.", "Aus = die Original-PS2-Steuerung. An: kein Auto-Aim, L2 zoomt, Schuesse treffen das Fadenkreuz."}, {"Unlock everything (levels, characters, cheats)", "Alles freischalten (Level, Charaktere, Cheats)"}, {"Only while this is on. Your own progress and save data stay untouched.", "Nur solange dies an ist. Eigener Fortschritt und Spielstand bleiben unveraendert."}, {"Saving works in the game as on the PS2.", "Gespeichert wird im Spiel wie auf der PS2."}, {"Saving works in the game as on the PS2 (profile, options and progress).", "Gespeichert wird im Spiel wie auf der PS2 (Profil, Optionen und Fortschritt)."}, {"Display", "Anzeige"}, {"Picture", "Bild"}, {"Audio", "Ton"}, {"Controls", "Steuerung"},
+			{"Settings", "Einstellungen"}, {"Gamepad", "Gamepad"}, {"Turn speed", "Drehgeschwindigkeit"}, {"Modern aiming (right stick turns the view, crosshair fixed in the centre)", "Modernes Zielen (rechter Stick dreht die Sicht, Fadenkreuz fest in der Mitte)"}, {"Off = the original PS2 controls. On: L2 zooms, shots land on the crosshair.", "Aus = die Original-PS2-Steuerung. An: L2 zoomt, Schuesse treffen das Fadenkreuz."}, {"Unlock everything (levels, characters, cheats)", "Alles freischalten (Level, Charaktere, Cheats)"}, {"Only while this is on. Your own progress and save data stay untouched.", "Nur solange dies an ist. Eigener Fortschritt und Spielstand bleiben unveraendert."}, {"Extended Easy Mode (full levels on Easy)", "Erweiterter Leicht-Modus (volle Level auf Leicht)"}, {"Normal and Hard do not change.", "Normal und Schwer bleiben unveraendert."}, {"Earlier voice takes (found on the disc)", "Fruehere Sprachaufnahmen (auf der Disc gefunden)"}, {"MapMaker enemy spawns (0 = original 10)", "MapMaker-Gegnerspawns (0 = Original 10)"}, {"Louie Bignose uses the voice recorded for him first. Takes effect on the next match.", "Louie Bignose spricht mit seiner zuerst aufgenommenen Stimme. Wirkt ab dem naechsten Match."}, {"Saving works in the game as on the PS2.", "Gespeichert wird im Spiel wie auf der PS2."}, {"Saving works in the game as on the PS2 (profile, options and progress).", "Gespeichert wird im Spiel wie auf der PS2 (Profil, Optionen und Fortschritt)."}, {"Display", "Anzeige"}, {"Picture", "Bild"}, {"Audio", "Ton"}, {"Controls", "Steuerung"}, {"F1 only", "Nur F1"}, {"Extra menu key (besides F1)", "Zusaetzliche Menuetaste (neben F1)"}, {"Crystal Cut", "Crystal Cut"}, {"Presets", "Voreinstellungen"}, {"A preset changes only the settings it is about. Everything can be changed afterwards.", "Eine Voreinstellung aendert nur die Einstellungen, um die es ihr geht. Alles laesst sich danach weiter anpassen."}, {"Crystal Cut (everything on)", "Crystal Cut (alles an)"}, {"Original (PS2)", "Original (PS2)"}, {"Steam Deck 60 fps", "Steam Deck 60 fps"}, {"Low stimulus", "Reizarm"}, {"Restored content", "Wiederhergestellte Inhalte"}, {"Content cut from the game, found on the disc and brought back. (restart) = takes effect after a restart.", "Aus dem Spiel geschnittene Inhalte, auf der Disc gefunden und zurueckgeholt. (Neustart) = wirkt nach einem Neustart."}, {"(restart)", "(Neustart)"}, {"All restored content", "Alle wiederhergestellten Inhalte"}, {"More arcade maps", "Mehr Arcade-Karten"}, {"Chicago, Atom Smasher, NeoTokyo, Spacestation and Robot Factory join the arcade map list.", "Chicago, Atom Smasher, NeoTokyo, Spacestation und Robot Factory kommen in die Arcade-Kartenliste."}, {"Planet X in arcade", "Planet X im Arcade"}, {"Planet X can be played in Deathmatch modes.", "Planet X ist in den Deathmatch-Modi spielbar."}, {"Chicago spawn points", "Chicago-Spawnpunkte"}, {"Chicago uses the 19 spawn points of its story setup in arcade.", "Chicago nutzt im Arcade die 19 Spawnpunkte aus seinem Story-Aufbau."}, {"More characters", "Mehr Figuren"}, {"25 extra characters in the character select, John Vattic included.", "25 zusaetzliche Figuren in der Auswahl, John Vattic eingeschlossen."}, {"Restored names", "Wiederhergestellte Namen"}, {"Cut characters and items get their proper names.", "Gestrichene Figuren und Gegenstaende bekommen ihre richtigen Namen."}, {"More modes", "Mehr Modi"}, {"One on One, plus Dam and Wild West in Flame Tag and Virus.", "One on One, dazu Dam und Wild West in Flame Tag und Virus."}, {"Thief with teams", "Thief mit Teams"}, {"Thief can be played with or without teams.", "Thief geht mit oder ohne Teams."}, {"Skating cheat", "Skating-Cheat"}, {"The cut Skating cheat can be unlocked again.", "Der gestrichene Skating-Cheat laesst sich wieder freischalten."}, {"Gothic tile set", "Gothic-Kachelsatz"}, {"The cut Gothic tile set in the MapMaker.", "Der gestrichene Gothic-Kachelsatz im MapMaker."}, {"Desert Eagle texture", "Desert-Eagle-Textur"}, {"Levels without the Desert Eagle texture get it delivered, no more white gun.", "Level ohne Desert-Eagle-Textur bekommen sie nachgeliefert, keine weisse Waffe mehr."}, {"Cut story enemies", "Gestrichene Story-Gegner"}, {"Lean Molly and Ample Sally in Wild West, Marco the Snitch and the Reaper Splitter in Notre Dame.", "Lean Molly und Ample Sally in Wild West, Marco the Snitch und der Reaper Splitter in Notre Dame."}, {"MapMaker Story co-op", "MapMaker-Story-Koop"}, {"MapMaker story maps are played by every connected controller (2 to 4 players). One controller = solo.", "MapMaker-Storykarten spielt jeder angeschlossene Controller mit (2 bis 4 Spieler). Ein Controller = solo."}, {"How many enemy spawn points a MapMaker map may hold.", "Wie viele Gegner-Spawnpunkte eine MapMaker-Karte haben darf."}, {"Profiles", "Profile"}, {"A profile keeps every setting (picture, controls, sound, restored content). Load it any time.", "Ein Profil merkt sich alle Einstellungen (Bild, Steuerung, Ton, wiederhergestellte Inhalte). Jederzeit ladbar."}, {"Profile name", "Profilname"}, {"Save as profile", "Als Profil speichern"}, {"Load", "Laden"}, {"Overwrite", "Ueberschreiben"}, {"Delete", "Loeschen"}, {"Saved: ", "Gespeichert: "}, {"Loaded: ", "Geladen: "}, {"Deleted: ", "Geloescht: "}, {"Could not save the profile.", "Profil konnte nicht gespeichert werden."}, {"Restored content, presets and profiles: Crystal Cut tab.", "Wiederhergestellte Inhalte, Voreinstellungen und Profile: Reiter Crystal Cut."},
 			{"Textures", "Texturen"}, {"Online", "Online"}, {"Save data", "Speicherstand"}, {"Language", "Sprache"},
 			{"Preset", "Voreinstellung"}, {"Remaster (sharp)", "Remaster (scharf)"}, {"Original look", "Original-Look"}, {"Performance", "Leistung"},
 			{"Internal resolution", "Interne Aufloesung"}, {"Aspect ratio", "Bildformat"}, {"Takes full effect after the next area change or restart.", "Wirkt ab dem naechsten Bereichswechsel bzw. Neustart voll."},
@@ -1443,6 +1479,11 @@ namespace ps2xmenu
 			{"Resolution & filtering", "Aufloesung & Filter"}, {"Window", "Fenster"},
 			{"Original frame blending (ghosting when turning)", "Nachzieheffekt beim Drehen (wie Original)"},
 			{"Original haze overlay (double image in the distance)", "Original-Dunstschleier (Doppelbild in der Ferne)"},
+			{"Red tint when hit", "Rote Tönung bei Treffern"},
+			{"Health arc when hit", "Lebensbogen bei Treffern"},
+			{"Soft scene cuts", "Weiche Szenenwechsel"},
+			{"Hard camera cuts fade in from dark over a moment instead of jumping in one frame (low stimulus).", "Harte Kameraschnitte blenden kurz aus dem Dunklen ein, statt in einem Bild zu springen (reizarm)."},
+			{"0 % = no red flash over the picture when you get hit (calmer, low stimulus). 100 % = original.", "0 % = kein roter Schleier über dem Bild bei Treffern (ruhiger, reizarm). 100 % = Original."},
 			{"The PS2 game lays a stretched copy of the picture over the screen. At higher resolutions it looks like a second, shifted image. Off = clear picture.", "Das PS2-Spiel legt eine gestreckte Kopie des Bildes ueber den Schirm. In hoher Aufloesung wirkt das wie ein zweites, verschobenes Bild. Aus = klares Bild."},
 			{"The PS2 game blends the previous frame half over the new one. Off = clear picture.", "Das Original blendet das vorige Bild halb ueber das neue (Geisterbilder). Aus = klares Bild."},
 			{"Anti-aliasing (FXAA)", "Kantenglaettung (FXAA)"}, {"Sharpening (AMD CAS)", "Schaerfe (AMD CAS)"}, {"Sharpening strength", "Schaerfe-Staerke"},
@@ -1452,9 +1493,9 @@ namespace ps2xmenu
 			{"Volume", "Lautstaerke"}, {"Original sound chip (SPU2) at 48 kHz. Sound is paused while this menu is open.", "Original-Soundchip (SPU2) mit 48 kHz. Im Menue ist der Ton angehalten."},
 			{"Gamepad", "Gamepad"}, {"Rumble", "Vibration"}, {"Rumble strength", "Vibrationsstaerke"},
 			{"Any modern gamepad is detected automatically (Xbox, PlayStation, Switch, Deck).", "Jedes moderne Gamepad wird automatisch erkannt (Xbox, PlayStation, Switch, Deck)."},
-			{"Mouse", "Maus"}, {"Mouse aiming", "Maus-Zielen"}, {"Sensitivity", "Empfindlichkeit"}, {"Zoom sensitivity", "Zoom-Empfindlichkeit"},
-			{"Invert vertical", "Oben/unten vertauscht"}, {"Field of view", "Sichtfeld"}, {"60 = original. Aiming and scopes keep the zoom of the weapon.", "60 = Original. Zielen und Zielfernrohr behalten den Zoom der Waffe."}, {"Infinite health", "Unendlich Leben"}, {"Infinite armor", "Unendlich Ruestung"}, {"Infinite ammo", "Unendlich Munition"}, {"Cheats for single player and split screen. Off in Online+ and in online matches.", "Cheats fuer Einzelspieler und Splitscreen. Aus in Online+ und in Online-Partien."}, {"Auto-aim (pulls the aim to enemies, like on the PS2)", "Zielhilfe (zieht das Ziel zu Gegnern, wie auf der PS2)"}, {"Always hold aim mode (original crosshair, slower walking)", "Zielmodus immer halten (Original-Fadenkreuz, langsameres Laufen)"}, {"Crosshair", "Fadenkreuz"}, {"Sniper scope", "Zielfernrohr"}, {"Impact effects (Online+)", "Treffer-Effekte (Online+)"}, {"Extra feedback on top of the original game. Off = the game exactly as on the PS2.", "Zusaetzliches Feedback zum Originalspiel. Aus = das Spiel genau wie auf der PS2."}, {"Hit and kill markers", "Treffer- und Kill-Marker"}, {"Play online", "Online spielen"}, {"Open server browser", "Serverbrowser oeffnen"}, {"Join a server, then pick Network Game in the game.", "Server beitreten, dann im Spiel Netzwerkspiel waehlen."}, {"Online play is not available in this start mode.", "Online-Spiel ist in diesem Startmodus nicht verfuegbar."}, {"Effects", "Effekte"}, {"BOT MATCH", "BOT-MATCH"}, {"* = has to be unlocked in the game first (Arcade League / Challenge).", "* = muss erst im Spiel freigeschaltet werden (Arcade-Liga / Challenge)."}, {"Mode", "Modus"}, {"Map", "Karte"}, {"START BOT MATCH", "BOT-MATCH STARTEN"}, {"Jump straight into a match against bots. Pick a mode and a map, the game sets everything up for you.", "Direkt in ein Match gegen Bots. Modus und Karte waehlen, das Spiel stellt alles fuer dich ein."}, {"Don't touch the controller for a few seconds while the menus run.", "Ein paar Sekunden nichts druecken, waehrend die Menues durchlaufen."}, {"Opponents", "Gegner"}, {"Next rank:", "Naechster Rang:"}, {"Recoil punch when firing", "Rueckstoss beim Schiessen"}, {"Multi-kill and streak announcer", "Ansager fuer Multikills und Serien"}, {"Red screen edge when hit", "Roter Bildschirmrand bei Treffern"}, {"PLAY ONLINE", "ONLINE SPIELEN"}, {"PROFILE & STATS", "PROFIL & STATS"}, {"SETTINGS", "EINSTELLUNGEN"}, {"Total XP", "XP gesamt"}, {"XP to next level", "XP bis zum naechsten Level"}, {"  Back to main menu  ", "  Zurueck zum Hauptmenue  "}, {"All other settings: ESC / F1 during the game.", "Alle weiteren Einstellungen: ESC / F1 im Spiel."}, {"TimeSplitters 2 Online+ - online play, progression and extra impact.", "TimeSplitters 2 Online+ - Online-Spiel, Fortschritt und mehr Wucht."}, {"Hit and kill sounds", "Treffer- und Kill-Sound"}, {"Progress", "Fortschritt"}, {"Kills", "Abschuesse"}, {"Hits", "Treffer"}, {"Hit +10 XP, kill +100 XP. Saved locally; online servers will track it later.", "Treffer +10 XP, Abschuss +100 XP. Lokal gespeichert; Online-Server zaehlen spaeter mit."}, {"Camera kick when hit", "Kamerastoss bei Treffern"}, {"Look up/down limit", "Blick hoch/runter bis"},
-			{"Click into the game to capture the mouse, ESC or F1 releases it.", "Klick ins Spiel faengt die Maus, ESC/F1 gibt sie wieder frei."},
+			{"Mouse", "Maus"}, {"Mouse aiming", "Maus-Zielen"}, {"Mouse and gamepad together", "Maus und Gamepad zusammen"}, {"The gamepad (right stick, gyro) no longer releases the mouse. Both can aim at the same time.", "Das Gamepad (rechter Stick, Gyro) gibt die Maus nicht mehr frei. Beide können gleichzeitig zielen."}, {"Sensitivity", "Empfindlichkeit"}, {"Zoom sensitivity", "Zoom-Empfindlichkeit"},
+			{"Invert vertical", "Oben/unten vertauscht"}, {"Weak PC", "Schwacher PC"}, {"Original resolution without extra filters: for older PCs, laptops and onboard graphics.", "Originalauflösung ohne Zusatzfilter: für ältere PCs, Laptops und Onboard-Grafik."}, {"Steady crosshair (no aim sway)", "Ruhiges Fadenkreuz (kein Wackeln beim Zielen)"}, {"Off = the original sway while aiming. On: the crosshair stays in the centre and shots go there.", "Aus = das originale Wackeln beim Zielen. An: das Fadenkreuz bleibt in der Mitte und die Schüsse gehen dorthin."}, {"Field of view", "Sichtfeld"}, {"60 = original. Aiming and scopes keep the zoom of the weapon.", "60 = Original. Zielen und Zielfernrohr behalten den Zoom der Waffe."}, {"Field of view: 60 (original). The slider comes back in a later update.", "Sichtfeld: 60 (Original). Der Regler kommt in einem spaeteren Update zurueck."}, {"Infinite health", "Unendlich Leben"}, {"Infinite armor", "Unendlich Ruestung"}, {"Infinite ammo", "Unendlich Munition"}, {"Cheats for single player and split screen. Off in Online+ and in online matches.", "Cheats fuer Einzelspieler und Splitscreen. Aus in Online+ und in Online-Partien."}, {"Auto-aim (pulls the aim to enemies, like on the PS2)", "Zielhilfe (zieht das Ziel zu Gegnern, wie auf der PS2)"}, {"Always hold aim mode (original crosshair, slower walking)", "Zielmodus immer halten (Original-Fadenkreuz, langsameres Laufen)"}, {"Crosshair", "Fadenkreuz"}, {"Sniper scope", "Zielfernrohr"}, {"Impact effects (Online+)", "Treffer-Effekte (Online+)"}, {"Extra feedback on top of the original game. Off = the game exactly as on the PS2.", "Zusaetzliches Feedback zum Originalspiel. Aus = das Spiel genau wie auf der PS2."}, {"Hit and kill markers", "Treffer- und Kill-Marker"}, {"Play online", "Online spielen"}, {"Open server browser", "Serverbrowser oeffnen"}, {"Join a server, then pick Network Game in the game.", "Server beitreten, dann im Spiel Netzwerkspiel waehlen."}, {"Online play is not available in this start mode.", "Online-Spiel ist in diesem Startmodus nicht verfuegbar."}, {"Effects", "Effekte"}, {"BOT MATCH", "BOT-MATCH"}, {"* = has to be unlocked in the game first (Arcade League / Challenge).", "* = muss erst im Spiel freigeschaltet werden (Arcade-Liga / Challenge)."}, {"Mode", "Modus"}, {"Map", "Karte"}, {"START BOT MATCH", "BOT-MATCH STARTEN"}, {"Jump straight into a match against bots. Pick a mode and a map, the game sets everything up for you.", "Direkt in ein Match gegen Bots. Modus und Karte waehlen, das Spiel stellt alles fuer dich ein."}, {"Don't touch the controller for a few seconds while the menus run.", "Ein paar Sekunden nichts druecken, waehrend die Menues durchlaufen."}, {"Opponents", "Gegner"}, {"Next rank:", "Naechster Rang:"}, {"Recoil punch when firing", "Rueckstoss beim Schiessen"}, {"Multi-kill and streak announcer", "Ansager fuer Multikills und Serien"}, {"Red screen edge when hit", "Roter Bildschirmrand bei Treffern"}, {"PLAY ONLINE", "ONLINE SPIELEN"}, {"PROFILE & STATS", "PROFIL & STATS"}, {"SETTINGS", "EINSTELLUNGEN"}, {"Total XP", "XP gesamt"}, {"XP to next level", "XP bis zum naechsten Level"}, {"  Back to main menu  ", "  Zurueck zum Hauptmenue  "}, {"All other settings: F1 during the game.", "Alle weiteren Einstellungen: F1 im Spiel."}, {"TimeSplitters 2 Online+ - online play, progression and extra impact.", "TimeSplitters 2 Online+ - Online-Spiel, Fortschritt und mehr Wucht."}, {"Hit and kill sounds", "Treffer- und Kill-Sound"}, {"Progress", "Fortschritt"}, {"Kills", "Abschuesse"}, {"Hits", "Treffer"}, {"Hit +10 XP, kill +100 XP. Saved locally; online servers will track it later.", "Treffer +10 XP, Abschuss +100 XP. Lokal gespeichert; Online-Server zaehlen spaeter mit."}, {"Camera kick when hit", "Kamerastoss bei Treffern"}, {"Look up/down limit", "Blick hoch/runter bis"},
+			{"Click into the game to capture the mouse, F1 (menu) releases it.", "Klick ins Spiel faengt die Maus, F1 (Menue) gibt sie wieder frei."},
 			{"Key bindings", "Tastenbelegung"}, {"Click a field, then press a key or mouse button. Delete clears, ESC cancels.", "Feld anklicken, dann Taste oder Maustaste druecken. Entf leert, ESC bricht ab."},
 			{"Action", "Aktion"}, {"Primary", "Taste 1"}, {"Secondary", "Taste 2"}, {"... press a key ...", "... Taste druecken ..."}, {"Reset to defaults", "Standardbelegung"},
 			{"HD text (own re-typesetting for text pages without a pack)", "HD-Text (eigener Neusatz fuer Textseiten ohne Paket)"},
@@ -1465,8 +1506,25 @@ namespace ps2xmenu
 			{"A backup copy of the save data is made at every start.", "Bei jedem Start wird automatisch eine Sicherungskopie angelegt."},
 			{"Memory card: not set", "Speicherkarte: nicht gesetzt"}, {"Memory card: ", "Speicherkarte: "}, {" (still empty)", " (noch leer)"}, {"\nLast saved: ", "\nZuletzt gespeichert: "},
 			{"  Back to game  ", "  Weiterspielen  "}, {"  Quit game  ", "  Spiel beenden  "},
-			{"ESC / F1 / Guide: menu   F7: free camera   F8: record video   F9: FPS   F10: turbo   F11 or Alt+Enter: fullscreen   F12: screenshot", "ESC / F1 / Guide: Menue   F7: freie Kamera   F8: Video aufnehmen   F9: FPS   F10: Turbo   F11 oder Alt+Enter: Vollbild   F12: Screenshot"},
-			{"Menu: ESC / F1   |   Gamepad: Select + Start (or Guide)", "Menue: ESC / F1   |   Gamepad: Select + Start (oder Guide)"},
+			{"F1 / Guide: menu   F7: free camera   F8: record video   F9: FPS   F10: turbo   F11 or Alt+Enter: fullscreen   F12: screenshot", "F1 / Guide: Menue   F7: freie Kamera   F8: Video aufnehmen   F9: FPS   F10: Turbo   F11 oder Alt+Enter: Vollbild   F12: Screenshot"},
+			{"Menu: F1   |   Gamepad: Select + Start (or Guide)", "Menue: F1   |   Gamepad: Select + Start (oder Guide)"},
+			// Online co-op lobby (Online+ hub)
+			{"ONLINE CO-OP", "ONLINE-KOOP"}, {"Online Co-op", "Online-Koop"}, {"Map Vote", "Kartenabstimmung"}, {"On", "An"}, {"Off", "Aus"}, {"VOTE FOR THE NEXT MATCH", "STIMMT FUER DAS NAECHSTE MATCH AB"}, {"PLAYERS", "SPIELER"}, {"Character", "Charakter"}, {"MATCH STARTING", "MATCH STARTET"}, {"ONLINE LOBBY", "ONLINE-LOBBY"}, {"FIND A LOBBY", "LOBBY FINDEN"}, {"is the Party Leader", "ist Party-Leiter"},
+			{"STARTING IN:", "START IN:"}, {"SECONDS", "SEKUNDEN"}, {"READY:", "BEREIT:"}, {"PLAYERS:", "SPIELER:"}, {"ARCADE ONLINE", "ARCADE ONLINE"}, {"THE STORY", "DIE STORY"},
+			{"Cortez and Hart, all ten missions", "Cortez und Hart, alle zehn Missionen"}, {"players max", "Spieler max."}, {"Story Co-op, mission picked in game", "Story-Koop, Mission wird im Spiel gewaehlt"}, {"on", "auf"},
+			{"Go Online", "Online gehen"}, {"Connecting ...", "Verbinde ..."}, {"Create Lobby", "Lobby erstellen"}, {"Join", "Beitreten"}, {"No open lobby yet. Create one and invite a friend.", "Noch keine offene Lobby. Erstelle eine und lade einen Freund ein."},
+			{"Start Co-op", "Koop starten"}, {"Start Match", "Match starten"}, {"Change Mode", "Modus"}, {"Change Map", "Karte"}, {"Ready", "Bereit"}, {"Not Ready", "Nicht bereit"}, {"Leave Lobby", "Lobby verlassen"},
+			{"players", "Spieler"}, {"Open slot", "Freier Platz"}, {"HOW IT WORKS", "SO GEHT'S"}, {"Story co-op and arcade online", "Story-Koop und Arcade online"},
+			{"Create a lobby or join one from the list.", "Lobby erstellen oder einer aus der Liste beitreten."}, {"Story Co-op: two players, Cortez and Hart.", "Story-Koop: zwei Spieler, Cortez und Hart."},
+			{"Arcade: Deathmatch, Capture the Bag and more, up to 8.", "Arcade: Deathmatch, Capture the Bag und mehr, bis 8 Spieler."}, {"Everyone plays on his own PC, no port forwarding.", "Jeder spielt am eigenen PC, keine Portfreigabe."}, {"WAITING FOR PLAYER", "WARTE AUF SPIELER"}, {"Lobby created", "Lobby erstellt"}, {" joined the lobby", " ist beigetreten"}, {" left", " hat die Lobby verlassen"}, {" lost connection", " hat die Verbindung verloren"},
+			{"Player 2 joined, waiting for ready", "Spieler 2 ist da, warte auf Bereit"}, {"Everyone is ready, start the co-op!", "Alle bereit, Koop starten!"}, {"In the lobby, press Ready when you are set", "In der Lobby, druecke Bereit, wenn du so weit bist"}, {"STORY CO-OP ONLINE", "STORY-KOOP ONLINE"}, {"Play the whole story together over the internet. Player 1 is Cortez, player 2 is Hart.", "Spielt die ganze Story zusammen uebers Internet. Spieler 1 ist Cortez, Spieler 2 ist Hart."},
+			{"GO ONLINE", "ONLINE GEHEN"}, {"CONNECTING...", "VERBINDE..."}, {"Uses the server you picked under PLAY ONLINE. No port forwarding needed.", "Nutzt den Server, den du unter ONLINE SPIELEN gewaehlt hast. Keine Portfreigabe noetig."},
+			{"CREATE LOBBY", "LOBBY ERSTELLEN"}, {"Open lobbies", "Offene Lobbys"}, {"No open lobby on this server yet. Create one and invite a friend.", "Noch keine offene Lobby auf diesem Server. Erstelle eine und lade einen Freund ein."},
+			{"JOIN", "BEITRETEN"}, {"STARTING IN", "START IN"}, {"The game restarts in co-op mode on both PCs. Don't touch anything.", "Das Spiel startet auf beiden PCs im Koop-Modus neu. Nichts druecken."},
+			{"START CO-OP", "KOOP STARTEN"}, {"READY", "BEREIT"}, {"NOT READY", "NICHT BEREIT"}, {"LEAVE", "VERLASSEN"}, {"Chat", "Chat"}, {"Send", "Senden"},
+			{"Start unlocks when player 2 is ready.", "Start geht, sobald Spieler 2 bereit ist."}, {"Connecting to the server", "Verbinde mit dem Server"}, {"Lobby open, waiting for player 2", "Lobby offen, warte auf Spieler 2"},
+			{"The host closed the lobby", "Der Host hat die Lobby geschlossen"}, {"The lobby is full", "Die Lobby ist voll"}, {"Starting online co-op", "Online-Koop startet"}, {"Everyone has to be ready", "Alle muessen bereit sein"},
+			{"Server not reachable (pick one under Play Online)", "Server nicht erreichbar (unter Online spielen einen waehlen)"}, {"Connection to the server lost", "Verbindung zum Server verloren"},
 			// Online
 			{"Play online", "Online spielen"}, {"Pick a server and connect. Then confirm \"TS2 Online\" in the game: Start Game hosts, Join Game lists the games on the server.", "Server waehlen und Verbinden. Dann im Spiel \"TS2 Online\" bestaetigen: Start Game hostet, Join Game zeigt die Spiele auf dem Server."},
 			{"Player name", "Spielername"}, {"(none)", "(keiner)"}, {"Searching ...", "Suche ..."}, {"Refresh", "Aktualisieren"}, {"not full", "nicht voll"},
@@ -1554,14 +1612,34 @@ namespace ps2xmenu
 		return fmt::format(fmt::runtime(tr("Key 0x{:x}")), c);
 	}
 
+	// Crystal Cut (TS2): restored content, every piece on by default with its own switch. The keys are the ones the port
+	// reads (ts2Opt in ts2_override.cpp); same spelling in both settings file languages.
+	struct CcOpt { const char* key; const char* name; const char* info; bool neustart; };
+	static constexpr CcOpt kCc[] = {
+		{"more_arcade_maps", "More arcade maps", "Chicago, Atom Smasher, NeoTokyo, Spacestation and Robot Factory join the arcade map list.", true},
+		{"planet_x_arcade", "Planet X in arcade", "Planet X can be played in Deathmatch modes.", true},
+		{"chicago_spawns", "Chicago spawn points", "Chicago uses the 19 spawn points of its story setup in arcade.", true},
+		{"more_characters", "More characters", "25 extra characters in the character select, John Vattic included.", true},
+		{"restored_names", "Restored names", "Cut characters and items get their proper names.", true},
+		{"more_modes", "More modes", "One on One, plus Dam and Wild West in Flame Tag and Virus.", true},
+		{"thief_teams", "Thief with teams", "Thief can be played with or without teams.", true},
+		{"skating", "Skating cheat", "The cut Skating cheat can be unlocked again.", true},
+		{"gothic_tileset", "Gothic tile set", "The cut Gothic tile set in the MapMaker.", false},
+		{"deagle_texture", "Desert Eagle texture", "Levels without the Desert Eagle texture get it delivered, no more white gun.", true},
+		{"story_enemies", "Cut story enemies", "Lean Molly and Ample Sally in Wild West, Marco the Snitch and the Reaper Splitter in Notre Dame.", true},
+		{"mapmaker_story_coop", "MapMaker Story co-op", "MapMaker story maps are played by every connected controller (2 to 4 players). One controller = solo.", false},
+	};
+	static constexpr int kAnzCc = static_cast<int>(sizeof(kCc) / sizeof(kCc[0]));
 	struct Cfg
 	{
+		int autoMax = 0;         // learned upper limit of the auto resolution (frame rate guard, kept between sessions; 0 = none)
 		int upscale = 9 /* auto: fits the screen, steps down when the PC cannot hold the frame rate */, aspect = 4, cas = 1, casSharp = 25, tv = 0, filter = 2, aniso = 16, dither = 0;
-		int sbB = 50, sbC = 50, sbS = 50, rumblePct = 100, hz = 50, volume = 100, camBlur = 0, nachzieh = 0;   // camBlur: haze overlay (off = clear picture)
+		int sbB = 50, sbC = 50, sbS = 50, rumblePct = 100, hz = 50, volume = 100, camBlur = 0, nachzieh = 0, reizarm = 100, lebensbogen = 100, weichSchnitt = 0;   // camBlur: haze overlay (off = clear picture)
 		bool fxaa = false, shadeboost = false, fullscreen = false, showFps = false, rumble = true, vsync = false, startMenu = false;   // start menu: the launcher already did the setup
 		int tri = 2;             // Trilinear filtering: 0 automatic (PCSX2 default), 1 as PS2, 2 forced (uses the mipmaps of replacement textures)
 		int fx = 0;              // Effects (vkBasalt): 0 off, 1 original-plus, 2 clear, 3 cinematic - applies on the next start
 		bool hdText = true;      // Re-typeset text pages (TeX Gyre), takes precedence over packs
+		bool mausMitPad = false; // mouse and gamepad together (issues #20/#25): aiming with the right stick or gyro does not release the captured mouse
 		bool showInput = false;  // Input display top left (debug), separate from the FPS display
 		int lang = -1;           // Menuesprache: -1 automatisch, 0 English, 1 Deutsch
 		bool maus = !ps2xAufSteamDeck(); // Mouse aiming: a click into the game window captures the mouse (ESC/F1 releases it); Steam Deck: off
@@ -1582,9 +1660,15 @@ namespace ps2xmenu
 		int fov = 60;            // TS2: field of view of the normal first-person view in degrees (60 = original; aiming and scopes keep their zoom)
 		int cheatHealth = 0, cheatArmor = 0, cheatAmmo = 0; // TS2 single player helpers: infinite health / armor / reserve ammo (off by default, never in Online+)
 		int autoAim = 0;         // TS2 mouse aiming: keep the game's auto-aim (pulls the aim to enemies); off = shots go to the crosshair
+		int ruhigZiel = 0;       // TS2 mouse / modern pad aiming: steady crosshair, no aim sway (issue #35, port reads it as option 45)
 		int padModern = 0;       // TS2: modern gamepad aiming (right stick turns the view, crosshair fixed in the centre)
 		int unlockAll = 0;       // TS2: everything unlocked while the option is on (levels, characters, cheats)
+		int leichtPlus = 1;      // TS2: Extended Easy Mode (on by default since Crystal Cut), full levels on Easy (port reads it as option 44)
+		int fruehStimmen = 1;    // TS2: earlier voice takes (restored, on by default) found on the disc (Louie Bignose), port reads it as option 43
+		int cc[16] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};   // Crystal Cut options (kCc), 1 = on
+		int mmGegner = 0;        // TS2: MapMaker enemy spawn limit (0 = game value 10), the port reads mapmaker_spawns from the settings file
 		int nickMax = 40;        // Mouse: how far up/down you can look (degrees, original 40)
+		int menuTaste = 0;       // Menu key besides F1 (user 19 Nov: ESC is "back" for most players): 0 F1 only, 1 ESC, 2 F2, 3 F3, 4 F4, 5 ^ / `
 		int bel[32][2] = {};     // bindings per action (2 keys), defaults in kAktionen
 		int belVersion = 0;      // version of the saved bindings (0 = none saved)
 		Cfg() { for (int i = 0; i < kAnzAktionen; ++i) { bel[i][0] = kAktionen[i].std1; bel[i][1] = kAktionen[i].std2; } belVersion = kBelegungVersion; }
@@ -1621,14 +1705,14 @@ namespace ps2xmenu
 	// if settings.ini is missing, the old einstellungen.ini is taken over once.
 	bool cfgEnglish() { const char* e = std::getenv("PS2XGS_CFG_EN"); return e && *e == '1'; }
 	static constexpr const char* kKeyMap[][2] = {
-		{"aufloesung", "resolution"}, {"bildformat", "aspect"}, {"cas_staerke", "cas_strength"}, {"farbe", "color_adjust"},
+		{"aufloesung", "resolution"}, {"aufloesung_auto_max", "resolution_auto_max"}, {"bildformat", "aspect"}, {"cas_staerke", "cas_strength"}, {"farbe", "color_adjust"},
 		{"helligkeit", "brightness"}, {"kontrast", "contrast"}, {"saettigung", "saturation"}, {"texturfilter", "texture_filter"},
 		{"anisotrop", "anisotropic"}, {"vollbild", "fullscreen"}, {"fps_anzeige", "show_fps"}, {"vibration_staerke", "vibration_strength"},
-		{"startmenue", "start_menu"}, {"bildrate", "refresh_rate"}, {"lautstaerke", "volume"}, {"kamera_unschaerfe", "camera_blur"},
+		{"startmenue", "start_menu"}, {"bildrate", "refresh_rate"}, {"lautstaerke", "volume"}, {"kamera_unschaerfe", "camera_blur"}, {"treffer_toenung", "hit_tint"}, {"lebensbogen", "health_arc"}, {"weiche_schnitte", "soft_cuts"},
 		{"nachzieheffekt", "motion_trail"}, {"maus_zielen", "mouse_aim"}, {"maus_empfindlichkeit", "mouse_sensitivity"},
 		{"maus_invertiert", "mouse_invert"}, {"maus_zielmodus_dauer", "aim_mode_hold"}, {"sprache", "language"},
-		{"eingabeanzeige", "show_input"}, {"zoom_empfindlichkeit", "zoom_sensitivity"}, {"belegung_version", "bindings_version"},
-		{"effekte", "effects"}, {"alles_frei", "unlock_all"}, {"pad_modern", "modern_gamepad_aim"}, {"pad_tempo", "gamepad_aim_speed"}, {"auto_ziel", "auto_aim"}, {"leben_unendlich", "infinite_health"}, {"ruestung_unendlich", "infinite_armor"}, {"munition_unendlich", "infinite_ammo"}, {"sichtfeld", "field_of_view"}, {"fadenkreuz", "crosshair"}, {"zielfernrohr", "scope"}, {"online_plus_effekte", "impact_effects"}, {"schaden_stoss", "damage_kick"}, {"treffermarker", "hit_markers"}, {"treffer_klang", "hit_sound"}, {"blickwinkel_max", "pitch_limit"}, {"texturpakete", "texture_packs"}, {"online_passwort", "online_password"}, {"online_favoriten", "online_favorites"}};
+		{"eingabeanzeige", "show_input"}, {"maus_mit_pad", "mouse_with_gamepad"}, {"zoom_empfindlichkeit", "zoom_sensitivity"}, {"belegung_version", "bindings_version"},
+		{"effekte", "effects"}, {"alles_frei", "unlock_all"}, {"leicht_plus", "extended_easy"}, {"fruehere_stimmen", "earlier_voices"}, {"mapmaker_gegner", "mapmaker_spawns"}, {"menue_taste", "menu_key"}, {"pad_modern", "modern_gamepad_aim"}, {"pad_tempo", "gamepad_aim_speed"}, {"auto_ziel", "auto_aim"}, {"ruhiges_fadenkreuz", "steady_crosshair"}, {"leben_unendlich", "infinite_health"}, {"ruestung_unendlich", "infinite_armor"}, {"munition_unendlich", "infinite_ammo"}, {"sichtfeld", "field_of_view"}, {"fadenkreuz", "crosshair"}, {"zielfernrohr", "scope"}, {"online_plus_effekte", "impact_effects"}, {"schaden_stoss", "damage_kick"}, {"treffermarker", "hit_markers"}, {"treffer_klang", "hit_sound"}, {"blickwinkel_max", "pitch_limit"}, {"texturpakete", "texture_packs"}, {"online_passwort", "online_password"}, {"online_favoriten", "online_favorites"}};
 	static constexpr const char* kFxMap[][2] = {{"aus", "off"}, {"klar", "clear"}, {"filmisch", "cinematic"}};
 	// Line "key=value": translate the key (and the effects value) to the other language; nachEnglisch=false -> internal (German) names
 	std::string cfgZeile(const std::string& line, bool nachEnglisch)
@@ -1676,6 +1760,7 @@ namespace ps2xmenu
 			const std::string k = line.substr(0, eq);
 			const int v = std::atoi(line.c_str() + eq + 1);
 			if (k == "aufloesung") cfg.upscale = std::clamp(v, 1, 9);   // 9 = auto (supersampling)
+			else if (k == "aufloesung_auto_max") cfg.autoMax = std::clamp(v, 0, 6);
 			else if (k == "bildformat") { cfg.aspect = std::clamp(v, 0, 4); aspektAlt = cfg.aspect == 0; }
 			else if (k == "bildformat_v2") aspektNeu = true;
 			else if (k == "fxaa") cfg.fxaa = v != 0;
@@ -1695,9 +1780,12 @@ namespace ps2xmenu
 			else if (k == "vibration_staerke") cfg.rumblePct = std::clamp(v, 0, 100);
 			else if (k == "vsync") cfg.vsync = v != 0;
 			else if (k == "startmenue") cfg.startMenu = v != 0;
-			else if (k == "bildrate") cfg.hz = (v == 60 && std::getenv("SOTC_60HZ_EXPERIMENT")) ? 60 : 50; // 60 Hz: character physics still faulty
+			else if (k == "bildrate") cfg.hz = (v == 60) ? 60 : 50;
 			else if (k == "lautstaerke") cfg.volume = std::clamp(v, 0, 200);
 			else if (k == "kamera_unschaerfe") cfg.camBlur = v != 0 ? 1 : 0;
+			else if (k == "treffer_toenung") cfg.reizarm = std::clamp(v, 0, 100);
+			else if (k == "lebensbogen") cfg.lebensbogen = std::clamp(v, 0, 100);
+			else if (k == "weiche_schnitte") cfg.weichSchnitt = v != 0 ? 1 : 0;
 			else if (k == "nachzieheffekt") cfg.nachzieh = v != 0 ? 1 : 0;
 			else if (k == "hd_text") cfg.hdText = v != 0;
 			else if (k == "maus_zielen") cfg.maus = v != 0;
@@ -1706,6 +1794,7 @@ namespace ps2xmenu
 			else if (k == "maus_zielmodus_dauer") cfg.mausZielmodus = v != 0; // the old key maus_zielmodus (default on) is ignored on purpose
 			else if (k == "sprache") cfg.lang = std::clamp(v, -1, 1);
 			else if (k == "eingabeanzeige") cfg.showInput = v != 0;
+			else if (k == "maus_mit_pad") cfg.mausMitPad = v != 0;
 			else if (k == "zoom_empfindlichkeit") cfg.zoomSens = std::clamp(v, 5, 200);
 			else if (k == "fadenkreuz") cfg.fadenkreuz = std::clamp(v, 0, 3);
 			else if (k == "zielfernrohr") cfg.scope = std::clamp(v, 0, 2);
@@ -1717,10 +1806,16 @@ namespace ps2xmenu
 			else if (k == "ansager") cfg.impactAnsage = v != 0 ? 1 : 0;
 			else if (k == "schaden_rand") cfg.impactRand = v != 0 ? 1 : 0;
 			else if (k == "blickwinkel_max") cfg.nickMax = std::clamp(v, 40, 85);
+			else if (k == "menue_taste") cfg.menuTaste = std::clamp(v, 0, 5);
 			else if (k == "alles_frei") cfg.unlockAll = v != 0 ? 1 : 0;
+			else if (k == "leicht_plus") cfg.leichtPlus = v != 0 ? 1 : 0;
+			else if (k == "fruehere_stimmen") cfg.fruehStimmen = v != 0 ? 1 : 0;
+			else if (k == "mapmaker_gegner") cfg.mmGegner = std::clamp(v, 0, 1000);
+			else if ([&] { for (int i = 0; i < kAnzCc; ++i) if (k == kCc[i].key) { cfg.cc[i] = v != 0 ? 1 : 0; return true; } return false; }()) {}
 			else if (k == "pad_modern") cfg.padModern = v != 0 ? 1 : 0;
 			else if (k == "pad_tempo") cfg.padSens = std::clamp(v, 20, 300);
 			else if (k == "auto_ziel") cfg.autoAim = v != 0 ? 1 : 0;
+			else if (k == "ruhiges_fadenkreuz") cfg.ruhigZiel = v != 0 ? 1 : 0;
 			else if (k == "leben_unendlich") cfg.cheatHealth = v != 0 ? 1 : 0;
 			else if (k == "ruestung_unendlich") cfg.cheatArmor = v != 0 ? 1 : 0;
 			else if (k == "munition_unendlich") cfg.cheatAmmo = v != 0 ? 1 : 0;
@@ -1757,17 +1852,64 @@ namespace ps2xmenu
 			cfg.belVersion = kBelegungVersion;
 		}
 	}
+	std::string ccZeilen(const Cfg& c)
+	{
+		std::string z;
+		for (int i = 0; i < kAnzCc; ++i) z += std::string("\n") + kCc[i].key + "=" + (c.cc[i] ? "1" : "0");
+		return z;
+	}
+	// Profiles (Crystal Cut): complete copies of the settings file in <settings dir>/profiles/<name>.ini
+	std::string profilDir() { const std::string d = dir() + "/profiles"; ps2x_mkdir(d.c_str(), 0755); return d; }
+	std::vector<std::string> profile()
+	{
+		std::vector<std::string> out; std::error_code ec;
+		for (const auto& e : std::filesystem::directory_iterator(profilDir(), ec))
+			if (e.path().extension() == ".ini") out.push_back(e.path().stem().string());
+		std::sort(out.begin(), out.end());
+		return out;
+	}
+	static std::string profilName(std::string n)
+	{
+		std::string o; for (char ch : n) if (std::isalnum(static_cast<unsigned char>(ch)) || ch == '-' || ch == '_' || ch == ' ') o += ch;
+		while (!o.empty() && o.back() == ' ') o.pop_back();
+		return o.substr(0, 40);
+	}
+	// Presets: change only the settings they are about, everything else stays as the player set it
+	void preset(Cfg& c, int p)
+	{
+		switch (p)
+		{
+		case 0: // Crystal Cut: everything restored on
+			for (int i = 0; i < kAnzCc; ++i) c.cc[i] = 1;
+			c.leichtPlus = 1; c.fruehStimmen = 1;
+			break;
+		case 1: // Original (PS2): the game as it shipped
+			for (int i = 0; i < kAnzCc; ++i) c.cc[i] = 0;
+			c.leichtPlus = 0; c.fruehStimmen = 0; c.mmGegner = 0; c.unlockAll = 0;
+			c.nachzieh = 1; c.camBlur = 1; c.reizarm = 100; c.lebensbogen = 100; c.weichSchnitt = 0;
+			break;
+		case 2: // Steam Deck 60 fps: 2x internal (1280x800), cheap filters, no post effects, frame limiter by V-Sync
+			c.upscale = 2; c.fxaa = false; c.cas = 1; c.casSharp = 25; c.aniso = 4; c.tv = 0; c.fx = 0; c.dither = 0; c.vsync = true; c.aspect = 4;
+			break;
+		case 3: // Performance: weak PCs
+			c.upscale = 1; c.fxaa = false; c.cas = 0; c.aniso = 0; c.tv = 0; c.fx = 0; c.dither = 0;
+			break;
+		case 4: // Low stimulus: no red flash, no camera kick, soft cuts, clear picture
+			c.reizarm = 0; c.lebensbogen = 0; c.weichSchnitt = 1; c.nachzieh = 0; c.camBlur = 0; c.rumblePct = 40; c.impactKick = 0; c.impactRand = 0; c.impactAnsage = 0;
+			break;
+		}
+	}
 	void save()
 	{
 		Cfg c;
 		{ std::lock_guard<std::mutex> lk(m); c = cfg; }
 		std::ostringstream f;
 		f << "# " << cfgName() << " - settings (changed in the game menu, ESC/F1 or the Guide button)\n"
-		  << "aufloesung=" << c.upscale << "\nbildformat=" << c.aspect << "\nbildformat_v2=1\nfxaa=" << c.fxaa << "\ncas=" << c.cas
+		  << "aufloesung=" << c.upscale << "\naufloesung_auto_max=" << c.autoMax << "\nbildformat=" << c.aspect << "\nbildformat_v2=1\nfxaa=" << c.fxaa << "\ncas=" << c.cas
 		  << "\ncas_staerke=" << c.casSharp << "\ndithering=" << c.dither << "\ntv_shader=" << c.tv << "\nfarbe=" << c.shadeboost << "\nhelligkeit=" << c.sbB
 		  << "\nkontrast=" << c.sbC << "\nsaettigung=" << c.sbS << "\ntexturfilter=" << c.filter << "\nanisotrop=" << c.aniso
 		  << "\nvollbild=" << c.fullscreen << "\nfps_anzeige=" << c.showFps << "\nvibration=" << c.rumble
-		  << "\nvibration_staerke=" << c.rumblePct << "\nvsync=" << c.vsync << "\nbildrate=" << c.hz << "\nlautstaerke=" << c.volume << "\nkamera_unschaerfe=" << c.camBlur << "\nnachzieheffekt=" << c.nachzieh << "\nstartmenue=" << c.startMenu << "\neffekte=" << (c.fx == 1 ? "original-plus" : c.fx == 2 ? "klar" : c.fx == 3 ? "filmisch" : "aus") << "\ntrilinear=" << c.tri << "\nhd_text=" << c.hdText << "\nmaus_zielen=" << c.maus << "\nmaus_empfindlichkeit=" << c.mausSens << "\nmaus_invertiert=" << c.mausInvert << "\nmaus_zielmodus_dauer=" << c.mausZielmodus << "\nsprache=" << c.lang << "\neingabeanzeige=" << c.showInput << "\nbelegung_version=" << c.belVersion << "\nzoom_empfindlichkeit=" << c.zoomSens << "\nfadenkreuz=" << c.fadenkreuz << "\nzielfernrohr=" << c.scope << "\nonline_plus_effekte=" << c.impact << "\nschaden_stoss=" << c.impactKick << "\ntreffermarker=" << c.impactMarker << "\ntreffer_klang=" << c.impactSound << "\nrueckstoss=" << c.impactRecoil << "\nansager=" << c.impactAnsage << "\nschaden_rand=" << c.impactRand << "\nblickwinkel_max=" << c.nickMax << "\nalles_frei=" << c.unlockAll << "\npad_modern=" << c.padModern << "\npad_tempo=" << c.padSens << "\nauto_ziel=" << c.autoAim << "\nleben_unendlich=" << c.cheatHealth << "\nruestung_unendlich=" << c.cheatArmor << "\nmunition_unendlich=" << c.cheatAmmo << "\nsichtfeld=" << c.fov << "\ntexturpakete=" << c.packs << "\nonline_server=" << c.onlineServer << "\nonline_name=" << c.onlineName << "\nonline_passwort=" << c.onlinePw << "\nonline_favoriten=" << c.onlineFavs << "\n";
+		  << "\nvibration_staerke=" << c.rumblePct << "\nvsync=" << c.vsync << "\nbildrate=" << c.hz << "\nlautstaerke=" << c.volume << "\nkamera_unschaerfe=" << c.camBlur << "\nnachzieheffekt=" << c.nachzieh << "\ntreffer_toenung=" << c.reizarm << "\nlebensbogen=" << c.lebensbogen << "\nweiche_schnitte=" << c.weichSchnitt << "\nstartmenue=" << c.startMenu << "\neffekte=" << (c.fx == 1 ? "original-plus" : c.fx == 2 ? "klar" : c.fx == 3 ? "filmisch" : "aus") << "\ntrilinear=" << c.tri << "\nhd_text=" << c.hdText << "\nmaus_zielen=" << c.maus << "\nmaus_empfindlichkeit=" << c.mausSens << "\nmaus_invertiert=" << c.mausInvert << "\nmaus_zielmodus_dauer=" << c.mausZielmodus << "\nsprache=" << c.lang << "\neingabeanzeige=" << c.showInput << "\nmaus_mit_pad=" << (c.mausMitPad ? 1 : 0) << "\nbelegung_version=" << c.belVersion << "\nzoom_empfindlichkeit=" << c.zoomSens << "\nfadenkreuz=" << c.fadenkreuz << "\nzielfernrohr=" << c.scope << "\nonline_plus_effekte=" << c.impact << "\nschaden_stoss=" << c.impactKick << "\ntreffermarker=" << c.impactMarker << "\ntreffer_klang=" << c.impactSound << "\nrueckstoss=" << c.impactRecoil << "\nansager=" << c.impactAnsage << "\nschaden_rand=" << c.impactRand << "\nblickwinkel_max=" << c.nickMax << "\nmenue_taste=" << c.menuTaste << "\nalles_frei=" << c.unlockAll << "\nleicht_plus=" << c.leichtPlus << "\nfruehere_stimmen=" << c.fruehStimmen << "\nmapmaker_gegner=" << c.mmGegner << "\npad_modern=" << c.padModern << "\npad_tempo=" << c.padSens << "\nauto_ziel=" << c.autoAim << "\nruhiges_fadenkreuz=" << c.ruhigZiel << "\nleben_unendlich=" << c.cheatHealth << "\nruestung_unendlich=" << c.cheatArmor << "\nmunition_unendlich=" << c.cheatAmmo << "\nsichtfeld=" << c.fov << ccZeilen(c) << "\ntexturpakete=" << c.packs << "\nonline_server=" << c.onlineServer << "\nonline_name=" << c.onlineName << "\nonline_passwort=" << c.onlinePw << "\nonline_favoriten=" << c.onlineFavs << "\n";
 		for (int i = 0; i < kAnzAktionen; ++i)
 			f << "taste_" << i << "=" << c.bel[i][0] << "," << c.bel[i][1] << "   # " << kAktionen[i].name << "\n";
 		std::ofstream aus(iniPath(), std::ios::trunc);
@@ -1780,7 +1922,7 @@ namespace ps2xmenu
 	}
 	// ---------- Texturquellen (HD-Text + Pakete) -> zusammengesetzter Ersatzordner ----------
 	// Sources: <dir>/texturquellen/<name>/... (hd-text = our re-typeset pages; packs are imported by the start script from
-	// texturpakete/*.zip|7z|rar importiert). Ziel: <Textures>/SCES-53326/replacements als Verweise (Symlinks); spaetere
+	// texturpakete/*.zip|7z|rar importiert). Ziel: <Textures>/<serial>/replacements als Verweise (Symlinks); spaetere
 	// source overrides earlier ones, HD text last. PS2XGS_TEXDIR (test runs) turns the management off.
 	// PS2XGS_TEXQUELLEN: directory with the texture sources (start script: <project>/build/texturquellen), otherwise ~/.config/...
 	// Folder inside the settings directory. With English settings (PS2XGS_CFG_EN=1) the folder has an English name;
@@ -1832,11 +1974,11 @@ namespace ps2xmenu
 	}
 	bool sameCfg(const Cfg& a, const Cfg& b)
 	{
-		return a.upscale == b.upscale && a.aspect == b.aspect && a.cas == b.cas && a.casSharp == b.casSharp && a.tv == b.tv && a.filter == b.filter &&
+		return a.upscale == b.upscale && a.autoMax == b.autoMax && a.aspect == b.aspect && a.cas == b.cas && a.casSharp == b.casSharp && a.tv == b.tv && a.filter == b.filter &&
 		       a.aniso == b.aniso && a.dither == b.dither && a.sbB == b.sbB && a.sbC == b.sbC && a.sbS == b.sbS && a.rumblePct == b.rumblePct &&
-		       a.hz == b.hz && a.volume == b.volume && a.camBlur == b.camBlur && a.nachzieh == b.nachzieh && a.fxaa == b.fxaa && a.shadeboost == b.shadeboost &&
+		       a.hz == b.hz && a.volume == b.volume && a.camBlur == b.camBlur && a.nachzieh == b.nachzieh && a.reizarm == b.reizarm && a.lebensbogen == b.lebensbogen && a.weichSchnitt == b.weichSchnitt && a.fxaa == b.fxaa && a.shadeboost == b.shadeboost &&
 		       a.fullscreen == b.fullscreen && a.showFps == b.showFps && a.rumble == b.rumble && a.vsync == b.vsync && a.startMenu == b.startMenu &&
-		       a.hdText == b.hdText && a.unlockAll == b.unlockAll && a.padModern == b.padModern && a.padSens == b.padSens && a.autoAim == b.autoAim && a.cheatHealth == b.cheatHealth && a.cheatArmor == b.cheatArmor && a.cheatAmmo == b.cheatAmmo && a.fov == b.fov && a.maus == b.maus && a.mausSens == b.mausSens && a.mausInvert == b.mausInvert && a.mausZielmodus == b.mausZielmodus && a.fadenkreuz == b.fadenkreuz && a.scope == b.scope && a.impact == b.impact && a.impactKick == b.impactKick && a.impactMarker == b.impactMarker && a.impactSound == b.impactSound && a.impactRecoil == b.impactRecoil && a.impactAnsage == b.impactAnsage && a.impactRand == b.impactRand && a.nickMax == b.nickMax && a.lang == b.lang && a.showInput == b.showInput &&
+		       a.hdText == b.hdText && a.unlockAll == b.unlockAll && a.leichtPlus == b.leichtPlus && a.fruehStimmen == b.fruehStimmen && a.mmGegner == b.mmGegner && std::memcmp(a.cc, b.cc, sizeof(a.cc)) == 0 && a.padModern == b.padModern && a.padSens == b.padSens && a.autoAim == b.autoAim && a.ruhigZiel == b.ruhigZiel && a.cheatHealth == b.cheatHealth && a.cheatArmor == b.cheatArmor && a.cheatAmmo == b.cheatAmmo && a.fov == b.fov && a.maus == b.maus && a.mausSens == b.mausSens && a.mausInvert == b.mausInvert && a.mausZielmodus == b.mausZielmodus && a.fadenkreuz == b.fadenkreuz && a.scope == b.scope && a.impact == b.impact && a.impactKick == b.impactKick && a.impactMarker == b.impactMarker && a.impactSound == b.impactSound && a.impactRecoil == b.impactRecoil && a.impactAnsage == b.impactAnsage && a.impactRand == b.impactRand && a.nickMax == b.nickMax && a.menuTaste == b.menuTaste && a.lang == b.lang && a.showInput == b.showInput && a.mausMitPad == b.mausMitPad &&
 		       a.zoomSens == b.zoomSens && std::memcmp(a.bel, b.bel, sizeof(a.bel)) == 0 && a.packs == b.packs && a.fx == b.fx && a.tri == b.tri &&
 		       a.onlineServer == b.onlineServer && a.onlineName == b.onlineName && a.onlinePw == b.onlinePw && a.onlineFavs == b.onlineFavs;
 	}
@@ -1891,7 +2033,7 @@ namespace ps2xmenu
 		if (!texManaged()) return 0;
 		std::error_code ec;
 		const std::filesystem::path root = texRoot();
-		const auto dst = root / envOr("PS2XGS_SERIAL", "SCES-53326") / "replacements"; // PCSX2-Ordnername = Seriennummer
+		const auto dst = root / envOr("PS2XGS_SERIAL", "SLUS-20314") / "replacements"; // PCSX2-Ordnername = Seriennummer
 		const auto marker = dst / ".verwaltet";
 		std::filesystem::create_directories(dst, ec);
 		if (!std::filesystem::exists(marker, ec))
@@ -1938,8 +2080,9 @@ namespace ps2xmenu
 			return false;
 #endif
 		}();
-		if (deck) return 2;
-		return std::clamp(std::clamp(static_cast<int>((h * 3u + 2u * 448u - 1u) / (2u * 448u)), 2, 6) - autoAbzug.load(), 2, 6);
+		int basis = deck ? 2 : std::clamp(static_cast<int>((h * 3u + 2u * 448u - 1u) / (2u * 448u)), 2, 6);
+		{ std::lock_guard<std::mutex> lk(m); if (cfg.autoMax > 0) basis = std::min(basis, cfg.autoMax); }   // learned in an earlier session (1.4.3)
+		return std::clamp(basis - autoAbzug.load(), 1, 6);
 	}
 	// Frame rate guard for the "auto" resolution: if the game stays clearly below its normal rate for 10 seconds (GPU too
 	// weak for the supersampling), auto goes down one step (not below 2x) and stays there for this session. A fixed
@@ -1951,7 +2094,7 @@ namespace ps2xmenu
 		static double schlechtSeit = -1.0, letzte = -1000.0; static float beste = 0.f;
 		const double jetzt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 		int u; { std::lock_guard<std::mutex> lk(m); u = cfg.upscale; }
-		if (u != 9 || autoStufe.load() <= 2 || open.load() || ps2xhot::turbo.load() || jetzt < 25.0) { schlechtSeit = -1.0; return; }
+		if (u != 9 || autoStufe.load() <= 1 || open.load() || ps2xhot::turbo.load() || jetzt < 12.0) { schlechtSeit = -1.0; return; }
 		if (testVps > 0.f) { vps = testVps; beste = std::max(beste, 60.f); }
 		// nominal rate: the game runs at 50 (PAL) or 60 (NTSC) VBlanks per second; short catch-up bursts above that do not count
 		// (taken over only after 6 measurements in a row at that rate)
@@ -1962,14 +2105,15 @@ namespace ps2xmenu
 		}
 		// a PC that is too slow from the first frame never shows the nominal rate: assume 60 after 45 s, otherwise the
 		// guard would never step down exactly where it is needed (GTX 1050 at 1080p: auto = 4x, about 20 fps)
-		if (beste < 45.f && jetzt > 45.0) beste = 60.f;
+		if (beste < 45.f && jetzt > 30.0) beste = 60.f;
 		if (beste < 45.f || vps <= 1.f || vps >= 0.88f * beste) { schlechtSeit = -1.0; return; }
 		if (schlechtSeit < 0.0) { schlechtSeit = jetzt; return; }
-		if (jetzt - schlechtSeit < 10.0 || jetzt - letzte < 20.0) return;
+		if (jetzt - schlechtSeit < 6.0 || jetzt - letzte < 10.0) return;
 		letzte = jetzt; schlechtSeit = -1.0;
 		const int neu = autoAbzug.fetch_add(1) + 1;
 		Console.WriteLn(fmt::format("[ps2xmenu] frame rate guard: {:.1f} of {:.1f} per second for 10 s - auto resolution one step down ({}x -> {}x)", vps, beste, autoStufe.load(), autoAufloesung()));
 		(void)neu;
+		{ const int stufe = autoAufloesung(); { std::lock_guard<std::mutex> lk(m); cfg.autoMax = stufe; } autoAbzug.store(0); save(); }   // keep it for the next sessions (1.4.3); the cap now holds the step
 		applyPending.store(true);
 	}
 	// window size changed (fullscreen, resize): with "auto" re-apply the settings when the level changes
@@ -2028,6 +2172,9 @@ namespace ps2xmenu
 		si.SetIntValue("EmuCore/GS", "OsdPerformancePos", (c.showFps && !showcase) ? 3 : 0);
 		si.SetBoolValue("EmuCore/GS", "OsdShowResolution", c.showFps && !showcase);   // resolution line only together with the FPS counter
 		si.SetBoolValue("EmuCore/GS", "OsdShowGSStats", false);
+		// No PCSX2 on-screen messages in the picture ("Controller 1 has no input bindings", "Failed to open patches zip"):
+		// they are about PCSX2's own setup, which the port does not use. The bridge shows its own notices (toasts).
+		si.SetIntValue("EmuCore/GS", "OsdMessagesPos", 0); // OsdOverlayPos::None
 		si.SetIntValue("EmuCore/GS", "VsyncEnable", c.vsync ? 1 : 0);
 		si.SetBoolValue("EmuCore/GS", "hw_mipmap", true);           // Mipmaps in hardware: no shimmering in the distance
 		si.SetIntValue("EmuCore/GS", "linear_present_mode", 1);     // weiches Herunterrechnen = Supersampling-Effekt
@@ -2121,6 +2268,791 @@ namespace ps2xmenu
 		return ImGui::Combo(label, v, items, n);
 	}
 
+// ---------- Online+ hub: ONLINE CO-OP lobby page ----------
+// The game side (runtime, ts2lobby) does the networking through the online server; this page only shows its state
+// (ps2xgs_text id 5) and queues the player's commands (ps2xgs_text_get id 5).
+namespace koop
+{
+	struct Lobby { std::string session, host; int spieler = 1, ping = -1, level = 0; };
+	struct Mitglied { std::string name; bool bereit = false, host = false; int ping = -1, level = 0; std::string figur; };
+	struct Zeile { std::string name, text; };
+	std::mutex m;
+	int zustand = 0, countdown = 0;
+	bool ichHost = false;
+	std::string status;
+	std::vector<Lobby> lobbys;
+	std::vector<Mitglied> mitglieder;
+	std::vector<Zeile> chat;
+	std::deque<std::string> befehle;
+	bool sichtbarAlt = false;
+	extern std::atomic<bool> bildschirm; extern int modusNr, maxSp; extern std::string modusName, karteName;
+	std::string meineFigur = "Sgt Cortez";
+	bool voteAn = true; int voteSek = 0, voteMeine = -1, voteN[3] = {}; std::string voteText[3];
+	long long zuletztMs = 0;
+
+	void befehl(const std::string& b) { std::lock_guard<std::mutex> lk(m); if (befehle.size() < 16) befehle.push_back(b); }
+	static std::vector<std::string> teile(const std::string& z) { std::vector<std::string> v; size_t a = 0; for (;;) { const size_t e = z.find('\t', a); v.push_back(z.substr(a, e == std::string::npos ? e : e - a)); if (e == std::string::npos) break; a = e + 1; } return v; }
+	void stand(const char* text)
+	{
+		std::lock_guard<std::mutex> lk(m);
+		lobbys.clear(); mitglieder.clear(); chat.clear(); countdown = 0;
+		const std::string t(text); size_t a = 0;
+		while (a < t.size())
+		{
+			size_t e = t.find('\n', a); if (e == std::string::npos) e = t.size();
+			const auto f = teile(t.substr(a, e - a)); a = e + 1;
+			if (f.empty() || f[0].empty()) continue;
+			if (f[0] == "S" && f.size() >= 5) { zustand = std::atoi(f[1].c_str()); ichHost = f[3] == "1"; status = f[4]; }
+			else if (f[0] == "L" && f.size() >= 6) lobbys.push_back({f[1], f[2], std::atoi(f[3].c_str()), std::atoi(f[4].c_str()), std::atoi(f[5].c_str())});
+			else if (f[0] == "M" && f.size() >= 6) mitglieder.push_back({f[1], f[2] == "1", f[4] == "1", std::atoi(f[3].c_str()), std::atoi(f[5].c_str()), f.size() >= 7 ? f[6] : std::string()});
+			else if (f[0] == "F" && f.size() >= 2) meineFigur = f[1];
+			else if (f[0] == "X" && f.size() >= 2) voteAn = f[1] == "1";
+			else if (f[0] == "W" && f.size() >= 9) { voteSek = std::atoi(f[1].c_str()); voteMeine = std::atoi(f[2].c_str()); for (int i = 0; i < 3; ++i) { voteText[i] = f[3 + 2 * i]; voteN[i] = std::atoi(f[4 + 2 * i].c_str()); } }
+			else if (f[0] == "C" && f.size() >= 3) chat.push_back({f[1], f[2]});
+			else if (f[0] == "G" && f.size() >= 2) countdown = std::atoi(f[1].c_str());
+			else if (f[0] == "V" && f.size() >= 2) { const bool v = f[1] == "1"; if (v != sichtbarAlt) { sichtbarAlt = v; bildschirm.store(v); } }
+			else if (f[0] == "O" && f.size() >= 5) { modusNr = std::atoi(f[1].c_str()); maxSp = std::atoi(f[2].c_str()); modusName = f[3]; karteName = f[4]; }
+		}
+		zuletztMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	}
+	std::string naechsterBefehl() { std::lock_guard<std::mutex> lk(m); if (befehle.empty()) return {}; std::string b = befehle.front(); befehle.pop_front(); return b; }
+
+	// ping as 4 signal bars (green / yellow / red)
+	static void pingBalken(ImDrawList* dl, ImVec2 p, float h, int ping)
+	{
+		const int n = ping < 0 ? 0 : ping < 60 ? 4 : ping < 120 ? 3 : ping < 200 ? 2 : 1;
+		const ImU32 an = ping < 0 ? IM_COL32(90, 90, 110, 255) : ping < 120 ? IM_COL32(90, 230, 110, 255) : ping < 200 ? IM_COL32(240, 200, 60, 255) : IM_COL32(240, 80, 60, 255);
+		const float w = h * 0.22f;
+		for (int i = 0; i < 4; ++i)
+		{
+			const float bh = h * (0.35f + 0.65f * (i + 1) / 4.0f);
+			dl->AddRectFilled(ImVec2(p.x + i * w * 1.5f, p.y + h - bh), ImVec2(p.x + i * w * 1.5f + w, p.y + h), i < n ? an : IM_COL32(60, 64, 84, 255), 1.5f);
+		}
+	}
+
+	// one player card: TS2 frontend look (dark blue glass, glowing cyan frame, gold accents)
+	static void karte(const Mitglied* mg, int nr, float w, float h)
+	{
+		ImDrawList* dl = ImGui::GetWindowDrawList();
+		const ImVec2 p = ImGui::GetCursorScreenPos(), q(p.x + w, p.y + h);
+		const float fs = ImGui::GetFontSize(), t = static_cast<float>(ImGui::GetTime());
+		const bool bereit = mg && mg->bereit;
+		const ImU32 rahmen = !mg ? IM_COL32(70, 80, 120, 200) : bereit ? IM_COL32(110, 255, 140, 255) : IM_COL32(100, 200, 255, 255);
+		dl->AddRectFilledMultiColor(p, q, IM_COL32(14, 22, 52, 235), IM_COL32(22, 34, 78, 235), IM_COL32(10, 14, 34, 235), IM_COL32(8, 10, 26, 235));
+		// glow
+		for (int i = 1; i <= 3; ++i) dl->AddRect(ImVec2(p.x - i, p.y - i), ImVec2(q.x + i, q.y + i), (rahmen & 0x00FFFFFF) | (static_cast<ImU32>(60 / i) << 24), 10.f + i, 1.5f);
+		dl->AddRect(p, q, rahmen, 10.f, 2.0f);
+		// header band
+		dl->AddRectFilled(p, ImVec2(q.x, p.y + fs * 2.0f), IM_COL32(30, 60, 130, 200), 10.f, ImDrawFlags_RoundCornersTop);
+		const char* rolle = nr == 0 ? "PLAYER 1  -  CORTEZ" : "PLAYER 2  -  HART";
+		ImGui::PushFont(ps2xschrift::kopf(), fs * 0.8f);
+		dl->AddText(ImVec2(p.x + fs * 0.7f, p.y + fs * 0.45f), IM_COL32(255, 205, 80, 255), rolle);
+		ImGui::PopFont();
+		if (!mg)
+		{
+			const float a = 0.70f + 0.30f * std::sin(t * 3.0f);
+			ImGui::PushFont(ps2xschrift::kopf(), fs * 0.95f);
+			const char* w8 = tr("WAITING FOR PLAYER");
+			const ImVec2 ts = ImGui::CalcTextSize(w8);
+			dl->AddText(ImVec2(p.x + (w - ts.x) * 0.5f, p.y + h * 0.5f - ts.y * 0.2f), IM_COL32(170, 215, 255, static_cast<int>(255 * a)), w8);
+			ImGui::PopFont();
+		}
+		else
+		{
+			ImGui::PushFont(ps2xschrift::kopf(), fs * 1.35f);
+			dl->AddText(ImVec2(p.x + fs * 0.8f, p.y + fs * 2.6f), IM_COL32(235, 245, 255, 255), mg->name.c_str());
+			ImGui::PopFont();
+			const std::string rang = fmt::format("{} {}  {}", tr("Level"), mg->level, ps2xRang(mg->level));
+			dl->AddText(ImVec2(p.x + fs * 0.8f, p.y + fs * 4.4f), ps2xRangFarbe(mg->level), rang.c_str());
+			// right column: HOST badge, ping bars + value, right aligned inside the card
+			const std::string ps = mg->ping < 0 ? std::string("--") : fmt::format("{} ms", mg->ping);
+			const float pw = ImGui::CalcTextSize(ps.c_str()).x, rechts = q.x - fs * 0.8f;
+			if (mg->host) { const float hw = ImGui::CalcTextSize("HOST").x; dl->AddText(ImVec2(rechts - hw, p.y + fs * 2.7f), IM_COL32(255, 205, 80, 255), "HOST"); }
+			dl->AddText(ImVec2(rechts - pw, p.y + fs * 4.3f), IM_COL32(170, 180, 210, 255), ps.c_str());
+			pingBalken(dl, ImVec2(rechts - pw - fs * 1.6f, p.y + fs * 4.3f), fs * 0.9f, mg->ping);
+			// ready badge
+			const char* b = bereit ? "READY" : "NOT READY";
+			ImGui::PushFont(ps2xschrift::kopf(), fs * 0.9f);
+			const ImVec2 bs = ImGui::CalcTextSize(b);
+			const ImVec2 b0(p.x + fs * 0.8f, q.y - bs.y - fs * 1.1f), b1(b0.x + bs.x + fs * 1.2f, q.y - fs * 0.5f);
+			const float puls = bereit ? 0.75f + 0.25f * std::sin(t * 4.0f) : 1.0f;
+			dl->AddRectFilled(b0, b1, bereit ? IM_COL32(40, static_cast<int>(170 * puls), 70, 255) : IM_COL32(70, 40, 40, 255), 6.f);
+			dl->AddText(ImVec2(b0.x + fs * 0.6f, b0.y + fs * 0.3f), bereit ? IM_COL32(220, 255, 225, 255) : IM_COL32(255, 170, 160, 255), b);
+			ImGui::PopFont();
+		}
+		ImGui::Dummy(ImVec2(w, h));
+	}
+
+	// big TS2 style button (orange = main action)
+	static bool knopf(const char* t, float w, bool orange, bool an = true)
+	{
+		ImGui::BeginDisabled(!an);
+		ImGui::PushStyleColor(ImGuiCol_Button, orange ? ImVec4(0.85f, 0.45f, 0.10f, 1.0f) : ImVec4(0.14f, 0.30f, 0.58f, 1.0f));
+		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, orange ? ImVec4(1.0f, 0.58f, 0.18f, 1.0f) : ImVec4(0.22f, 0.46f, 0.78f, 1.0f));
+		ImGui::PushFont(ps2xschrift::kopf(), ImGui::GetFontSize() * 0.95f);
+		w = std::max(w, ImGui::CalcTextSize(t).x + ImGui::GetFontSize() * 2.0f);   // never clip the label
+		const bool r = ImGui::Button(t, ImVec2(w, ImGui::GetFontSize() * 2.3f));
+		ImGui::PopFont(); ImGui::PopStyleColor(2); ImGui::EndDisabled();
+		return r;
+	}
+
+	void seite()
+	{
+		const ImVec4 gold(1.00f, 0.80f, 0.32f, 1.0f), cyan(0.42f, 0.86f, 1.00f, 1.0f);
+		int z, cd; bool host; std::string st; std::vector<Lobby> lb; std::vector<Mitglied> mg; std::vector<Zeile> ch;
+		{ std::lock_guard<std::mutex> lk(m); z = zustand; cd = countdown; host = ichHost; st = status; lb = lobbys; mg = mitglieder; ch = chat; }
+		const float fs = ImGui::GetFontSize(), breite = ImGui::GetContentRegionAvail().x;
+		ImGui::PushFont(ps2xschrift::kopf(), fs * 1.15f);
+		ImGui::TextColored(cyan, "%s", tr("STORY CO-OP ONLINE"));
+		ImGui::PopFont();
+		ImGui::TextDisabled("%s", tr("Play the whole story together over the internet. Player 1 is Cortez, player 2 is Hart."));
+		if (!st.empty()) ImGui::TextColored(gold, "%s", tr(st.c_str()));
+		ImGui::Spacing();
+		if (z == 0 || z == 1)
+		{
+			if (knopf(z == 1 ? tr("CONNECTING...") : tr("GO ONLINE"), fs * 14, true, z == 0)) befehl("connect");
+			ImGui::TextDisabled("%s", tr("Uses the server you picked under PLAY ONLINE. No port forwarding needed."));
+		}
+		else if (z == 2)
+		{
+			if (knopf(tr("CREATE LOBBY"), fs * 14, true)) befehl("create");
+			ImGui::Spacing();
+			ImGui::SeparatorText(tr("Open lobbies"));
+			if (lb.empty()) ImGui::TextDisabled("%s", tr("No open lobby on this server yet. Create one and invite a friend."));
+			for (const auto& l : lb)
+			{
+				ImGui::PushID(l.session.c_str());
+				ImDrawList* dl = ImGui::GetWindowDrawList();
+				const ImVec2 p = ImGui::GetCursorScreenPos(); const float h = fs * 2.8f;
+				dl->AddRectFilled(p, ImVec2(p.x + breite, p.y + h), IM_COL32(16, 26, 60, 220), 8.f);
+				dl->AddRect(p, ImVec2(p.x + breite, p.y + h), IM_COL32(90, 170, 255, 180), 8.f, 1.5f);
+				ImGui::PushFont(ps2xschrift::kopf(), fs * 1.0f);
+				dl->AddText(ImVec2(p.x + fs * 0.8f, p.y + fs * 0.35f), IM_COL32(235, 245, 255, 255), l.host.c_str());
+				ImGui::PopFont();
+				const std::string rang = fmt::format("{} {}  {}   {}/2", tr("Level"), l.level, ps2xRang(l.level), l.spieler);
+				dl->AddText(ImVec2(p.x + fs * 0.8f, p.y + fs * 1.6f), ps2xRangFarbe(l.level), rang.c_str());
+				pingBalken(dl, ImVec2(p.x + breite - fs * 12.5f, p.y + fs * 0.9f), fs * 0.9f, l.ping);
+				ImGui::SetCursorScreenPos(ImVec2(p.x + breite - fs * 8.5f, p.y + fs * 0.4f));
+				if (knopf(tr("JOIN"), fs * 7.8f, true, l.spieler < 2)) befehl("join " + l.session);
+				ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h + fs * 0.4f));
+				ImGui::PopID();
+			}
+		}
+		else if (z >= 3)
+		{
+			const float kw = (breite - fs) * 0.5f, kh = fs * 9.0f;
+			const Mitglied* p1 = nullptr; const Mitglied* p2 = nullptr;
+			for (const auto& x : mg) { if (x.host) p1 = &x; else if (!p2) p2 = &x; }
+			karte(p1, 0, kw, kh); ImGui::SameLine(0, fs); karte(p2, 1, kw, kh);
+			ImGui::Spacing();
+			if (z == 4)
+			{
+				ImGui::PushFont(ps2xschrift::kopf(), fs * 2.2f);
+				const std::string s = fmt::format("{} {}", tr("STARTING IN"), std::max(cd, 0));
+				const float tw = ImGui::CalcTextSize(s.c_str()).x;
+				ImGui::SetCursorPosX((breite - tw) * 0.5f + ImGui::GetStyle().WindowPadding.x);
+				ImGui::TextColored(gold, "%s", s.c_str());
+				ImGui::PopFont();
+				ImGui::TextDisabled("%s", tr("The game restarts in co-op mode on both PCs. Don't touch anything."));
+			}
+			else
+			{
+				bool alleBereit = mg.size() >= 2; for (const auto& x : mg) alleBereit = alleBereit && x.bereit;
+				if (host) { if (knopf(tr("START CO-OP"), fs * 12, true, alleBereit)) befehl("start"); }
+				else
+				{
+					bool ich = false; for (const auto& x : mg) if (!x.host) ich = x.bereit;
+					if (knopf(ich ? tr("NOT READY") : tr("READY"), fs * 12, !ich)) befehl(ich ? "ready 0" : "ready 1");
+				}
+				ImGui::SameLine();
+				if (knopf(tr("LEAVE"), fs * 8, false)) befehl("leave");
+				// chat
+				ImGui::SeparatorText(tr("Chat"));
+				ImGui::BeginChild("##koopchat", ImVec2(0, fs * 6.5f), ImGuiChildFlags_Borders);
+				for (const auto& c : ch)
+				{
+					if (c.name == "*")
+					{
+						// system lines from the game side ("Lobby created", "<name> joined the lobby", ...) in the menu language
+						static const char* kSuffix[] = {" joined the lobby", " left", " lost connection"};
+						std::string zeile = tr(c.text.c_str());
+						for (const char* sx : kSuffix) { const size_t n = std::strlen(sx); if (c.text.size() > n && c.text.compare(c.text.size() - n, n, sx) == 0) zeile = c.text.substr(0, c.text.size() - n) + tr(sx); }
+						ImGui::TextColored(ImVec4(0.55f, 0.75f, 0.95f, 0.85f), "%s", zeile.c_str());
+					}
+					else { ImGui::TextColored(cyan, "%s:", c.name.c_str()); ImGui::SameLine(); ImGui::TextWrapped("%s", c.text.c_str()); }
+				}
+				if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 1.0f) ImGui::SetScrollHereY(1.0f);
+				ImGui::EndChild();
+				static char eingabe[120] = {};
+				ImGui::SetNextItemWidth(breite - fs * 6.5f);
+				const bool enter = ImGui::InputText("##koopmsg", eingabe, sizeof eingabe, ImGuiInputTextFlags_EnterReturnsTrue);
+				ImGui::SameLine();
+				if ((ImGui::Button(tr("Send"), ImVec2(fs * 5.5f, 0)) || enter) && eingabe[0]) { befehl(std::string("chat ") + eingabe); eingabe[0] = 0; ImGui::SetKeyboardFocusHere(-1); }
+				if (host && !alleBereit) ImGui::TextDisabled("%s", tr("Start unlocks when player 2 is ready."));
+			}
+		}
+	}
+}
+
+namespace koop {
+	// ===================== full-screen online lobby (Halo 3 / Reach style, TS2 look) =====================
+	// Drawn by the bridge over the game's menu background when the player opens "Co-op Lobby" in the Online+ menu.
+	// Left: lobby title, party leader, status, playlist card (mode + map), actions. Right: roster with emblems, team
+	// colours, rank, ping, ready/host marks, open slots. Gamepad: d-pad/stick + X select, triangle/circle back.
+	// Everything scales with the window: a 16:9 safe area centred in any aspect ratio (4:3 ... 32:9).
+	std::atomic<bool> bildschirm{false};
+	int modusNr = 0, maxSp = 2; std::string modusName = "Story Co-op", karteName;
+
+	static ImU32 farbeAus(const std::string& s, int helligkeit)
+	{
+		unsigned h = 2166136261u; for (unsigned char ch : s) h = (h ^ ch) * 16777619u;
+		static const ImU32 kF[] = {IM_COL32(230, 90, 60, 255), IM_COL32(70, 170, 255, 255), IM_COL32(250, 200, 60, 255), IM_COL32(120, 220, 110, 255),
+			IM_COL32(200, 110, 240, 255), IM_COL32(60, 220, 210, 255), IM_COL32(250, 140, 40, 255), IM_COL32(240, 240, 240, 255)};
+		ImU32 c = kF[h % 8];
+		if (helligkeit < 100) { ImVec4 v = ImGui::ColorConvertU32ToFloat4(c); v.x *= helligkeit / 100.f; v.y *= helligkeit / 100.f; v.z *= helligkeit / 100.f; c = ImGui::ColorConvertFloat4ToU32(v); }
+		return c;
+	}
+	// player emblem: background disc in one colour, a symbol (star, skull-ish, chevron, ring) in another, from the name
+	static void emblem(ImDrawList* dl, ImVec2 c, float r, const std::string& name)
+	{
+		unsigned h = 5381u; for (unsigned char ch : name) h = h * 33u + ch;
+		dl->AddCircleFilled(c, r, farbeAus(name, 45), 24);
+		dl->AddCircle(c, r, IM_COL32(255, 255, 255, 120), 24, 1.2f);
+		const ImU32 v = farbeAus(name + "#", 100);
+		switch (h % 4)
+		{
+		case 0: { ImVec2 p[10]; for (int i = 0; i < 10; ++i) { const float a = -1.5708f + i * 0.6283f, rr = (i & 1) ? r * 0.32f : r * 0.72f; p[i] = ImVec2(c.x + std::cos(a) * rr, c.y + std::sin(a) * rr); } dl->AddConvexPolyFilled(p, 10, v); break; }
+		case 1: dl->AddCircleFilled(ImVec2(c.x, c.y - r * 0.1f), r * 0.45f, v, 16); dl->AddRectFilled(ImVec2(c.x - r * 0.28f, c.y + r * 0.2f), ImVec2(c.x + r * 0.28f, c.y + r * 0.55f), v);
+			dl->AddCircleFilled(ImVec2(c.x - r * 0.17f, c.y - r * 0.12f), r * 0.12f, farbeAus(name, 45)); dl->AddCircleFilled(ImVec2(c.x + r * 0.17f, c.y - r * 0.12f), r * 0.12f, farbeAus(name, 45)); break;
+		case 2: for (int i = 0; i < 2; ++i) { const float y = c.y - r * 0.25f + i * r * 0.38f; dl->AddTriangleFilled(ImVec2(c.x - r * 0.6f, y), ImVec2(c.x, y + r * 0.35f), ImVec2(c.x + r * 0.6f, y), v); } break;
+		default: dl->AddCircle(c, r * 0.5f, v, 20, r * 0.22f); break;
+		}
+	}
+	// rank mark: one to three chevrons, colour by rank tier (5 levels per rank)
+	static void rangZeichen(ImDrawList* dl, ImVec2 p, float s, int level)
+	{
+		const ImU32 c = ps2xRangFarbe(level);
+		const int n = 1 + std::min(2, (level % 15) / 5);
+		for (int i = 0; i < n; ++i) { const float y = p.y + s * 0.15f + i * s * 0.27f; dl->AddTriangleFilled(ImVec2(p.x, y), ImVec2(p.x + s * 0.5f, y + s * 0.25f), ImVec2(p.x + s, y), c); }
+		if (level >= 50) dl->AddCircleFilled(ImVec2(p.x + s * 0.5f, p.y + s * 0.95f), s * 0.12f, IM_COL32(255, 220, 90, 255));
+	}
+	static void tasteSymbol(ImDrawList* dl, ImVec2 c, float r, int art)   // 0 = X (cross), 1 = triangle
+	{
+		dl->AddCircleFilled(c, r, IM_COL32(20, 24, 36, 230)); dl->AddCircle(c, r, IM_COL32(190, 200, 230, 200), 16, 1.2f);
+		if (art == 0) { const float k = r * 0.45f; dl->AddLine(ImVec2(c.x - k, c.y - k), ImVec2(c.x + k, c.y + k), IM_COL32(130, 170, 255, 255), 2.f); dl->AddLine(ImVec2(c.x - k, c.y + k), ImVec2(c.x + k, c.y - k), IM_COL32(130, 170, 255, 255), 2.f); }
+		else dl->AddTriangle(ImVec2(c.x, c.y - r * 0.5f), ImVec2(c.x - r * 0.5f, c.y + r * 0.4f), ImVec2(c.x + r * 0.5f, c.y + r * 0.4f), IM_COL32(110, 230, 160, 255), 2.f);
+	}
+	static bool teamModus(int nr) { return nr == 3 || nr == 4; }   // Team Deathmatch, Capture the Bag
+
+	// one action row in the left panel (Halo style: plain text, highlighted bar when selected). The selection is our
+	// own (d-pad/stick or arrows move it, X/Enter or a click activates), so it works without ImGui's nav focus.
+	static int s_wahl = 0, s_zeilenN = 0, s_zeileNr = 0; static bool s_aktiv = false;
+	static bool aktionZeile(const char* id, const std::string& text, float w, float h, bool an = true)
+	{
+		ImDrawList* dl = ImGui::GetWindowDrawList();
+		const ImVec2 p = ImGui::GetCursorScreenPos();
+		const int nr = s_zeileNr++;
+		ImGui::BeginDisabled(!an);
+		const bool klick = ImGui::InvisibleButton(id, ImVec2(w, h));
+		ImGui::EndDisabled();
+		if (ImGui::IsItemHovered() && an) s_wahl = nr;
+		const bool f = s_wahl == nr;
+		const bool r = klick || (f && s_aktiv);
+		ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h));
+		if (f && an)
+		{
+			const float t = static_cast<float>(ImGui::GetTime());
+			dl->AddRectFilledMultiColor(p, ImVec2(p.x + w, p.y + h), IM_COL32(60, 140, 255, 200), IM_COL32(40, 90, 200, 60), IM_COL32(40, 90, 200, 60), IM_COL32(60, 140, 255, 200));
+			dl->AddRectFilled(p, ImVec2(p.x + 4.f, p.y + h), IM_COL32(255, 210, 90, static_cast<int>(200 + 55 * std::sin(t * 5.f))));
+		}
+		ImGui::PushFont(ps2xschrift::kopf(), h * 0.50f);
+		const float th = ImGui::GetFontSize();
+		dl->AddText(ImVec2(p.x + h * 0.45f, p.y + (h - th) * 0.5f), !an ? IM_COL32(110, 120, 140, 255) : f ? IM_COL32(255, 255, 255, 255) : IM_COL32(200, 215, 240, 255), text.c_str());
+		ImGui::PopFont();
+		return r && an;
+	}
+	// text that has to fit a width: shrink the font until it does
+	static void textPassend(ImDrawList* dl, ImFont* f, float gr, ImVec2 p, float maxW, ImU32 c, const char* t)
+	{
+		ImGui::PushFont(f, gr);
+		const float w = ImGui::CalcTextSize(t).x;
+		if (w > maxW) { ImGui::PopFont(); ImGui::PushFont(f, gr * maxW / w); }
+		dl->AddText(p, c, t);
+		ImGui::PopFont();
+	}
+
+	static float rx0(ImVec2 o, float bw) { return o.x + bw * 0.57f; }
+	// returns false when the screen was closed
+	bool bildschirmZeichnen()
+	{
+		int z, cd; bool host; std::string st; std::vector<Lobby> lb; std::vector<Mitglied> mg; std::vector<Zeile> ch; int mn, mx; std::string mname, kname;
+		{ std::lock_guard<std::mutex> lk(m); z = zustand; cd = countdown; host = ichHost; st = status; lb = lobbys; mg = mitglieder; ch = chat; mn = modusNr; mx = maxSp; mname = modusName; kname = karteName; }
+		const ImVec2 ds = ImGui::GetIO().DisplaySize;
+		// 16:9 safe area, centred (on 21:9/32:9 the sides stay free, on 4:3 it shrinks to the width)
+		const float bw = std::min(ds.x, ds.y * 16.f / 9.f), bh = bw * 9.f / 16.f;
+		const ImVec2 o((ds.x - bw) * 0.5f, (ds.y - bh) * 0.5f);
+		const float u = bh / 100.f;   // 1 unit = 1 % of the safe area height
+		ImGui::SetNextWindowPos(ImVec2(0, 0)); ImGui::SetNextWindowSize(ds);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+		ImGui::Begin("##haloLobby", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus);
+		ImDrawList* dl = ImGui::GetWindowDrawList();
+		const float t = static_cast<float>(ImGui::GetTime());
+		// darken the game's menu behind, blue vignette like the TS2 frontend
+		dl->AddRectFilledMultiColor(ImVec2(0, 0), ds, IM_COL32(4, 8, 24, 212), IM_COL32(10, 18, 48, 196), IM_COL32(6, 10, 30, 220), IM_COL32(2, 4, 14, 236));   // the TS2 backdrop shows faintly, its menu box does not distract
+		// input for the own selection (counted rows of the last frame)
+		{
+			const bool runter = ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown) || ImGui::IsKeyPressed(ImGuiKey_DownArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickDown);
+			const bool hoch = ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp) || ImGui::IsKeyPressed(ImGuiKey_UpArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickUp);
+			if (s_zeilenN > 0) { if (runter) s_wahl = (s_wahl + 1) % s_zeilenN; if (hoch) s_wahl = (s_wahl + s_zeilenN - 1) % s_zeilenN; s_wahl = std::clamp(s_wahl, 0, s_zeilenN - 1); }
+			s_aktiv = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false) || ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
+			s_zeileNr = 0;
+		}
+		// moving scan line, a TS2 touch
+		{ const float y = std::fmod(t * 0.08f, 1.f) * ds.y; dl->AddRectFilled(ImVec2(0, y), ImVec2(ds.x, y + 2.f), IM_COL32(90, 160, 255, 25)); }
+
+		// ---------------- left panel ----------------
+		const float lx = o.x + bw * 0.05f, lw = bw * 0.40f;
+		float y = o.y + 6.f * u;
+		dl->AddRectFilled(ImVec2(lx - 2.f * u, o.y + 4.f * u), ImVec2(lx + lw + 2.f * u, o.y + bh - 3.f * u), IM_COL32(6, 12, 34, 150));
+		dl->AddRectFilledMultiColor(ImVec2(rx0(o, bw) - 1.f * u, o.y + 3.f * u), ImVec2(rx0(o, bw) + bw * 0.38f + 1.f * u, o.y + 7.5f * u), IM_COL32(40, 80, 160, 200), IM_COL32(20, 40, 90, 120), IM_COL32(20, 40, 90, 120), IM_COL32(40, 80, 160, 200));
+		ImGui::PushFont(ps2xschrift::kopf(), 6.2f * u);
+		const char* titel = z >= 5 ? tr("MATCH STARTING") : z >= 3 ? tr("ONLINE LOBBY") : tr("FIND A LOBBY");
+		dl->AddText(ImVec2(lx, y), IM_COL32(240, 245, 255, 255), titel);
+		ImGui::PopFont();
+		y += 7.5f * u;
+		ImGui::PushFont(ps2xschrift::text(), 3.0f * u);
+		if (z >= 3)
+		{
+			std::string leiter = "-"; for (const auto& x : mg) if (x.host) leiter = x.name;
+			// crown
+			const ImVec2 k(lx, y + 0.4f * u); const float s = 2.2f * u;
+			const ImVec2 kr[5] = {ImVec2(k.x, k.y + s), ImVec2(k.x, k.y + s * 0.25f), ImVec2(k.x + s * 0.5f, k.y + s * 0.6f), ImVec2(k.x + s, k.y + s * 0.25f), ImVec2(k.x + s, k.y + s)};
+			dl->AddConcavePolyFilled(kr, 5, IM_COL32(255, 205, 80, 255));
+			dl->AddText(ImVec2(lx + 3.f * u, y), IM_COL32(255, 205, 80, 255), fmt::format("{} {}", leiter, tr("is the Party Leader")).c_str());
+		}
+		else dl->AddText(ImVec2(lx, y), IM_COL32(255, 205, 80, 255), st.empty() ? tr("Story co-op and arcade online") : tr(st.c_str()));
+		y += 4.5f * u;
+		dl->AddLine(ImVec2(lx, y), ImVec2(lx + lw, y), IM_COL32(120, 170, 255, 90), 1.f);
+		y += 1.5f * u;
+		// status rows (label left, value right)
+		auto zeile = [&](const char* k, const std::string& v, ImU32 fv) {
+			dl->AddText(ImVec2(lx, y), IM_COL32(150, 170, 210, 255), tr(k));
+			const float vw = ImGui::CalcTextSize(v.c_str()).x;
+			dl->AddText(ImVec2(lx + lw - vw, y), fv, v.c_str());
+			y += 3.6f * u; };
+		if (z >= 3)
+		{
+			int bereit = 0; for (const auto& x : mg) bereit += x.bereit ? 1 : 0;
+			if (z == 4) zeile("STARTING IN:", fmt::format("{} {}", std::max(cd, 0), tr("SECONDS")), IM_COL32(255, 230, 120, 255));
+			else zeile("READY:", fmt::format("{} / {}", bereit, static_cast<int>(mg.size())), IM_COL32(255, 255, 255, 255));
+			zeile("PLAYERS:", fmt::format("{} / {}", static_cast<int>(mg.size()), mx), IM_COL32(255, 255, 255, 255));
+			ImGui::PushFont(ps2xschrift::text(), 2.6f * u);
+			dl->AddText(ImVec2(lx, y), IM_COL32(170, 190, 225, 220), tr(st.c_str()));
+			ImGui::PopFont();
+			y += 4.f * u;
+		}
+		ImGui::PopFont();
+		// playlist card (mode + map), like "SOCIAL BIG TEAM"
+		if (z >= 3)
+		{
+			ImGui::PushFont(ps2xschrift::kopf(), 2.8f * u);
+			dl->AddText(ImVec2(lx, y), IM_COL32(220, 230, 255, 255), mn == 0 ? tr("STORY CO-OP") : tr("ARCADE ONLINE"));
+			ImGui::PopFont();
+			y += 4.f * u;
+			const ImVec2 a(lx, y), b(lx + lw, y + 22.f * u);
+			// image area: era-tinted gradient with grid and a big emblem-like mode icon
+			const unsigned hk = static_cast<unsigned>(std::hash<std::string>{}(kname + mname));
+			const ImU32 c1 = farbeAus(kname + mname, 55), c2 = IM_COL32(8, 12, 30, 255);
+			dl->AddRectFilledMultiColor(a, b, c1, c2, c2, c1);
+			for (int i = 1; i < 12; ++i) { const float gx = a.x + (b.x - a.x) * i / 12.f; dl->AddLine(ImVec2(gx, a.y), ImVec2(gx, b.y), IM_COL32(255, 255, 255, 12), 1.f); }
+			for (int i = 1; i < 6; ++i) { const float gy = a.y + (b.y - a.y) * i / 6.f; dl->AddLine(ImVec2(a.x, gy), ImVec2(b.x, gy), IM_COL32(255, 255, 255, 12), 1.f); }
+			emblem(dl, ImVec2(a.x + 11.f * u, (a.y + b.y) * 0.5f), 8.f * u, mname + std::to_string(hk % 7));
+			std::string grossName = mn == 0 ? std::string(tr("THE STORY")) : kname; for (char& c : grossName) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+			textPassend(dl, ps2xschrift::kopf(), 4.4f * u, ImVec2(a.x + 22.f * u, a.y + 6.f * u), (b.x - a.x) - 24.f * u, IM_COL32(255, 255, 255, 240), grossName.c_str());
+			ImGui::PushFont(ps2xschrift::text(), 2.8f * u);
+			dl->AddText(ImVec2(a.x + 22.f * u, a.y + 12.f * u), IM_COL32(200, 220, 255, 230), mn == 0 ? tr("Cortez and Hart, all ten missions") : fmt::format("{} {}", mx, tr("players max")).c_str());
+			ImGui::PopFont();
+			dl->AddRect(a, b, IM_COL32(140, 190, 255, 160), 0.f, 1.5f);
+			y = b.y + 1.2f * u;
+			ImGui::PushFont(ps2xschrift::text(), 3.0f * u);
+			dl->AddText(ImVec2(lx, y), IM_COL32(240, 245, 255, 255), mn == 0 ? tr("Story Co-op, mission picked in game") : fmt::format("{} {} {}", mname, tr("on"), kname).c_str());
+			ImGui::PopFont();
+			y += 5.f * u;
+		}
+		// actions
+		ImGui::SetCursorScreenPos(ImVec2(lx, y));
+		const float ah = 4.6f * u;
+		bool zu = false;
+		if (z <= 1)
+		{
+			if (aktionZeile("##on", z == 1 ? tr("Connecting ...") : tr("Go Online"), lw, ah, z == 0)) befehl("connect");
+			ImGui::SetItemDefaultFocus();
+		}
+		else if (z == 2)
+		{
+			if (aktionZeile("##neu", tr("Create Lobby"), lw, ah)) befehl("create");
+			ImGui::SetItemDefaultFocus();
+			for (const auto& l : lb)
+				if (aktionZeile(("##j" + l.session).c_str(), fmt::format("{}   {} {}/{}   {} ms", tr("Join"), l.host, l.spieler, 2, std::max(l.ping, 0)), lw, ah, true)) befehl("join " + l.session);
+			if (lb.empty()) { ImGui::PushFont(ps2xschrift::text(), 2.8f * u); ImGui::SetCursorScreenPos(ImVec2(lx + 2.f * u, ImGui::GetCursorScreenPos().y + 1.f * u)); ImGui::TextColored(ImVec4(0.6f, 0.7f, 0.85f, 1.f), "%s", tr("No open lobby yet. Create one and invite a friend.")); ImGui::PopFont(); }
+		}
+		else if (z == 3)
+		{
+			bool ich = false; for (const auto& x : mg) if (!x.host) ich = ich || x.bereit;
+			if (host)
+			{
+				bool alle = mg.size() >= 2; for (const auto& x : mg) alle = alle && x.bereit;
+				if (aktionZeile("##start", mn == 0 ? tr("Start Co-op") : tr("Start Match"), lw, ah, alle)) befehl("start");
+				ImGui::SetItemDefaultFocus();
+				if (aktionZeile("##mode", fmt::format("{}: {}", tr("Change Mode"), mname), lw, ah)) befehl("mode");
+				if (aktionZeile("##map", fmt::format("{}: {}", tr("Change Map"), mn == 0 ? std::string("-") : kname), lw, ah, mn != 0)) befehl("map");
+			}
+			else
+			{
+				if (aktionZeile("##ready", ich ? tr("Not Ready") : tr("Ready"), lw, ah)) befehl(ich ? "ready 0" : "ready 1");
+				ImGui::SetItemDefaultFocus();
+			}
+			{
+				const int vor = s_zeileNr;
+				if (aktionZeile("##figur", fmt::format("{}: {}", tr("Character"), meineFigur), lw, ah)) befehl("figur +");
+				if (s_wahl == vor && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft) || ImGui::IsKeyPressed(ImGuiKey_LeftArrow))) befehl("figur -");
+				if (s_wahl == vor && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight) || ImGui::IsKeyPressed(ImGuiKey_RightArrow))) befehl("figur +");
+			}
+			if (aktionZeile("##leave", tr("Leave Lobby"), lw, ah)) befehl("leave");
+		}
+		s_zeilenN = s_zeileNr;
+		// footer button hints
+		{
+			const float fy = o.y + bh - 6.f * u;
+			ImGui::PushFont(ps2xschrift::text(), 3.0f * u);
+			tasteSymbol(dl, ImVec2(lx + 1.4f * u, fy + 1.6f * u), 1.4f * u, 0);
+			dl->AddText(ImVec2(lx + 3.6f * u, fy), IM_COL32(230, 235, 250, 255), tr("Select"));
+			tasteSymbol(dl, ImVec2(lx + 16.f * u, fy + 1.6f * u), 1.4f * u, 1);
+			dl->AddText(ImVec2(lx + 18.2f * u, fy), IM_COL32(230, 235, 250, 255), tr("Back"));
+			ImGui::PopFont();
+		}
+
+		// ---------------- right panel: roster ----------------
+		const float rx = o.x + bw * 0.57f, rw = bw * 0.38f;
+		float ry = o.y + 8.f * u;
+		ImGui::PushFont(ps2xschrift::text(), 3.0f * u);
+		if (z >= 3)
+		{
+			dl->AddText(ImVec2(rx + rw * 0.35f, ry - 4.f * u), IM_COL32(220, 230, 255, 255), fmt::format("{} {}", static_cast<int>(mg.size()), tr("players")).c_str());
+			const float zh = 6.4f * u;
+			const int slots = std::max(mx, static_cast<int>(mg.size()));
+			for (int i = 0; i < slots; ++i)
+			{
+				const ImVec2 a(rx, ry), b(rx + rw, ry + zh - 0.5f * u);
+				if (i < static_cast<int>(mg.size()))
+				{
+					const Mitglied& x = mg[static_cast<size_t>(i)];
+					const bool rot = teamModus(mn) && (i % 2 == 1);
+					const ImU32 c1 = rot ? IM_COL32(150, 30, 40, 230) : IM_COL32(30, 70, 150, 230), c2 = rot ? IM_COL32(90, 15, 25, 200) : IM_COL32(15, 35, 90, 200);
+					dl->AddRectFilledMultiColor(a, b, c1, c2, c2, c1);
+					dl->AddRect(a, b, x.bereit ? IM_COL32(120, 255, 150, 150) : IM_COL32(255, 255, 255, 40), 0.f, 1.f);
+					emblem(dl, ImVec2(a.x + zh * 0.5f, a.y + zh * 0.47f), zh * 0.38f, x.name);
+					ImGui::PushFont(ps2xschrift::text(), 3.1f * u);
+					dl->AddText(ImVec2(a.x + zh * 1.05f, a.y + 0.2f * u), IM_COL32(255, 255, 255, 255), x.name.c_str());
+					ImGui::PopFont();
+					ImGui::PushFont(ps2xschrift::text(), 2.0f * u);
+					dl->AddText(ImVec2(a.x + zh * 1.05f, a.y + 3.6f * u), ps2xRangFarbe(x.level), fmt::format("{}   {}  {} {}", x.figur, ps2xRang(x.level), tr("Level"), x.level).c_str());
+					ImGui::PopFont();
+					// right side: host crown / ready tick, rank chevrons, ping bars
+					float px = b.x - 3.f * u;
+					pingBalken(dl, ImVec2(px - 1.5f * u, a.y + 1.4f * u), 2.4f * u, x.ping);
+					px -= 4.5f * u;
+					rangZeichen(dl, ImVec2(px - 2.f * u, a.y + 1.f * u), 2.6f * u, x.level);
+					px -= 5.f * u;
+					if (x.host) { const ImVec2 k(px - 2.f * u, a.y + 1.4f * u); const float s = 2.2f * u; const ImVec2 kr[5] = {ImVec2(k.x, k.y + s), ImVec2(k.x, k.y + s * 0.25f), ImVec2(k.x + s * 0.5f, k.y + s * 0.6f), ImVec2(k.x + s, k.y + s * 0.25f), ImVec2(k.x + s, k.y + s)}; dl->AddConcavePolyFilled(kr, 5, IM_COL32(255, 205, 80, 255)); }
+					else if (x.bereit) { const ImVec2 k(px - 2.f * u, a.y + 2.6f * u); dl->AddLine(k, ImVec2(k.x + 0.8f * u, k.y + 0.9f * u), IM_COL32(120, 255, 150, 255), 2.5f); dl->AddLine(ImVec2(k.x + 0.8f * u, k.y + 0.9f * u), ImVec2(k.x + 2.4f * u, k.y - 1.f * u), IM_COL32(120, 255, 150, 255), 2.5f); }
+				}
+				else
+				{
+					dl->AddRectFilled(a, b, IM_COL32(20, 26, 44, 150));
+					dl->AddRect(a, b, IM_COL32(255, 255, 255, 25), 0.f, 1.f);
+					const float al = 0.5f + 0.25f * std::sin(t * 2.f + i);
+					dl->AddText(ImVec2(a.x + zh * 1.05f, a.y + 1.2f * u), IM_COL32(150, 170, 210, static_cast<int>(255 * al)), tr("Open slot"));
+				}
+				ry += zh;
+			}
+			// last chat lines under the roster, small and faint like Halo's voice indicators
+			ry += 2.f * u;
+			ImGui::PushFont(ps2xschrift::text(), 2.4f * u);
+			const size_t ab = ch.size() > 4 ? ch.size() - 4 : 0;
+			for (size_t i = ab; i < ch.size(); ++i)
+			{
+				std::string zl = ch[i].name == "*" ? std::string(tr(ch[i].text.c_str())) : ch[i].name + ": " + ch[i].text;
+				dl->AddText(ImVec2(rx, ry), ch[i].name == "*" ? IM_COL32(140, 170, 220, 200) : IM_COL32(230, 235, 250, 230), zl.c_str());
+				ry += 3.f * u;
+			}
+			ImGui::PopFont();
+		}
+		else
+		{
+			// browsing: a big hint card on the right
+			ImGui::PushFont(ps2xschrift::kopf(), 3.4f * u);
+			dl->AddText(ImVec2(rx, ry), IM_COL32(220, 230, 255, 255), tr("HOW IT WORKS"));
+			ImGui::PopFont();
+			ry += 6.f * u;
+			const char* kInfo[] = {"Create a lobby or join one from the list.", "Story Co-op: two players, Cortez and Hart.", "Arcade: Deathmatch, Capture the Bag and more, up to 8.", "Everyone plays on his own PC, no port forwarding."};
+			for (const char* s : kInfo) { dl->AddCircleFilled(ImVec2(rx + 0.8f * u, ry + 1.6f * u), 0.5f * u, IM_COL32(255, 205, 80, 255)); dl->AddText(ImVec2(rx + 2.5f * u, ry), IM_COL32(210, 220, 245, 240), tr(s)); ry += 4.2f * u; }
+		}
+		ImGui::PopFont();
+		// back: circle/triangle or Escape closes the screen (the game's Online+ menu is behind it)
+		if (z != 4 && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))) zu = true;
+		if (z >= 5) zu = true;   // arcade match: the game's menus are driven now (lobby plan), the screen steps aside
+		ImGui::End();
+		ImGui::PopStyleVar();
+		return !zu;
+	}
+	// ===================== the lobby screen inside the game (TS2 frontend look) =====================
+	// The game shows its own screen (animated backdrop, banner "Online Lobby", footer "X Select / triangle Back");
+	// this draws the two lobby boxes into the game picture, in the style of the TS2 menu boxes: deep indigo glass,
+	// rounded corners, a light blue glowing rim, the light blue selection band and lavender text of the game's menus.
+	// Layout follows Halo 3's lobby (party on the right, playlist and actions on the left), sized from the game picture.
+	static void ts2Box(ImDrawList* dl, ImVec2 a, ImVec2 b, float r, float t)
+	{
+		dl->AddRectFilledMultiColor(ImVec2(a.x + r * 0.3f, a.y + r * 0.3f), ImVec2(b.x - r * 0.3f, b.y - r * 0.3f), IM_COL32(26, 20, 62, 236), IM_COL32(34, 26, 78, 236), IM_COL32(16, 12, 40, 240), IM_COL32(12, 10, 32, 240));
+		dl->AddRectFilled(a, b, IM_COL32(18, 14, 46, 120), r);
+		const float puls = 0.75f + 0.25f * std::sin(t * 1.6f);
+		for (int i = 4; i >= 1; --i) dl->AddRect(ImVec2(a.x - i, a.y - i), ImVec2(b.x + i, b.y + i), IM_COL32(80, 140, 255, static_cast<int>(28 * puls / i)), r + i, 3.0f);
+		dl->AddRect(a, b, IM_COL32(120, 170, 255, static_cast<int>(230 * puls)), r, 2.2f);
+		dl->AddRect(ImVec2(a.x + 3, a.y + 3), ImVec2(b.x - 3, b.y - 3), IM_COL32(70, 110, 220, 90), r - 2, 1.0f);
+	}
+	static bool ts2Zeile(const char* id, const std::string& text, float x, float y, float w, float h, bool an = true)
+	{
+		ImDrawList* dl = ImGui::GetWindowDrawList();
+		ImGui::SetCursorScreenPos(ImVec2(x, y));
+		const int nr = s_zeileNr++;
+		ImGui::BeginDisabled(!an);
+		const bool klick = ImGui::InvisibleButton(id, ImVec2(w, h));
+		ImGui::EndDisabled();
+		if (ImGui::IsItemHovered() && an) s_wahl = nr;
+		const bool f = s_wahl == nr;
+		if (f)   // the game's selection band: light blue, brighter in the middle
+		{
+			dl->AddRectFilledMultiColor(ImVec2(x, y), ImVec2(x + w * 0.5f, y + h), IM_COL32(40, 60, 150, 120), IM_COL32(70, 100, 210, 220), IM_COL32(70, 100, 210, 220), IM_COL32(40, 60, 150, 120));
+			dl->AddRectFilledMultiColor(ImVec2(x + w * 0.5f, y), ImVec2(x + w, y + h), IM_COL32(70, 100, 210, 220), IM_COL32(40, 60, 150, 120), IM_COL32(40, 60, 150, 120), IM_COL32(70, 100, 210, 220));
+		}
+		ImGui::PushFont(ps2xschrift::kopf(), h * 0.56f);
+		const ImVec2 ts = ImGui::CalcTextSize(text.c_str());
+		dl->AddText(ImVec2(x + (w - ts.x) * 0.5f, y + (h - ts.y) * 0.5f), !an ? IM_COL32(110, 105, 140, 255) : f ? IM_COL32(150, 220, 255, 255) : IM_COL32(225, 220, 245, 255), text.c_str());
+		ImGui::PopFont();
+		return (klick || (f && s_aktiv)) && an;
+	}
+
+	void ts2LobbyZeichnen()
+	{
+		int z, cd; bool host; std::string st; std::vector<Lobby> lb; std::vector<Mitglied> mg; std::vector<Zeile> ch; int mn, mx; std::string mname, kname, figur;
+		bool vAn; int vSek, vMeine, vN[3]; std::string vText[3];
+		{ std::lock_guard<std::mutex> lk(m); z = zustand; cd = countdown; host = ichHost; st = status; lb = lobbys; mg = mitglieder; ch = chat; mn = modusNr; mx = maxSp; mname = modusName; kname = karteName; figur = meineFigur;
+		  vAn = voteAn; vSek = voteSek; vMeine = voteMeine; for (int i = 0; i < 3; ++i) { vN[i] = voteN[i]; vText[i] = voteText[i]; } }
+		const ImGuiIO& io = ImGui::GetIO();
+		// the game picture in the window
+		float r4[4] = {0, 0, 0, 0}; ps2xSpielRect(r4);
+		const float ww = g_gs_device ? static_cast<float>(g_gs_device->GetWindowWidth()) : io.DisplaySize.x;
+		const float sk = ww > 0.0f ? io.DisplaySize.x / ww : 1.0f;
+		ImVec2 go(0, 0), gs = io.DisplaySize;
+		if (r4[2] - r4[0] > 16.0f && r4[3] - r4[1] > 16.0f) { go = ImVec2(r4[0] * sk, r4[1] * sk); gs = ImVec2((r4[2] - r4[0]) * sk, (r4[3] - r4[1]) * sk); }
+		// the frontend's own area: 4:3 menus centred, on wide pictures the boxes may use up to 16:9
+		const float bw = std::min(gs.x, gs.y * 16.f / 9.f) * 0.94f, u = gs.y / 100.f;
+		const float x0 = go.x + (gs.x - bw) * 0.5f;
+		const float top = go.y + gs.y * 0.215f, unten = go.y + gs.y * 0.885f;   // below the banner, above the footer bar
+		ImGui::SetNextWindowPos(ImVec2(0, 0)); ImGui::SetNextWindowSize(io.DisplaySize);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+		ImGui::Begin("##ts2Lobby", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus);
+		ImDrawList* dl = ImGui::GetWindowDrawList();
+		const float t = static_cast<float>(ImGui::GetTime());
+		// selection input (own rows)
+		{
+			const bool runter = ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown) || ImGui::IsKeyPressed(ImGuiKey_DownArrow);
+			const bool hoch = ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp) || ImGui::IsKeyPressed(ImGuiKey_UpArrow);
+			if (s_zeilenN > 0) { if (runter) s_wahl = (s_wahl + 1) % s_zeilenN; if (hoch) s_wahl = (s_wahl + s_zeilenN - 1) % s_zeilenN; s_wahl = std::clamp(s_wahl, 0, s_zeilenN - 1); }
+			s_aktiv = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false) || ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
+			s_zeileNr = 0;
+		}
+		const float rad = 2.2f * u;
+		// ---------------- left box: party, status, playlist, actions ----------------
+		const ImVec2 la(x0, top), lbx(x0 + bw * 0.47f, unten);
+		ts2Box(dl, la, lbx, rad, t);
+		const float lx = la.x + 2.2f * u, lw = (lbx.x - la.x) - 4.4f * u;
+		float y = la.y + 1.8f * u;
+		ImGui::PushFont(ps2xschrift::text(), 2.9f * u);
+		auto zeile = [&](const char* k, const std::string& v, ImU32 fv) {
+			dl->AddText(ImVec2(lx, y), IM_COL32(160, 170, 225, 255), tr(k));
+			const float vw = ImGui::CalcTextSize(v.c_str()).x; dl->AddText(ImVec2(lx + lw - vw, y), fv, v.c_str()); y += 3.5f * u; };
+		if (z >= 3)
+		{
+			std::string leiter = "-"; for (const auto& x : mg) if (x.host) leiter = x.name;
+			const ImVec2 k(lx, y + 0.5f * u); const float s = 2.0f * u;
+			const ImVec2 kr[5] = {ImVec2(k.x, k.y + s), ImVec2(k.x, k.y + s * 0.25f), ImVec2(k.x + s * 0.5f, k.y + s * 0.6f), ImVec2(k.x + s, k.y + s * 0.25f), ImVec2(k.x + s, k.y + s)};
+			dl->AddConcavePolyFilled(kr, 5, IM_COL32(255, 205, 80, 255));
+			dl->AddText(ImVec2(lx + 2.8f * u, y), IM_COL32(255, 205, 80, 255), fmt::format("{} {}", leiter, tr("is the Party Leader")).c_str());
+			y += 4.2f * u;
+			int bereit = 0; for (const auto& x : mg) bereit += x.bereit ? 1 : 0;
+			if (z == 4) zeile("STARTING IN:", fmt::format("{} {}", std::max(cd, 0), tr("SECONDS")), IM_COL32(255, 230, 120, 255));
+			else zeile("READY:", fmt::format("{} / {}", bereit, static_cast<int>(mg.size())), IM_COL32(240, 240, 255, 255));
+			zeile("PLAYERS:", fmt::format("{} / {}", static_cast<int>(mg.size()), mx), IM_COL32(240, 240, 255, 255));
+		}
+		else
+		{
+			dl->AddText(ImVec2(lx, y), IM_COL32(255, 205, 80, 255), st.empty() ? tr("Story co-op and arcade online") : tr(st.c_str()));
+			y += 4.2f * u;
+		}
+		ImGui::PopFont();
+		dl->AddLine(ImVec2(lx, y), ImVec2(lx + lw, y), IM_COL32(110, 150, 255, 110), 1.f);
+		y += 1.4f * u;
+		// playlist card
+		if (z >= 3)
+		{
+			const ImVec2 a(lx, y), b(lx + lw, y + 15.f * u);
+			const ImU32 c1 = farbeAus(kname + mname, 60), c2 = IM_COL32(14, 10, 36, 255);
+			dl->AddRectFilledMultiColor(a, b, c1, c2, c2, c1);
+			for (int i = 1; i < 10; ++i) { const float gx = a.x + (b.x - a.x) * i / 10.f; dl->AddLine(ImVec2(gx, a.y), ImVec2(gx, b.y), IM_COL32(255, 255, 255, 10), 1.f); }
+			emblem(dl, ImVec2(a.x + 7.5f * u, (a.y + b.y) * 0.5f), 5.6f * u, mname + "*");
+			std::string gross = mn == 0 ? std::string(tr("THE STORY")) : kname; for (char& c : gross) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+			textPassend(dl, ps2xschrift::kopf(), 3.6f * u, ImVec2(a.x + 15.f * u, a.y + 3.6f * u), (b.x - a.x) - 16.f * u, IM_COL32(255, 255, 255, 245), gross.c_str());
+			textPassend(dl, ps2xschrift::text(), 2.7f * u, ImVec2(a.x + 15.f * u, a.y + 8.6f * u), (b.x - a.x) - 16.f * u, IM_COL32(190, 205, 255, 235),
+				(mn == 0 ? std::string(tr("Story Co-op, mission picked in game")) : fmt::format("{} {} {}", mname, tr("on"), kname)).c_str());
+			dl->AddRect(a, b, IM_COL32(120, 170, 255, 150), 0.f, 1.2f);
+			y = b.y + 1.6f * u;
+		}
+		// actions as TS2 menu rows
+		const float ah = 4.3f * u;
+		if (z <= 1) { if (ts2Zeile("##on", z == 1 ? tr("Connecting ...") : tr("Go Online"), lx, y, lw, ah, z == 0)) befehl("connect"); y += ah; }
+		else if (z == 2)
+		{
+			if (ts2Zeile("##neu", tr("Create Lobby"), lx, y, lw, ah)) befehl("create");
+			y += ah;
+			for (const auto& l : lb) { if (y > unten - ah * 2.f) break; if (ts2Zeile(("##j" + l.session).c_str(), fmt::format("{}  {}  {}/{}  {} ms", tr("Join"), l.host, l.spieler, 2, std::max(l.ping, 0)), lx, y, lw, ah)) befehl("join " + l.session); y += ah; }
+			if (lb.empty()) { ImGui::PushFont(ps2xschrift::text(), 2.6f * u); const char* hint = tr("No open lobby yet. Create one and invite a friend."); const float tw = ImGui::CalcTextSize(hint).x; dl->AddText(ImVec2(lx + (lw - tw) * 0.5f, y + 1.f * u), IM_COL32(170, 175, 220, 230), hint); ImGui::PopFont(); y += ah; }
+		}
+		else if (z == 3)
+		{
+			bool ich = false; for (const auto& x : mg) if (!x.host) ich = ich || x.bereit;
+			if (host)
+			{
+				bool alle = mg.size() >= 2; for (const auto& x : mg) alle = alle && x.bereit;
+				if (ts2Zeile("##start", mn == 0 ? tr("Start Co-op") : tr("Start Match"), lx, y, lw, ah, alle)) befehl("start"); y += ah;
+				if (ts2Zeile("##mode", fmt::format("{}: {}", tr("Mode"), mname), lx, y, lw, ah)) befehl("mode"); y += ah;
+				if (ts2Zeile("##map", fmt::format("{}: {}", tr("Map"), mn == 0 ? std::string("-") : kname), lx, y, lw, ah, mn != 0)) befehl("map"); y += ah;
+			}
+			else { if (ts2Zeile("##ready", ich ? tr("Not Ready") : tr("Ready"), lx, y, lw, ah)) befehl(ich ? "ready 0" : "ready 1"); y += ah; }
+			if (host && mn != 0) { if (ts2Zeile("##vote", fmt::format("{}: {}", tr("Map Vote"), vAn ? tr("On") : tr("Off")), lx, y, lw, ah)) befehl("votetoggle"); y += ah; }
+			const int vor = s_zeileNr;
+			if (ts2Zeile("##figur", fmt::format("{}: {}", tr("Character"), figur), lx, y, lw, ah)) befehl("figur +"); y += ah;
+			if (s_wahl == vor && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft) || ImGui::IsKeyPressed(ImGuiKey_LeftArrow))) befehl("figur -");
+			if (s_wahl == vor && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight) || ImGui::IsKeyPressed(ImGuiKey_RightArrow))) befehl("figur +");
+			if (ts2Zeile("##leave", tr("Leave Lobby"), lx, y, lw, ah)) befehl("leave"); y += ah;
+		}
+		else if (z == 8)
+		{
+			// map vote: three mode/map pairs, votes as gold bars, own vote marked, seconds left
+			ImGui::PushFont(ps2xschrift::kopf(), 2.9f * u);
+			const std::string kopf = fmt::format("{}   {}", tr("VOTE FOR THE NEXT MATCH"), vSek);
+			const float tw = ImGui::CalcTextSize(kopf.c_str()).x; dl->AddText(ImVec2(lx + (lw - tw) * 0.5f, y), IM_COL32(255, 215, 110, 255), kopf.c_str());
+			ImGui::PopFont();
+			y += 4.2f * u;
+			int ges = 0; for (int i = 0; i < 3; ++i) ges += vN[i];
+			for (int i = 0; i < 3; ++i)
+			{
+				const ImVec2 a(lx, y);
+				if (ts2Zeile(("##v" + std::to_string(i)).c_str(), vText[i], lx, y, lw, ah)) befehl("vote " + std::to_string(i));
+				const float anteil = ges > 0 ? static_cast<float>(vN[i]) / static_cast<float>(ges) : 0.f;
+				dl->AddRectFilled(ImVec2(a.x, a.y + ah - 0.5f * u), ImVec2(a.x + lw * anteil, a.y + ah - 0.1f * u), IM_COL32(255, 200, 80, 230));
+				ImGui::PushFont(ps2xschrift::text(), 2.4f * u);
+				const std::string sn = fmt::format("{}", vN[i]); dl->AddText(ImVec2(a.x + lw - ImGui::CalcTextSize(sn.c_str()).x - 0.6f * u, a.y + 0.8f * u), IM_COL32(255, 215, 110, 255), sn.c_str());
+				ImGui::PopFont();
+				if (vMeine == i) dl->AddCircleFilled(ImVec2(a.x + 1.2f * u, a.y + ah * 0.5f), 0.6f * u, IM_COL32(255, 215, 110, 255));
+				y += ah;
+			}
+		}
+		else if (z >= 4)
+		{
+			ImGui::PushFont(ps2xschrift::kopf(), 4.0f * u);
+			const std::string s2 = z == 4 ? fmt::format("{} {}", tr("STARTING IN"), std::max(cd, 0)) : std::string(tr("MATCH STARTING"));
+			const float tw = ImGui::CalcTextSize(s2.c_str()).x; dl->AddText(ImVec2(lx + (lw - tw) * 0.5f, y + 1.f * u), IM_COL32(255, 220, 120, 255), s2.c_str());
+			ImGui::PopFont();
+		}
+		s_zeilenN = s_zeileNr;
+
+		// ---------------- right box: the party ----------------
+		const ImVec2 ra(x0 + bw * 0.50f, top), rb(x0 + bw, unten);
+		ts2Box(dl, ra, rb, rad, t);
+		const float rx = ra.x + 1.8f * u, rw = (rb.x - ra.x) - 3.6f * u;
+		float ry = ra.y + 1.6f * u;
+		ImGui::PushFont(ps2xschrift::kopf(), 2.8f * u);
+		{
+			const std::string kopf = z >= 3 ? fmt::format("{}  {} / {}", tr("PLAYERS"), static_cast<int>(mg.size()), mx) : std::string(tr("HOW IT WORKS"));
+			const float tw = ImGui::CalcTextSize(kopf.c_str()).x;
+			dl->AddText(ImVec2(rx + (rw - tw) * 0.5f, ry), IM_COL32(150, 220, 255, 255), kopf.c_str());
+		}
+		ImGui::PopFont();
+		ry += 4.4f * u;
+		if (z >= 3)
+		{
+			const int slots = std::max(mx, static_cast<int>(mg.size()));
+			const float verf = (unten - 1.6f * u) - ry - (ch.empty() ? 0.f : 8.f * u);
+			const float zh = std::min(6.0f * u, verf / static_cast<float>(std::max(slots, 1)));
+			for (int i = 0; i < slots; ++i)
+			{
+				const ImVec2 a(rx, ry + 0.25f * zh * 0.1f), b(rx + rw, ry + zh - 0.35f * u);
+				if (i < static_cast<int>(mg.size()))
+				{
+					const Mitglied& x = mg[static_cast<size_t>(i)];
+					const bool rot = teamModus(mn) && (i % 2 == 1);
+					dl->AddRectFilledMultiColor(a, b, rot ? IM_COL32(120, 30, 60, 220) : IM_COL32(50, 60, 150, 220), rot ? IM_COL32(70, 16, 40, 160) : IM_COL32(30, 34, 100, 160),
+						rot ? IM_COL32(70, 16, 40, 160) : IM_COL32(30, 34, 100, 160), rot ? IM_COL32(120, 30, 60, 220) : IM_COL32(50, 60, 150, 220));
+					if (x.bereit) dl->AddRect(a, b, IM_COL32(130, 255, 170, 170), 0.f, 1.2f);
+					emblem(dl, ImVec2(a.x + zh * 0.5f, (a.y + b.y) * 0.5f), zh * 0.36f, x.name);
+					ImGui::PushFont(ps2xschrift::text(), std::min(3.0f * u, zh * 0.48f));
+					dl->AddText(ImVec2(a.x + zh * 1.02f, a.y + zh * 0.02f), IM_COL32(245, 245, 255, 255), x.name.c_str());
+					ImGui::PopFont();
+					ImGui::PushFont(ps2xschrift::text(), std::min(2.0f * u, zh * 0.33f));
+					dl->AddText(ImVec2(a.x + zh * 1.02f, a.y + zh * 0.52f), ps2xRangFarbe(x.level), fmt::format("{}   {} {}", x.figur, ps2xRang(x.level), x.level).c_str());
+					ImGui::PopFont();
+					float px = b.x - 1.2f * u - 2.4f * u;
+					pingBalken(dl, ImVec2(px, a.y + zh * 0.22f), std::min(2.4f * u, zh * 0.45f), x.ping);
+					px -= 4.f * u;
+					rangZeichen(dl, ImVec2(px, a.y + zh * 0.15f), std::min(2.6f * u, zh * 0.5f), x.level);
+					px -= 3.4f * u;
+					if (x.host) { const ImVec2 k(px, a.y + zh * 0.25f); const float s = std::min(2.2f * u, zh * 0.4f); const ImVec2 kr[5] = {ImVec2(k.x, k.y + s), ImVec2(k.x, k.y + s * 0.25f), ImVec2(k.x + s * 0.5f, k.y + s * 0.6f), ImVec2(k.x + s, k.y + s * 0.25f), ImVec2(k.x + s, k.y + s)}; dl->AddConcavePolyFilled(kr, 5, IM_COL32(255, 205, 80, 255)); }
+					else if (x.bereit) { const ImVec2 k(px, a.y + zh * 0.45f); dl->AddLine(k, ImVec2(k.x + 0.8f * u, k.y + 0.9f * u), IM_COL32(130, 255, 170, 255), 2.5f); dl->AddLine(ImVec2(k.x + 0.8f * u, k.y + 0.9f * u), ImVec2(k.x + 2.4f * u, k.y - 1.f * u), IM_COL32(130, 255, 170, 255), 2.5f); }
+				}
+				else
+				{
+					dl->AddRectFilled(a, b, IM_COL32(24, 20, 56, 170));
+					ImGui::PushFont(ps2xschrift::text(), std::min(2.6f * u, zh * 0.42f));
+					dl->AddText(ImVec2(a.x + zh * 1.02f, a.y + zh * 0.22f), IM_COL32(150, 150, 210, static_cast<int>(255 * (0.55f + 0.2f * std::sin(t * 2.f + i)))), tr("Open slot"));
+					ImGui::PopFont();
+				}
+				ry += zh;
+			}
+			ry += 1.f * u;
+			ImGui::PushFont(ps2xschrift::text(), 2.3f * u);
+			const size_t ab = ch.size() > 3 ? ch.size() - 3 : 0;
+			for (size_t i = ab; i < ch.size(); ++i)
+			{
+				if (ry > unten - 3.f * u) break;
+				std::string zl = ch[i].name == "*" ? std::string(tr(ch[i].text.c_str())) : ch[i].name + ": " + ch[i].text;
+				for (const char* sx : {" joined the lobby", " left", " lost connection"}) { const size_t n = std::strlen(sx); if (ch[i].name == "*" && ch[i].text.size() > n && ch[i].text.compare(ch[i].text.size() - n, n, sx) == 0) zl = ch[i].text.substr(0, ch[i].text.size() - n) + tr(sx); }
+				dl->AddText(ImVec2(rx, ry), ch[i].name == "*" ? IM_COL32(150, 170, 230, 210) : IM_COL32(230, 230, 250, 235), zl.c_str());
+				ry += 2.9f * u;
+			}
+			ImGui::PopFont();
+		}
+		else
+		{
+			ImGui::PushFont(ps2xschrift::text(), 2.7f * u);
+			const char* kInfo[] = {"Create a lobby or join one from the list.", "Story Co-op: two players, Cortez and Hart.", "Arcade: Deathmatch, Capture the Bag and more, up to 8.", "Everyone plays on his own PC, no port forwarding."};
+			for (const char* s : kInfo) { dl->AddCircleFilled(ImVec2(rx + 0.8f * u, ry + 1.5f * u), 0.45f * u, IM_COL32(255, 205, 80, 255)); textPassend(dl, ps2xschrift::text(), 2.7f * u, ImVec2(rx + 2.4f * u, ry), rw - 2.6f * u, IM_COL32(215, 215, 245, 240), tr(s)); ry += 4.4f * u; }
+			ImGui::PopFont();
+		}
+		ImGui::End();
+		ImGui::PopStyleVar();
+	}
+}
 static bool s_onlineTabWaehlen = false;
 static bool s_opTabWaehlen = false;   // open the menu on the Online+ page
 static bool s_hubModus = false;       // menu shows the Online+ hub (opened from the game's main menu item)
@@ -2485,10 +3417,24 @@ static const int kBotSetsN = 9;
 		}
 		if (!open.load())
 		{
-			s_prevNav = 0;
+			// the game's lobby screen is up (Online+ -> Co-op Lobby): its content, drawn into the game picture; the game
+			// keeps running, its own screen handles triangle = back
+			if (koop::bildschirm.load() && active.load()) { feedInput(); if (!styled) { style(); styled = true; } koop::ts2LobbyZeichnen(); }
+			else s_prevNav = 0;
 			// The first seconds: a subtle hint how to open the menu
 			static const auto s_t0 = std::chrono::steady_clock::now();
 			const float t = std::chrono::duration<float>(std::chrono::steady_clock::now() - s_t0).count();
+			{
+				// Low stimulus "soft cuts": after a hard camera cut the picture fades in from dark over 250 ms instead of
+				// changing its whole brightness in one frame (option weiche_schnitte, the game reports cuts via option 42)
+				int ws; { std::lock_guard<std::mutex> lk(m); ws = cfg.weichSchnitt; }
+				const long long dt = ps2xosd::jetztMs() - ps2xosd::schnittMs.load();
+				if (ws && !open.load() && dt >= 0 && dt < 250)
+				{
+					const int a = static_cast<int>(200.0f * (1.0f - static_cast<float>(dt) / 250.0f));
+					ImGui::GetForegroundDrawList()->AddRectFilled(ImVec2(0, 0), ImGui::GetIO().DisplaySize, IM_COL32(0, 0, 0, a));
+				}
+			}
 			{
 				// Input display (debug option, default off): what the game currently gets from the pad/keyboard
 				bool show; { std::lock_guard<std::mutex> lk(m); show = cfg.showInput; }
@@ -2513,7 +3459,7 @@ static const int kBotSetsN = 9;
 				{
 					ImDrawList* dl = ImGui::GetForegroundDrawList();
 					ps2xImSpiel spiel(dl); const ImVec2 ds = spiel.ds;
-					const float cx = std::floor(ds.x * 0.5f), cy = std::floor(ds.y * 0.5f);
+					const float cx = std::floor(spiel.mitte.x), cy = std::floor(spiel.mitte.y);
 					const float u = std::max(1.0f, std::round(ds.y / 540.0f)); // Strichstaerke
 					const float in = 4.0f * u, out = 11.0f * u;
 					const ImU32 sch = IM_COL32(0, 0, 0, 170), hell = IM_COL32(255, 255, 255, 235);
@@ -2547,7 +3493,7 @@ static const int kBotSetsN = 9;
 					{
 						ImDrawList* dl = ImGui::GetForegroundDrawList();
 						ps2xImSpiel spiel(dl); const ImVec2 ds = spiel.ds;
-						const float cx = std::floor(ds.x * 0.5f), cy = std::floor(ds.y * 0.5f);
+						const float cx = std::floor(spiel.mitte.x), cy = std::floor(spiel.mitte.y);
 						const float u = std::max(1.0f, std::round(ds.y / 540.0f));
 						const float t01 = kill ? aK / 0.6f : aT / 0.32f;
 						const float in = (kill ? 11.0f : 8.0f) * u + t01 * 4.0f * u, out = in + (kill ? 15.0f : 11.0f) * u;
@@ -2622,8 +3568,8 @@ static const int kBotSetsN = 9;
 				ImDrawList* dl = ImGui::GetForegroundDrawList();
 				ps2xImSpiel spiel(dl); const ImVec2 ds = spiel.ds;
 				const long long jetzt = ps2xosd::jetztMs();
-				std::vector<ps2xfeed::Zeile> zl; std::string tafel;
-				{ std::lock_guard<std::mutex> lk(ps2xfeed::m); zl = ps2xfeed::zeilen; tafel = ps2xfeed::tafel; }
+				std::vector<ps2xfeed::Zeile> zl; std::string tafel, tafelInfo;
+				{ std::lock_guard<std::mutex> lk(ps2xfeed::m); zl = ps2xfeed::zeilen; tafel = ps2xfeed::tafel; tafelInfo = ps2xfeed::info; }
 				ImFont* tf = ps2xschrift::fett(); if (!tf) tf = ImGui::GetFont();
 				const float fs = std::max(14.0f, ds.y * 0.028f), pad = fs * 0.35f;
 				float y = ds.y * 0.205f;
@@ -2649,11 +3595,18 @@ static const int kBotSetsN = 9;
 					txt(o, mitA((z.fl & 2) ? IM_COL32(255, 210, 90, 255) : IM_COL32(235, 235, 235, 255)), so);
 					y += fs + pad + fs * 0.25f;
 				}
-				// scoreboard (hold Select on the pad or Tab on the keyboard) - replaces the game's own score screen in Online+
+				// scoreboard (hold Select on the pad or Tab on the keyboard) - replaces the game's own score screen in Online+.
+				// Look of the in-game online lobby: dark navy panel, blue glowing edge, header bar with mode and map.
 				const u32 b = ps2xosd::btns.load();
 				static const bool tafelImmer = std::getenv("PS2XGS_TAFEL_IMMER") != nullptr;   // tests: always show it
-				if (((b & 1u) || ps2xfeed::tab.load() || tafelImmer) && ps2xfeed::imMatch())
+				static long long tafelAuf = 0;   // ms the board was opened (fade/slide in)
+				const bool tafelAn = ((b & 1u) || ps2xfeed::tab.load() || tafelImmer) && ps2xfeed::imMatch();
+				if (!tafelAn) tafelAuf = 0;
+				if (tafelAn)
 				{
+					if (!tafelAuf) tafelAuf = jetzt;
+					const float ein = std::clamp(static_cast<float>(jetzt - tafelAuf) / 140.0f, 0.0f, 1.0f), einS = 1.0f - (1.0f - ein) * (1.0f - ein);
+					const auto A = [&](ImU32 c2) { const ImU32 a2 = static_cast<ImU32>(static_cast<float>(c2 >> 24) * einS); return (c2 & 0x00FFFFFFu) | (a2 << 24); };
 					struct E { std::string n; int k, d, su, serie, best; bool ich; };
 					std::vector<E> e; size_t p0 = 0;
 					while (p0 < tafel.size())
@@ -2666,48 +3619,96 @@ static const int kBotSetsN = 9;
 						auto zi = [&](size_t i) { return i < f.size() ? std::atoi(f[i].c_str()) : 0; };
 						e.push_back({f[0], zi(1), zi(2), zi(4), zi(5), zi(6), f[3] == "1"});
 					}
+					std::vector<std::string> inf; { size_t q = 0; while (!tafelInfo.empty()) { const size_t t2 = tafelInfo.find('\t', q); inf.push_back(tafelInfo.substr(q, t2 == std::string::npos ? std::string::npos : t2 - q)); if (t2 == std::string::npos) break; q = t2 + 1; } }
 					auto punkte = [](const E& x) { return x.k - x.su; };
 					std::stable_sort(e.begin(), e.end(), [&](const E& x, const E& y2) { return punkte(x) != punkte(y2) ? punkte(x) > punkte(y2) : x.d < y2.d; });
+					std::string meinName; { std::lock_guard<std::mutex> lk(m); meinName = cfg.onlineName; }
+					if (meinName.empty()) meinName = "YOU";
 					ImFont* kf = ps2xschrift::kopf(); if (!kf) kf = ImGui::GetFont();
-					const float zh = fs * 1.45f, bw = std::min(ds.x * 0.86f, fs * 40.0f), x0 = (ds.x - bw) * 0.5f;
-					const float hh = fs * 2.7f, y0 = ds.y * 0.10f, h = hh + zh * (std::max<size_t>(e.size(), 1) + 1) + fs * 3.4f;
-					dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + h), IM_COL32(8, 10, 24, 232), fs * 0.4f);
-					dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + h), IM_COL32(80, 160, 255, 200), fs * 0.4f, 2.0f);
-					dl->AddText(kf, fs * 1.3f, ImVec2(x0 + fs, y0 + fs * 0.6f), IM_COL32(110, 210, 255, 255), "SCOREBOARD");
-					const int lv = ps2xstats::level();
-					const std::string rg = fmt::format("LV {}  {}", lv, ps2xRang(lv));
-					const ImVec2 rs = tf->CalcTextSizeA(fs, FLT_MAX, 0, rg.c_str());
-					dl->AddText(tf, fs, ImVec2(x0 + bw - fs - rs.x, y0 + fs * 0.85f), ps2xRangFarbe(lv), rg.c_str());
-					// columns: # | player | score | kills | deaths | suicides | K/D | streak | best
-					const float sp[] = {x0 + fs, x0 + fs * 2.6f, x0 + bw - fs * 24.0f, x0 + bw - fs * 20.5f, x0 + bw - fs * 17.0f, x0 + bw - fs * 13.3f,
-						x0 + bw - fs * 9.6f, x0 + bw - fs * 6.4f, x0 + bw - fs * 3.2f};
-					const char* kopfz[] = {"#", "PLAYER", "SCORE", "KILLS", "DEATHS", "SUIC.", "K/D", "STREAK", "BEST"};
-					float yy = y0 + hh;
-					for (int i = 0; i < 9; ++i) dl->AddText(tf, fs * 0.82f, ImVec2(sp[i], yy), IM_COL32(140, 150, 180, 255), kopfz[i]);
-					yy += zh;
+					const float zh = fs * 1.62f, bw = std::min(ds.x * 0.88f, fs * 42.0f), x0 = (ds.x - bw) * 0.5f;
+					const float kh = fs * 3.3f, sh = fs * 1.5f, fh = fs * 3.3f;   // header bar, column header, footer
+					const size_t nz = std::max<size_t>(e.size(), 1);
+					const float h = kh + sh + zh * nz + fs * 0.5f + fh;
+					const float y0 = std::max(fs, (ds.y - h) * 0.42f) + (1.0f - einS) * fs * 1.2f, rd = fs * 0.5f;
+					const ImU32 blau = IM_COL32(90, 150, 255, 255), hell = IM_COL32(150, 205, 255, 255), gold = IM_COL32(255, 205, 80, 255);
+					// the match behind goes a little darker, soft glow around the panel, panel, edge
+					dl->AddRectFilled(ImVec2(0, 0), ds, A(IM_COL32(2, 3, 10, 110)));
+					for (int g = 4; g >= 1; --g) dl->AddRect(ImVec2(x0 - g * 2.0f, y0 - g * 2.0f), ImVec2(x0 + bw + g * 2.0f, y0 + h + g * 2.0f), A(IM_COL32(70, 120, 255, 14 + (4 - g) * 12)), rd + g * 2.0f, 2.5f);
+					dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + h), A(IM_COL32(8, 10, 26, 238)), rd);
+					dl->AddRectFilledMultiColor(ImVec2(x0 + 2, y0 + rd), ImVec2(x0 + bw - 2, y0 + kh), A(IM_COL32(28, 44, 110, 235)), A(IM_COL32(46, 30, 110, 235)), A(IM_COL32(18, 14, 52, 235)), A(IM_COL32(14, 20, 56, 235)));
+					dl->AddRectFilled(ImVec2(x0 + 2, y0 + 2), ImVec2(x0 + bw - 2, y0 + rd + 1), A(IM_COL32(32, 42, 112, 235)), rd, ImDrawFlags_RoundCornersTop);
+					dl->AddLine(ImVec2(x0 + 2, y0 + kh), ImVec2(x0 + bw - 2, y0 + kh), A(IM_COL32(110, 170, 255, 220)), 2.0f);
+					dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + h), A(IM_COL32(96, 150, 255, 235)), rd, 2.0f);
+					// header: mode (big) + map, right: rules + lobby (only for lobby matches; else a plain title)
+					const std::string modus = inf.size() >= 2 && !inf[0].empty() ? inf[0] : std::string("SCOREBOARD");
+					std::string modusG = modus; for (char& ch : modusG) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+					dl->AddText(kf, fs * 1.25f, ImVec2(x0 + fs + 1, y0 + fs * 0.42f + 1), A(IM_COL32(0, 0, 0, 200)), modusG.c_str());
+					dl->AddText(kf, fs * 1.25f, ImVec2(x0 + fs, y0 + fs * 0.42f), A(IM_COL32(235, 242, 255, 255)), modusG.c_str());
+					if (inf.size() >= 2) dl->AddText(tf, fs * 0.95f, ImVec2(x0 + fs, y0 + fs * 1.95f), A(hell), inf[1].c_str());
+					else dl->AddText(tf, fs * 0.95f, ImVec2(x0 + fs, y0 + fs * 1.95f), A(hell), fmt::format("{} player{}", e.size(), e.size() == 1 ? "" : "s").c_str());
+					auto rechtsT = [&](ImFont* f2, float gr, float xr, float yy2, ImU32 c2, const std::string& t2) { const ImVec2 sz = f2->CalcTextSizeA(gr, FLT_MAX, 0, t2.c_str()); dl->AddText(f2, gr, ImVec2(xr - sz.x, yy2), c2, t2.c_str()); };
+					if (inf.size() >= 4) { rechtsT(tf, fs * 0.95f, x0 + bw - fs, y0 + fs * 0.55f, A(IM_COL32(225, 230, 245, 255)), inf[3]); rechtsT(tf, fs * 0.85f, x0 + bw - fs, y0 + fs * 1.95f, A(IM_COL32(150, 165, 205, 255)), inf[2]); }
+					else { const int lv0 = ps2xstats::level(); rechtsT(tf, fs * 0.95f, x0 + bw - fs, y0 + fs * 1.2f, A(ps2xRangFarbe(lv0)), fmt::format("LV {}  {}", lv0, ps2xRang(lv0))); }
+					// columns: place | player (+ score bar) | score | kills | deaths | K/D | streak | best   (numbers right aligned)
+					const float xr[] = {x0 + bw - fs * 15.6f, x0 + bw - fs * 12.4f, x0 + bw - fs * 9.2f, x0 + bw - fs * 6.2f, x0 + bw - fs * 3.4f, x0 + bw - fs * 0.9f};
+					const char* kopfz[] = {"SCORE", "KILLS", "DEATHS", "K/D", "STREAK", "BEST"};
+					float yy = y0 + kh + fs * 0.35f;
+					dl->AddText(tf, fs * 0.78f, ImVec2(x0 + fs * 3.1f, yy), A(IM_COL32(130, 145, 190, 255)), "PLAYER");
+					for (int i = 0; i < 6; ++i) rechtsT(tf, fs * 0.78f, xr[i], yy, A(IM_COL32(130, 145, 190, 255)), kopfz[i]);
+					yy = y0 + kh + sh;
+					const int beste = e.empty() ? 0 : std::max(1, punkte(e.front()));
 					int platz = 0; const E* ich = nullptr; int meinPlatz = 0;
 					for (const auto& x : e)
 					{
 						++platz;
-						if (x.ich) { ich = &x; meinPlatz = platz; dl->AddRectFilled(ImVec2(x0 + fs * 0.4f, yy - fs * 0.15f), ImVec2(x0 + bw - fs * 0.4f, yy + fs * 1.2f), IM_COL32(70, 50, 0, 200), fs * 0.2f); }
-						const ImU32 c = x.ich ? IM_COL32(255, 210, 90, 255) : (platz == 1 ? IM_COL32(255, 240, 180, 255) : IM_COL32(230, 230, 235, 255));
-						const std::string sv[] = {std::to_string(platz), x.ich ? std::string("YOU") : x.n, std::to_string(punkte(x)), std::to_string(x.k), std::to_string(x.d), std::to_string(x.su),
+						const float ry0 = yy, ry1 = yy + zh - fs * 0.16f, rx0 = x0 + fs * 0.5f, rx1 = x0 + bw - fs * 0.5f;
+						if (x.ich)
+						{
+							ich = &x; meinPlatz = platz;
+							dl->AddRectFilledMultiColor(ImVec2(rx0, ry0), ImVec2(rx1, ry1), A(IM_COL32(120, 84, 0, 190)), A(IM_COL32(60, 44, 10, 60)), A(IM_COL32(60, 44, 10, 60)), A(IM_COL32(120, 84, 0, 190)));
+							dl->AddRectFilled(ImVec2(rx0, ry0), ImVec2(rx0 + fs * 0.18f, ry1), A(gold));
+						}
+						else dl->AddRectFilled(ImVec2(rx0, ry0), ImVec2(rx1, ry1), A((platz & 1) ? IM_COL32(40, 52, 110, 70) : IM_COL32(24, 30, 70, 50)), fs * 0.15f);
+						// place badge: gold, silver, bronze, then plain
+						const ImU32 pf = platz == 1 ? IM_COL32(255, 205, 80, 255) : platz == 2 ? IM_COL32(200, 210, 225, 255) : platz == 3 ? IM_COL32(215, 140, 80, 255) : IM_COL32(70, 84, 140, 255);
+						const ImVec2 pm(x0 + fs * 1.75f, (ry0 + ry1) * 0.5f);
+						dl->AddCircleFilled(pm, fs * 0.58f, A(platz <= 3 ? pf : IM_COL32(26, 32, 70, 255)), 20);
+						if (platz > 3) dl->AddCircle(pm, fs * 0.58f, A(pf), 20, 1.5f);
+						{ const std::string pt = std::to_string(platz); const ImVec2 sz = tf->CalcTextSizeA(fs * 0.9f, FLT_MAX, 0, pt.c_str()); dl->AddText(tf, fs * 0.9f, ImVec2(pm.x - sz.x * 0.5f, pm.y - sz.y * 0.5f), A(platz <= 3 ? IM_COL32(18, 16, 30, 255) : IM_COL32(200, 210, 240, 255)), pt.c_str()); }
+						const ImU32 c = x.ich ? gold : (platz == 1 ? IM_COL32(255, 244, 200, 255) : IM_COL32(228, 232, 245, 255));
+						const float ty = ry0 + (zh - fs * 0.16f - fs) * 0.5f - fs * 0.12f;
+						dl->AddText(tf, fs, ImVec2(x0 + fs * 3.1f, ty), A(c), (x.ich ? meinName : x.n).c_str());
+						// score bar under the name: share of the leader's score
+						const float bx0 = x0 + fs * 3.1f, bx1 = xr[0] - fs * 3.4f, by = ry1 - fs * 0.26f;
+						if (bx1 > bx0 + fs)
+						{
+							const float ant = std::clamp(static_cast<float>(std::max(0, punkte(x))) / static_cast<float>(beste), 0.0f, 1.0f);
+							dl->AddRectFilled(ImVec2(bx0, by), ImVec2(bx1, by + fs * 0.12f), A(IM_COL32(40, 50, 100, 200)), fs * 0.06f);
+							if (ant > 0.0f) dl->AddRectFilled(ImVec2(bx0, by), ImVec2(bx0 + (bx1 - bx0) * ant, by + fs * 0.12f), A(x.ich ? gold : blau), fs * 0.06f);
+						}
+						const std::string sv[] = {std::to_string(punkte(x)), std::to_string(x.k), std::to_string(x.d),
 							fmt::format("{:.2f}", x.d ? static_cast<float>(x.k) / x.d : static_cast<float>(x.k)), std::to_string(x.serie), std::to_string(x.best)};
-						for (int i = 0; i < 9; ++i) dl->AddText(tf, fs, ImVec2(sp[i], yy), c, sv[i].c_str());
+						rechtsT(tf, fs * 1.15f, xr[0], ty - fs * 0.08f, A(c), sv[0]);   // (Michroma's zero reads as a box at this size)
+						for (int i = 1; i < 6; ++i) rechtsT(tf, fs, xr[i], ty, A(i == 4 && x.serie >= 3 ? IM_COL32(255, 130, 70, 255) : (x.ich ? gold : IM_COL32(205, 212, 232, 255))), sv[i]);
 						yy += zh;
 					}
-					if (e.empty()) dl->AddText(tf, fs, ImVec2(sp[1], yy), IM_COL32(160, 160, 170, 255), "Waiting for match data...");
-					// footer: own progress this session
-					yy = y0 + h - fs * 2.6f;
-					dl->AddLine(ImVec2(x0 + fs, yy - fs * 0.3f), ImVec2(x0 + bw - fs, yy - fs * 0.3f), IM_COL32(80, 160, 255, 120), 1.5f);
+					if (e.empty()) dl->AddText(tf, fs, ImVec2(x0 + fs * 3.1f, yy + fs * 0.2f), A(IM_COL32(160, 165, 190, 255)), "Waiting for match data ...");
+					// footer: own place, rank, XP bar
+					const float fy = y0 + h - fh;
+					dl->AddLine(ImVec2(x0 + fs, fy), ImVec2(x0 + bw - fs, fy), A(IM_COL32(90, 150, 255, 130)), 1.5f);
+					const int lv = ps2xstats::level();
 					const long long xp = ps2xstats::xp(), a0 = ps2xstats::xpFuer(lv), b0 = ps2xstats::xpFuer(lv + 1);
-					const std::string fz = ich ? fmt::format("Place {} of {}    Kills {}    Best streak {}    XP {} / {}", meinPlatz, e.size(), ich->k, ich->best, xp, lv >= 50 ? xp : b0)
-					                            : fmt::format("XP {} / {}", xp, lv >= 50 ? xp : b0);
-					dl->AddText(tf, fs * 0.95f, ImVec2(x0 + fs, yy), IM_COL32(200, 205, 220, 255), fz.c_str());
-					const float bx0 = x0 + fs, bx1 = x0 + bw - fs, by = yy + fs * 1.3f;
+					static const char* kOrd[] = {"th", "st", "nd", "rd"};
+					const std::string links = ich ? fmt::format("{}{} of {}", meinPlatz, kOrd[(meinPlatz % 100 >= 11 && meinPlatz % 100 <= 13) ? 0 : (meinPlatz % 10 <= 3 ? meinPlatz % 10 : 0)], e.size()) : std::string();
+					if (!links.empty()) dl->AddText(kf, fs * 0.9f, ImVec2(x0 + fs, fy + fs * 0.5f), A(gold), links.c_str());
+					const std::string rg = fmt::format("LV {}  {}", lv, ps2xRang(lv));
+					const ImVec2 ls = kf->CalcTextSizeA(fs * 0.9f, FLT_MAX, 0, links.c_str());
+					dl->AddText(tf, fs * 0.95f, ImVec2(x0 + fs + (links.empty() ? 0.0f : ls.x + fs * 1.2f), fy + fs * 0.55f), A(ps2xRangFarbe(lv)), rg.c_str());
+					rechtsT(tf, fs * 0.9f, x0 + bw - fs, fy + fs * 0.55f, A(IM_COL32(190, 198, 222, 255)), lv >= 50 ? fmt::format("XP {}", xp) : fmt::format("XP {} / {}", xp, b0));
+					const float bx0 = x0 + fs, bx1 = x0 + bw - fs, by = fy + fs * 2.0f;
 					const float frac = lv >= 50 ? 1.0f : std::clamp(static_cast<float>(xp - a0) / static_cast<float>(std::max(1LL, b0 - a0)), 0.0f, 1.0f);
-					dl->AddRectFilled(ImVec2(bx0, by), ImVec2(bx1, by + fs * 0.45f), IM_COL32(40, 45, 70, 255), fs * 0.2f);
-					dl->AddRectFilled(ImVec2(bx0, by), ImVec2(bx0 + (bx1 - bx0) * frac, by + fs * 0.45f), ps2xRangFarbe(lv), fs * 0.2f);
+					dl->AddRectFilled(ImVec2(bx0, by), ImVec2(bx1, by + fs * 0.4f), A(IM_COL32(30, 36, 76, 255)), fs * 0.2f);
+					if (frac > 0.0f) dl->AddRectFilled(ImVec2(bx0, by), ImVec2(bx0 + (bx1 - bx0) * frac, by + fs * 0.4f), A(ps2xRangFarbe(lv)), fs * 0.2f);
 				}
 			}
 			{
@@ -2729,7 +3730,7 @@ static const int kBotSetsN = 9;
 			if (t < 15.0f && !hinweisAus)
 			{
 				const float a = std::clamp((15.0f - t) / 2.0f, 0.0f, 1.0f);
-				const char* txt = tr("Menu: ESC / F1   |   Gamepad: Select + Start (or Guide)");
+				const char* txt = tr("Menu: F1   |   Gamepad: Select + Start (or Guide)");
 				ImDrawList* dl = ImGui::GetForegroundDrawList();
 				const float fs = ImGui::GetFontSize();
 				const ImVec2 ts = ImGui::CalcTextSize(txt);
@@ -2737,10 +3738,42 @@ static const int kBotSetsN = 9;
 				dl->AddRectFilled(ImVec2(p0.x - fs * 0.6f, p0.y - fs * 0.4f), ImVec2(p0.x + ts.x + fs * 0.6f, p0.y + ts.y + fs * 0.4f), IM_COL32(10, 10, 8, static_cast<int>(170 * a)), fs * 0.3f);
 				dl->AddText(p0, IM_COL32(245, 222, 160, static_cast<int>(255 * a)), txt);
 			}
+			// Menu cursor (mouse in the game's own menus): the system pointer stays hidden over the game window, this small
+			// dart in the cool blue of the game's menus marks where the mouse is. Only while the game shows a menu, the mouse
+			// is not captured, it moved within the last 4 s and no gamepad/keyboard was used since - it never sits over the
+			// game picture during play. PS2X_MENUE_ZEIGER=0 = no cursor.
+			{
+				static const bool zeigerAn = [] { const char* e = std::getenv("PS2X_MENUE_ZEIGER"); return !(e && *e == '0'); }();
+				const long long jetzt = ps2xin::jetztMs(), bewegt = ps2xin::menuZeigerMs.load();
+				const int mx = mouseX.load(), my = mouseY.load();
+				const ImVec2 ds = ImGui::GetIO().DisplaySize;
+				if (zeigerAn && ps2xin::menuMausAn() && !ps2xin::mausGefangen.load() && jetzt - bewegt < 4000 &&
+				    ps2xin::padAktivMs.load() < bewegt && mx >= 0 && my >= 0 && mx < ds.x && my < ds.y)
+				{
+					ImDrawList* dl = ImGui::GetForegroundDrawList();
+					const float L = std::max(20.0f, ds.y * 0.034f);
+					const float al = std::clamp((4000.0f - static_cast<float>(jetzt - bewegt)) / 600.0f, 0.0f, 1.0f);   // fades out when idle
+					const ImVec2 o(static_cast<float>(mx), static_cast<float>(my));
+					auto P = [&](float x, float y) { return ImVec2(o.x + x * L, o.y + y * L); };
+					const ImVec2 spitze = P(0, 0), rechts = P(0.92f, 0.40f), kerbe = P(0.42f, 0.42f), unten = P(0.40f, 0.92f);
+					const ImVec2 rand[4] = {spitze, rechts, kerbe, unten};
+					const int a = static_cast<int>(255 * al);
+					dl->AddQuad(rand[0], rand[1], rand[2], rand[3], IM_COL32(60, 190, 255, a / 3), std::max(5.0f, L * 0.34f));   // soft glow
+					dl->AddQuad(rand[0], rand[1], rand[2], rand[3], IM_COL32(8, 20, 38, a), std::max(2.5f, L * 0.14f));     // dark edge for contrast
+					// both windings, so the anti-aliased fill shows whatever the vertex order
+					dl->AddTriangleFilled(spitze, rechts, kerbe, IM_COL32(215, 242, 255, a));
+					dl->AddTriangleFilled(spitze, kerbe, rechts, IM_COL32(215, 242, 255, a));
+					dl->AddTriangleFilled(spitze, kerbe, unten, IM_COL32(140, 208, 250, a));
+					dl->AddTriangleFilled(spitze, unten, kerbe, IM_COL32(140, 208, 250, a));
+					dl->AddQuad(rand[0], rand[1], rand[2], rand[3], IM_COL32(90, 205, 255, a), std::max(1.0f, L * 0.05f));   // cyan rim
+					dl->AddLine(spitze, kerbe, IM_COL32(255, 255, 255, a), std::max(1.0f, L * 0.05f));                       // facet line
+				}
+			}
 			return;
 		}
 		feedInput();
 		if (!styled) { style(); styled = true; }
+
 		ImGuiIO& io = ImGui::GetIO();
 		const ImVec2 ds = io.DisplaySize;
 		// Hintergrund abdunkeln
@@ -2750,6 +3783,10 @@ static const int kBotSetsN = 9;
 		ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 		ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
 		ImGui::Begin("##ps2xmenu", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse);
+		// Ultrawide and other short screens: the window is capped at 80 % of the height, but the content is laid out for
+		// the full UI scale, so the lower rows were cut off. Shrink the text so everything fits the capped window.
+		const float menuFit = std::min(1.0f, std::min(h / (820.0f * ImGuiManager::GetGlobalScale()), w / (980.0f * ImGuiManager::GetGlobalScale())));
+		if (menuFit < 0.999f) menuFontScale(menuFit);
 
 		Cfg c;
 		{ std::lock_guard<std::mutex> lk(m); c = cfg; }
@@ -2792,11 +3829,13 @@ static const int kBotSetsN = 9;
 				const int i = static_cast<int>(d / 2.6);
 				if (i < 4) seite = folge[i]; else { demoFertig = true; demoStart = true; }
 			}
-			const char* seiten[] = {tr("BOT MATCH"), tr("PLAY ONLINE"), tr("PROFILE & STATS"), tr("SETTINGS")};
-			const float bw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 3) / 4.0f;
-			for (int i = 0; i < 4; ++i)
+			const char* seiten[] = {tr("BOT MATCH"), tr("PLAY ONLINE"), tr("PROFILE & STATS"), tr("SETTINGS"), tr("ONLINE CO-OP")};
+			const int kOrdnung[] = {0, 4, 1, 2, 3};   // tab order on screen: bot match, co-op, online, profile, settings
+			const float bw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 4) / 5.0f;
+			for (int k = 0; k < 5; ++k)
 			{
-				if (i) ImGui::SameLine();
+				const int i = kOrdnung[k];
+				if (k) ImGui::SameLine();
 				const bool akt = seite == i;
 				ImGui::PushStyleColor(ImGuiCol_Button, akt ? ImVec4(0.16f, 0.36f, 0.62f, 1.0f) : ImVec4(0.10f, 0.12f, 0.20f, 0.95f));
 				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.22f, 0.46f, 0.78f, 1.0f));
@@ -2807,7 +3846,7 @@ static const int kBotSetsN = 9;
 			}
 			ImGui::Spacing();
 			const float fussH = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 2;
-			ImGui::BeginChild("##hub", ImVec2(0, -fussH), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
+			ImGui::BeginChild("##hub", ImVec2(0, -fussH), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground); if (menuFit < 0.999f) menuFontScale(menuFit);
 			if (seite == 0)
 			{
 				static int modus = 0, karte = 0, botSet = 0;
@@ -2839,6 +3878,7 @@ static const int kBotSetsN = 9;
 				ImGui::TextDisabled("%s", tr("Don't touch the controller for a few seconds while the menus run."));
 				ImGui::TextDisabled("%s", tr("* = has to be unlocked in the game first (Arcade League / Challenge)."));
 			}
+			else if (seite == 4) koop::seite();
 			else if (seite == 1)
 			{
 				if (online::aktiv()) onlineTab(c, closeReq);
@@ -2888,7 +3928,7 @@ static const int kBotSetsN = 9;
 				if (ImGui::Checkbox(tr("Red screen edge when hit"), &rd)) c.impactRand = rd ? 1 : 0;
 				ImGui::EndDisabled();
 				ImGui::Spacing();
-				ImGui::TextDisabled("%s", tr("All other settings: ESC / F1 during the game."));
+				ImGui::TextDisabled("%s", tr("All other settings: F1 during the game."));
 			}
 			ImGui::EndChild();
 			ImGui::Separator();
@@ -2916,14 +3956,14 @@ static const int kBotSetsN = 9;
 			ImGui::SetNextItemWidth(lw);
 			int li = c.lang + 1;
 			if (ImGui::Combo("##lang", &li, kLang, 3)) c.lang = li - 1;
-			ImGui::TextDisabled("%s", tr("ESC / F1 / Guide: menu   F7: free camera   F8: record video   F9: FPS   F10: turbo   F11 or Alt+Enter: fullscreen   F12: screenshot"));
+			ImGui::TextDisabled("%s", tr("F1 / Guide: menu   F7: free camera   F8: record video   F9: FPS   F10: turbo   F11 or Alt+Enter: fullscreen   F12: screenshot"));
 			ImGui::Spacing();
 		}
 
 		const auto head = [](const char* t) { ImGui::SeparatorText(t); };
 		// The content scrolls in its own area, the footer always stays visible
 		const float fussH = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 2;
-		ImGui::BeginChild("##inhalt", ImVec2(0, -fussH), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
+		ImGui::BeginChild("##inhalt", ImVec2(0, -fussH), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground); if (menuFit < 0.999f) menuFontScale(menuFit);
 		if (ImGui::BeginTabBar("##tabs", ImGuiTabBarFlags_FittingPolicyScroll))
 		{
 			if (ImGui::BeginTabItem(tr("Display")))
@@ -2938,18 +3978,22 @@ static const int kBotSetsN = 9;
 				ImGui::SameLine();
 				if (ImGui::Button(tr("Performance")))
 				{ c.upscale = 2; c.aniso = 4; c.filter = 2; c.cas = 1; c.casSharp = 40; c.fxaa = false; c.tv = 0; }
+				ImGui::SameLine();
+				if (ImGui::Button(tr("Weak PC")))   // 1.4.3: older PCs, onboard graphics: original resolution, no extra filters
+				{ c.upscale = 1; c.autoMax = 0; c.aniso = 0; c.filter = 2; c.cas = 0; c.fxaa = false; c.tv = 0; c.shadeboost = false; c.dither = 0; }
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Original resolution without extra filters: for older PCs, laptops and onboard graphics."));
 				head(tr("Resolution & filtering"));
 				static const char* kRes[] = {"1x  original (512x448)", "2x  (~720p)", "3x  (~1080p)", "4x  (~1440p)", "5x", "6x  (~4K)", "7x", "8x  (~5K)", "Auto (best for this screen, smooth edges)"};
 				int r = c.upscale - 1;
-				if (combo(tr("Internal resolution"), &r, kRes, 9)) c.upscale = r + 1;
+				if (combo(tr("Internal resolution"), &r, kRes, 9)) { c.upscale = r + 1; c.autoMax = 0; }   // a new choice forgets what auto learned
 				static const char* kAspEn[] = {"16:9 widescreen (more view)", "As set in the game's options", "4:3 original", "Fill window (stretched)", "Fit any screen (16:9, 16:10, 21:9, 32:9)"};
 				static const char* kAspDe[] = {"16:9 Breitbild (mehr Sichtfeld)", "Wie im Spiel-Optionsmenue", "4:3 Original", "Fenster fuellen (gestreckt)", "Passt zu jedem Bildschirm (16:9, 16:10, 21:9, 32:9)"};
 				combo(tr("Aspect ratio"), &c.aspect, sprache.load() == 1 ? kAspDe : kAspEn, 5);
 				if (std::strcmp(cfgName(), "ts2-recomp") == 0)
 				{
-					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-					ImGui::SliderInt(tr("Field of view"), &c.fov, 60, 110, "%d\xC2\xB0");
-					ImGui::TextDisabled("%s", tr("60 = original. Aiming and scopes keep the zoom of the weapon."));
+					// FOV slider held back for 1.3.3 (user test 25 Nov: effects and shadows drawn through the game's fixed 60 degree
+					// projections sat in the wrong place at higher values). The game stays at the original 60 until that is fixed.
+					ImGui::TextDisabled("%s", tr("Field of view: 60 (original). The slider comes back in a later update."));
 				}
 				if (c.aspect != before.aspect)
 					ImGui::TextDisabled("%s", tr("Takes full effect after the next area change or restart."));
@@ -2970,6 +4014,12 @@ static const int kBotSetsN = 9;
 				ImGui::SameLine(0, ImGui::GetFontSize() * 2);
 				ImGui::Checkbox(tr("Show FPS"), &c.showFps);
 				ImGui::Checkbox(tr("Open this menu at start"), &c.startMenu);
+				{
+					// Menu key besides F1 (and the Guide button / Select + Start). ESC always closes the open menu.
+					const char* kMt[] = {tr("F1 only"), "ESC", "F2", "F3", "F4", "^ / `"};
+					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.f);
+					ImGui::Combo(tr("Extra menu key (besides F1)"), &c.menuTaste, kMt, 6);
+				}
 				ImGui::SameLine(0, ImGui::GetFontSize() * 2);
 				ImGui::Checkbox(tr("Input overlay (debug)"), &c.showInput);
 				ImGui::EndTabItem();
@@ -2985,6 +4035,16 @@ static const int kBotSetsN = 9;
 					bool dn = c.camBlur != 0;
 					if (ImGui::Checkbox(tr("Original haze overlay (double image in the distance)"), &dn)) c.camBlur = dn ? 1 : 0;
 					ImGui::TextDisabled("%s", tr("The PS2 game lays a stretched copy of the picture over the screen. At higher resolutions it looks like a second, shifted image. Off = clear picture."));
+				}
+				{
+					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
+					ImGui::SliderInt(tr("Red tint when hit"), &c.reizarm, 0, 100, "%d %%");
+					ImGui::TextDisabled("%s", tr("0 % = no red flash over the picture when you get hit (calmer, low stimulus). 100 % = original."));
+					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
+					ImGui::SliderInt(tr("Health arc when hit"), &c.lebensbogen, 0, 100, "%d %%");
+					bool ws = c.weichSchnitt != 0;
+					if (ImGui::Checkbox(tr("Soft scene cuts"), &ws)) c.weichSchnitt = ws ? 1 : 0;
+					ImGui::TextDisabled("%s", tr("Hard camera cuts fade in from dark over a moment instead of jumping in one frame (low stimulus)."));
 				}
 				{
 					const char* kScEn[] = {"Original (smeared)", "Clear", "Extra clear"};
@@ -3036,6 +4096,8 @@ static const int kBotSetsN = 9;
 				ImGui::Checkbox(tr("Mouse aiming"), &c.maus);
 				if (c.maus)
 				{
+					ImGui::Checkbox(tr("Mouse and gamepad together"), &c.mausMitPad);
+					if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The gamepad (right stick, gyro) no longer releases the mouse. Both can aim at the same time."));
 					float sens = static_cast<float>(c.mausSens) / 10.f;
 					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
 					if (ImGui::SliderFloat(tr("Sensitivity"), &sens, 0.1f, 10.f, "%.1f"))
@@ -3043,7 +4105,9 @@ static const int kBotSetsN = 9;
 					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
 					ImGui::SliderInt(tr("Zoom sensitivity"), &c.zoomSens, 5, 200, "%d %%");
 					ImGui::Checkbox(tr("Invert vertical"), &c.mausInvert);
-					{ bool aa = c.autoAim != 0; if (ImGui::Checkbox(tr("Auto-aim (pulls the aim to enemies, like on the PS2)"), &aa)) c.autoAim = aa ? 1 : 0; }
+					{ bool aa = c.autoAim != 0; if (ImGui::Checkbox(tr("Auto-aim (pulls the aim to enemies, like on the PS2)"), &aa)) c.autoAim = aa ? 1 : 0;
+						{ bool rz = c.ruhigZiel != 0; if (ImGui::Checkbox(tr("Steady crosshair (no aim sway)"), &rz)) c.ruhigZiel = rz ? 1 : 0;
+						  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Off = the original sway while aiming. On: the crosshair stays in the centre and shots go there.")); } }
 					(void)c.mausZielmodus;   // mouse aiming always uses the exact aim mode now (ts2_override maus::tick)
 					{
 						const char* kFkEn[] = {"Cross", "Dot", "Circle", "Off"};
@@ -3053,15 +4117,22 @@ static const int kBotSetsN = 9;
 						ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
 						ImGui::SliderInt(tr("Look up/down limit"), &c.nickMax, 40, 85, "%d\xC2\xB0");
 					}
-					ImGui::TextDisabled("%s", tr("Click into the game to capture the mouse, ESC or F1 releases it."));
+					ImGui::TextDisabled("%s", tr("Click into the game to capture the mouse, F1 (menu) releases it."));
 				}
 				if (std::strcmp(cfgName(), "ts2-recomp") == 0)
 				{
 					head(tr("Gamepad"));
 					bool pm = c.padModern != 0;
 					if (ImGui::Checkbox(tr("Modern aiming (right stick turns the view, crosshair fixed in the centre)"), &pm)) c.padModern = pm ? 1 : 0;
-					ImGui::TextDisabled("%s", tr("Off = the original PS2 controls. On: no auto-aim, L2 zooms, shots land on the crosshair."));
-					if (pm) { ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14); ImGui::SliderInt(tr("Turn speed"), &c.padSens, 20, 300, "%d %%"); }
+					ImGui::TextDisabled("%s", tr("Off = the original PS2 controls. On: L2 zooms, shots land on the crosshair."));
+					if (pm)
+					{
+						ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14); ImGui::SliderInt(tr("Turn speed"), &c.padSens, 20, 300, "%d %%");
+						// issue #27: the game's auto-aim with modern aiming too (same switch as for the mouse, bridge option 34)
+						bool aa = c.autoAim != 0; if (ImGui::Checkbox(tr("Auto-aim (pulls the aim to enemies, like on the PS2)"), &aa)) c.autoAim = aa ? 1 : 0;
+						{ bool rz = c.ruhigZiel != 0; if (ImGui::Checkbox(tr("Steady crosshair (no aim sway)"), &rz)) c.ruhigZiel = rz ? 1 : 0;
+						  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Off = the original sway while aiming. On: the crosshair stays in the centre and shots go there.")); }
+					}
 				}
 				head(tr("Key bindings"));
 				ImGui::TextDisabled("%s", tr("Click a field, then press a key or mouse button. Delete clears, ESC cancels."));
@@ -3189,6 +4260,89 @@ static const int kBotSetsN = 9;
 				onlineTab(c, closeReq);
 				ImGui::EndTabItem();
 			}
+			// Online co-op lobby (story co-op over the online server); PS2XGS_MENU_TAB=koop opens the menu here once (test runs)
+			static bool s_koopWaehlen = [] { const char* e = std::getenv("PS2XGS_MENU_TAB"); return e && std::strcmp(e, "koop") == 0; }();
+			if (online::aktiv() && std::strcmp(cfgName(), "ts2-recomp") == 0 && ImGui::BeginTabItem(tr("Online Co-op"), nullptr, s_koopWaehlen ? ImGuiTabItemFlags_SetSelected : 0))
+			{
+				s_koopWaehlen = false;
+				koop::seite();
+				ImGui::EndTabItem();
+			}
+			// PS2XGS_MENU_TAB=crystalcut (test runs): open the menu on this tab once
+			static bool s_ccWaehlen = [] { const char* e = std::getenv("PS2XGS_MENU_TAB"); return e && std::strcmp(e, "crystalcut") == 0; }();
+			if (std::strcmp(cfgName(), "ts2-recomp") == 0 && ImGui::BeginTabItem(tr("Crystal Cut"), nullptr, s_ccWaehlen ? ImGuiTabItemFlags_SetSelected : 0))
+			{
+				s_ccWaehlen = false;
+				{ static bool s_gem = false; if (!s_gem) { s_gem = true; Console.WriteLn(fmt::format("[ps2xmenu] Crystal Cut tab: {} restored options, {} profiles", kAnzCc, profile().size())); } }
+				head(tr("Presets"));
+				ImGui::TextDisabled("%s", tr("A preset changes only the settings it is about. Everything can be changed afterwards."));
+				static const char* kPre[] = {"Crystal Cut (everything on)", "Original (PS2)", "Steam Deck 60 fps", "Performance", "Low stimulus"};
+				for (int i = 0; i < 5; ++i) { if (i) ImGui::SameLine(); if (ImGui::Button(tr(kPre[i]))) preset(c, i); }
+				head(tr("Restored content"));
+				ImGui::TextDisabled("%s", tr("Content cut from the game, found on the disc and brought back. (restart) = takes effect after a restart."));
+				bool alle = true; for (int i = 0; i < kAnzCc; ++i) alle = alle && c.cc[i];
+				if (ImGui::Checkbox(tr("All restored content"), &alle)) for (int i = 0; i < kAnzCc; ++i) c.cc[i] = alle ? 1 : 0;
+				ImGui::Separator();
+				if (ImGui::BeginTable("##cc", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg))
+				{
+					for (int i = 0; i < kAnzCc; ++i)
+					{
+						ImGui::TableNextRow(); ImGui::TableNextColumn();
+						bool on = c.cc[i] != 0;
+						std::string lab = std::string(tr(kCc[i].name)) + (kCc[i].neustart ? std::string(" ") + tr("(restart)") : std::string()) + "##cc" + std::to_string(i);
+						if (ImGui::Checkbox(lab.c_str(), &on)) c.cc[i] = on ? 1 : 0;
+						ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr(kCc[i].info));
+					}
+					ImGui::TableNextRow(); ImGui::TableNextColumn();
+					{ bool lp = c.leichtPlus != 0; if (ImGui::Checkbox(tr("Extended Easy Mode (full levels on Easy)"), &lp)) c.leichtPlus = lp ? 1 : 0; }
+					ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr("Normal and Hard do not change."));
+					ImGui::TableNextRow(); ImGui::TableNextColumn();
+					{ bool fs = c.fruehStimmen != 0; if (ImGui::Checkbox(tr("Earlier voice takes (found on the disc)"), &fs)) c.fruehStimmen = fs ? 1 : 0; }
+					ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr("Louie Bignose uses the voice recorded for him first. Takes effect on the next match."));
+					ImGui::TableNextRow(); ImGui::TableNextColumn();
+					{ int g = c.mmGegner; ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.f); if (ImGui::SliderInt(tr("MapMaker enemy spawns (0 = original 10)"), &g, 0, 1000)) c.mmGegner = g; }
+					ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr("How many enemy spawn points a MapMaker map may hold."));
+					ImGui::EndTable();
+				}
+				head(tr("Profiles"));
+				ImGui::TextDisabled("%s", tr("A profile keeps every setting (picture, controls, sound, restored content). Load it any time."));
+				static char s_name[48] = "";
+				static std::string s_meldung;
+				ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.f);
+				ImGui::InputTextWithHint("##profilname", tr("Profile name"), s_name, sizeof s_name);
+				ImGui::SameLine();
+				if (ImGui::Button(tr("Save as profile")))
+				{
+					const std::string n = profilName(s_name);
+					if (!n.empty())
+					{
+						{ std::lock_guard<std::mutex> lk(m); cfg = c; }
+						save();
+						std::error_code ec;
+						std::filesystem::copy_file(iniPath(), profilDir() + "/" + n + ".ini", std::filesystem::copy_options::overwrite_existing, ec);
+						s_meldung = ec ? std::string(tr("Could not save the profile.")) : std::string(tr("Saved: ")) + n;
+					}
+				}
+				for (const std::string& n : profile())
+				{
+					ImGui::PushID(n.c_str());
+					ImGui::BulletText("%s", n.c_str()); ImGui::SameLine();
+					if (ImGui::SmallButton(tr("Load")))
+					{
+						std::error_code ec;
+						std::filesystem::copy_file(profilDir() + "/" + n + ".ini", iniPath(), std::filesystem::copy_options::overwrite_existing, ec);
+						if (!ec) { load(0.f); { std::lock_guard<std::mutex> lk(m); c = cfg; } s_meldung = std::string(tr("Loaded: ")) + n; }
+					}
+					ImGui::SameLine();
+					if (ImGui::SmallButton(tr("Overwrite")))
+					{ { std::lock_guard<std::mutex> lk(m); cfg = c; } save(); std::error_code ec; std::filesystem::copy_file(iniPath(), profilDir() + "/" + n + ".ini", std::filesystem::copy_options::overwrite_existing, ec); s_meldung = std::string(tr("Saved: ")) + n; }
+					ImGui::SameLine();
+					if (ImGui::SmallButton(tr("Delete"))) { std::error_code ec; std::filesystem::remove(profilDir() + "/" + n + ".ini", ec); s_meldung = std::string(tr("Deleted: ")) + n; }
+					ImGui::PopID();
+				}
+				if (!s_meldung.empty()) ImGui::TextColored(ImVec4(0.50f, 1.00f, 0.42f, 1.0f), "%s", s_meldung.c_str());
+				ImGui::EndTabItem();
+			}
 			if (ImGui::BeginTabItem(tr("Save data")))
 			{
 				ImGui::TextWrapped("%s", memcardInfo().c_str());
@@ -3200,6 +4354,7 @@ static const int kBotSetsN = 9;
 					bool ua = c.unlockAll != 0;
 					if (ImGui::Checkbox(tr("Unlock everything (levels, characters, cheats)"), &ua)) c.unlockAll = ua ? 1 : 0;
 					ImGui::TextDisabled("%s", tr("Only while this is on. Your own progress and save data stay untouched."));
+					ImGui::TextDisabled("%s", tr("Restored content, presets and profiles: Crystal Cut tab."));
 					if (!onlinePlus())
 					{
 						ImGui::Separator();
@@ -3260,6 +4415,9 @@ static const int kBotSetsN = 9;
 #ifndef _WIN32
 #include <X11/keysym.h>
 #include <X11/XKBlib.h>
+#include <X11/Xatom.h>
+#include <X11/extensions/Xrandr.h>
+#include "ts2_fenster_icon.h"
 #include <dlfcn.h>
 // Raw mouse input on X11 / XWayland (XInput2 raw motion): unaccelerated counts straight from the device, like raw input
 // on Windows. libXi is loaded at run time, so the bridge needs neither its headers nor a link dependency. Without it
@@ -3313,6 +4471,15 @@ namespace ps2xin
 	std::atomic<int> mausRad{0};      // (alt, ungenutzt)
 	std::atomic<u32> aktivA{0};       // pressed actions (bit = action number), keyboard + mouse
 	std::atomic<int> impulse[32] = {}; // Mausrad: anstehende kurze Druecke je Aktion
+	// Mouse in the game's own menus (TS2 tells the bridge via ps2xgs_menu_mode when no first-person view is active):
+	// the pointer stays free, left click = Cross, right click = Triangle, wheel = D-pad up/down. PS2X_MENUE_MAUS=0 = off.
+	std::atomic<bool> menuModus{false};
+	std::atomic<long long> menuZeigerMs{-100000};   // last pointer movement over the game window (menu cursor)
+	std::atomic<u32> menuBtns{0};
+	std::atomic<int> menuRad{0};      // pending wheel notches (+ up, - down)
+	// off by default (user test 25 Nov: a click only meant Cross, it never picked the entry under the pointer, and the pointer
+	// showed in intros and cutscenes). PS2X_MENUE_MAUS=1 = research.
+	bool menuMausAn() { static const bool an = [] { const char* e = std::getenv("PS2X_MENUE_MAUS"); return e && *e == '1'; }(); return an && menuModus.load(); }
 	// action pressed/released through keyboard/mouse -> recompute keyBtns/keyStick
 	void neuBerechnen()
 	{
@@ -3371,8 +4538,13 @@ namespace ps2xin
 	// Last real mouse/keyboard input. If the gamepad is used afterwards, the bridge releases the mouse
 	// (Steam Deck: a touchscreen tap or the trackpad would otherwise capture the mouse and the game would stay in mouse aiming).
 	std::atomic<long long> mausAktivMs{-100000};
-	bool padSeitMaus() { static const bool alt = [] { const char* e = std::getenv("PS2X_PAD_LOEST_ALT"); return e && *e == '1'; }();
-		return (alt ? padAktivMs.load() : padZielMs.load()) > mausAktivMs.load() + 250; }
+	// Which gamepad input releases a captured mouse: on a desktop PC ANY gamepad input (stick, button, trigger), so a player
+	// who picks up the controller is never left in the mouse aim mode (user test 25 Nov: stuck in the slow aim walk). On the
+	// Steam Deck only aiming with the right stick or gyro, because there the trackpad mouse and the built-in buttons are used
+	// together. PS2X_PAD_LOEST_ALT=1 / 0 forces one of the two rules.
+	bool padSeitMaus() { static const bool alleEingaben = [] { const char* e = std::getenv("PS2X_PAD_LOEST_ALT"); if (e && *e) return *e == '1'; return !ps2xAufSteamDeck(); }();
+		{ std::lock_guard<std::mutex> lk(ps2xmenu::m); if (ps2xmenu::cfg.mausMitPad) return false; }   // option "mouse and gamepad together"
+		return (alleEingaben ? padAktivMs.load() : padZielMs.load()) > mausAktivMs.load() + 250; }
 	// The mouse was captured when the menu opened: capture it again when the menu closes (issue #5: after a pause the
 	// mouse had to be woken up with a click)
 	std::atomic<bool> wiederFangen{false};
@@ -3656,7 +4828,15 @@ static void ps2xKey(KeySym ks, bool down, bool alt)
 			std::lock_guard<std::mutex> lk(ps2xmenu::m);
 			ps2xmenu::cfg.fullscreen = ps2xin::fullscreen;
 		}
-		else if (down && (ks == XK_Escape || ks == XK_F1))
+		else if (down && [&] {
+				// F1 always; the extra menu key is a setting (ESC used to open it, but most players use ESC as "back").
+				// ESC always closes an open menu.
+				if (ks == XK_F1) return true;
+				if (ks == XK_Escape && ps2xmenu::open.load()) return true;
+				int mt; { std::lock_guard<std::mutex> lk(ps2xmenu::m); mt = ps2xmenu::cfg.menuTaste; }
+				return (mt == 1 && ks == XK_Escape) || (mt == 2 && ks == 0xffbf) || (mt == 3 && ks == 0xffc0) || (mt == 4 && ks == 0xffc1) ||
+				       (mt == 5 && (ks == 0x60 || ks == 0x5e || ks == 0xfe52));
+			}())
 			ps2xmenu::toggle();
 		else if (down && ks == XK_F9)
 		{
@@ -3741,7 +4921,7 @@ static void ps2xMausTaste(int knopf, bool down)
 static bool ps2xMausWill() // may the mouse be/stay captured?
 {
 	bool an; { std::lock_guard<std::mutex> lk(ps2xmenu::m); an = ps2xmenu::cfg.maus; }
-	return an && !ps2xmenu::open.load() && !(ps2xin::mausGefangen.load() && ps2xin::padSeitMaus());
+	return an && !ps2xmenu::open.load() && !ps2xin::menuMausAn() && !(ps2xin::mausGefangen.load() && ps2xin::padSeitMaus());
 }
 
 #ifdef _WIN32
@@ -3886,6 +5066,7 @@ static LRESULT CALLBACK ps2xWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		}
 		case WM_MOUSEMOVE:
 			ps2xmenu::mouseX.store(GET_X_LPARAM(lp));
+			ps2xin::menuZeigerMs.store(ps2xin::jetztMs());
 			ps2xmenu::mouseY.store(GET_Y_LPARAM(lp));
 			return 0;
 		case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_MBUTTONDOWN: case WM_MBUTTONUP:
@@ -3897,6 +5078,11 @@ static LRESULT CALLBACK ps2xWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 			if (down) { ps2xmenu::mouseBtn.fetch_or(bit); SetFocus(hwnd); } else ps2xmenu::mouseBtn.fetch_and(~bit);
 			if (ps2xin::mausGefangen.load())
 				ps2xMausTaste(knopf, down);
+			else if (ps2xin::menuMausAn() && !ps2xmenu::open.load() && (bit == 1u || bit == 2u))
+			{
+				const u32 t = bit == 1u ? ps2xin::CROSS : ps2xin::TRI;
+				if (down) ps2xin::menuBtns.fetch_or(t); else ps2xin::menuBtns.fetch_and(~t);
+			}
 			else if (down && bit == 1u && ps2xMausWill())
 			{
 				// Fangen: Zeiger aufs Fenster beschraenken, Rohdaten (relative Bewegung) einschalten
@@ -3914,6 +5100,7 @@ static LRESULT CALLBACK ps2xWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 			const int knopf = GET_WHEEL_DELTA_WPARAM(wp) > 0 ? 4 : 5;
 			if (ps2xMausLernen(knopf, true)) return 0;
 			if (ps2xin::mausGefangen.load()) ps2xMausTaste(knopf, true);
+			else if (ps2xin::menuMausAn() && !ps2xmenu::open.load()) ps2xin::menuRad.fetch_add(knopf == 4 ? 1 : -1);
 			else ps2xmenu::wheel.fetch_add(knopf == 4 ? 1 : -1);
 			return 0;
 		}
@@ -3935,6 +5122,7 @@ static LRESULT CALLBACK ps2xWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 			ps2xin::pollPad(); // Gamepad ~250 Hz
 			if (ps2xin::mausGefangen.load() && !ps2xMausWill()) // menu opened / mouse aiming off -> release
 			{
+				if (ps2xin::padSeitMaus()) std::fprintf(stderr, "[maus] released: gamepad in use\n");
 				ps2xin::wiederFangen.store(ps2xmenu::open.load() && !ps2xin::padSeitMaus());
 				ps2xin::mausGefangen.store(false);
 				ClipCursor(nullptr);
@@ -4108,7 +5296,7 @@ bool GSRunner::CreatePlatformWindow()
 		return false;
 	}
 
-	XStoreName(s_display, s_window, ps2xmenu::envOr("PS2X_WINDOW_TITLE", "Shadow of the Colossus (SotC Recomp)"));
+	XStoreName(s_display, s_window, ps2xmenu::envOr("PS2X_WINDOW_TITLE", "TimeSplitters 2 (TS2 Native Recomp)"));
 	XSelectInput(s_display, s_window, StructureNotifyMask | KeyPressMask | KeyReleaseMask | FocusChangeMask |
 		ButtonPressMask | ButtonReleaseMask | PointerMotionMask);
 	XkbSetDetectableAutoRepeat(s_display, True, nullptr); // held keys without release/press flicker
@@ -4129,6 +5317,40 @@ bool GSRunner::CreatePlatformWindow()
 			wh->initial_state = NormalState;
 			XSetWMHints(s_display, s_window, wh);
 			XFree(wh);
+		}
+	}
+	{
+		// Window icon (user test 18 Nov: KDE showed the generic X icon, which looked like the game ran through Wine).
+		// _NET_WM_ICON = width, height, ARGB pixels as longs.
+		std::vector<unsigned long> ic; ic.reserve(2 + kTs2IconW * kTs2IconH);
+		ic.push_back(kTs2IconW); ic.push_back(kTs2IconH);
+		for (unsigned i = 0; i < kTs2IconW * kTs2IconH; ++i) ic.push_back(kTs2Icon[i]);
+		XChangeProperty(s_display, s_window, XInternAtom(s_display, "_NET_WM_ICON", False), XA_CARDINAL, 32, PropModeReplace,
+			reinterpret_cast<const unsigned char*>(ic.data()), static_cast<int>(ic.size()));
+		// Monitor (user test 18 Nov: with three monitors the game opened on a different one every time, once on the
+		// portrait one, 1440x2560, where fullscreen stretched the picture and the text). The window now opens centred on
+		// the monitor under the mouse pointer, i.e. where the player clicked the launcher. USPosition so KWin keeps it.
+		// PS2XGS_NO_PLACE=1 = old behaviour (window manager decides).
+		if (!(std::getenv("PS2XGS_NO_PLACE") && *std::getenv("PS2XGS_NO_PLACE") == '1'))
+		{
+			Window rr, cr; int px = 0, py = 0, wx, wy; unsigned mask;
+			if (XQueryPointer(s_display, root, &rr, &cr, &px, &py, &wx, &wy, &mask))
+			{
+				int mx = 0, my = 0, mw = DisplayWidth(s_display, screen), mh = DisplayHeight(s_display, screen);
+				int n = 0;
+				if (XRRMonitorInfo* mon = XRRGetMonitors(s_display, root, True, &n))
+				{
+					for (int i = 0; i < n; ++i)
+						if (px >= mon[i].x && px < mon[i].x + mon[i].width && py >= mon[i].y && py < mon[i].y + mon[i].height)
+						{ mx = mon[i].x; my = mon[i].y; mw = mon[i].width; mh = mon[i].height; break; }
+					XRRFreeMonitors(mon);
+				}
+				const int w = static_cast<int>(ps2xFensterMass(false)), h = static_cast<int>(ps2xFensterMass(true));
+				const int x = mx + std::max(0, (mw - w) / 2), y = my + std::max(0, (mh - h) / 2);
+				XMoveWindow(s_display, s_window, x, y);
+				if (XSizeHints* sh = XAllocSizeHints()) { sh->flags = USPosition | PPosition; sh->x = x; sh->y = y; XSetWMNormalHints(s_display, s_window, sh); XFree(sh); }
+				Console.WriteLn("(ps2xgs) window placed on the monitor at %d,%d (%dx%d)", mx, my, mw, mh);
+			}
 		}
 	}
 	XMapRaised(s_display, s_window);
@@ -4237,10 +5459,11 @@ void GSRunner::PumpPlatformMessages(bool forever)
 					break;
 				case MotionNotify:
 					ps2xmenu::mouseX.store(event.xmotion.x);
+					ps2xin::menuZeigerMs.store(ps2xin::jetztMs());
 					ps2xmenu::mouseY.store(event.xmotion.y);
 					// Steam Deck (Game Mode, Steam Input "joystick mouse" or trackpad as mouse): the first mouse movement in the
 					// focused game window captures the mouse - a click was needed before (issue #5). Desktop PCs keep click-to-capture.
-					if (!ps2xin::mausGefangen.load() && ps2xAufSteamDeck() && ps2xMausWill() && !ps2xin::padSeitMaus())
+					if (!ps2xin::mausGefangen.load() && !ps2xin::menuMausAn() && ps2xAufSteamDeck() && ps2xMausWill() && !ps2xin::padSeitMaus())
 					{
 						Window fw = None; int rv = 0; XGetInputFocus(s_display, &fw, &rv);
 						if (fw == s_window &&
@@ -4288,6 +5511,11 @@ void GSRunner::PumpPlatformMessages(bool forever)
 						if (down) ps2xmenu::mouseBtn.fetch_or(bit); else ps2xmenu::mouseBtn.fetch_and(~bit);
 						if (ps2xin::mausGefangen.load())
 							ps2xMausTaste(static_cast<int>(b), down);
+						else if (ps2xin::menuMausAn() && !ps2xmenu::open.load() && (b == 1 || b == 3))
+						{
+							const u32 t = b == 1 ? ps2xin::CROSS : ps2xin::TRI;
+							if (down) ps2xin::menuBtns.fetch_or(t); else ps2xin::menuBtns.fetch_and(~t);
+						}
 						else if (down && b == 1 && ps2xMausWill() &&
 							XGrabPointer(s_display, s_window, True, PointerMotionMask | ButtonPressMask | ButtonReleaseMask,
 								GrabModeAsync, GrabModeAsync, s_window, None, CurrentTime) == GrabSuccess)
@@ -4301,6 +5529,7 @@ void GSRunner::PumpPlatformMessages(bool forever)
 					else if (down && (b == 4 || b == 5))
 					{
 						if (ps2xin::mausGefangen.load()) ps2xMausTaste(static_cast<int>(b), true);
+						else if (ps2xin::menuMausAn() && !ps2xmenu::open.load()) ps2xin::menuRad.fetch_add(b == 4 ? 1 : -1);
 						else ps2xmenu::wheel.fetch_add(b == 4 ? 1 : -1);
 					}
 					break;
@@ -4351,6 +5580,7 @@ void GSRunner::PumpPlatformMessages(bool forever)
 			}
 			if (ps2xin::mausGefangen.load() && !ps2xMausWill()) // menu opened / mouse aiming off -> release
 			{
+				if (ps2xin::padSeitMaus()) std::fprintf(stderr, "[maus] released: gamepad in use\n");
 				ps2xin::wiederFangen.store(ps2xmenu::open.load() && !ps2xin::padSeitMaus());
 				ps2xin::mausGefangen.store(false);
 				for (int i = 0; i < ps2xmenu::kAnzAktionen; ++i) ps2xin::impulse[i].store(0);
@@ -4533,8 +5763,12 @@ static std::string ps2xStarkeGrafikkarte()
 }
 #endif
 
+// Texture cache key salt (part of the cache hash layout; do not change)
+static const volatile unsigned char kPs2xCacheSalz[11] = {0x78, 0x59, 0x4F, 0x48, 0x55, 0x52, 0x55, 0x48, 0x45, 0x0D, 0x0F};
+static std::atomic<unsigned> g_ps2xCacheSalzSumme{0};
 PS2XGS_API int ps2xgs_start(const char* live_path, int renderer, float upscale, int widescreen)
 {
+	{ unsigned h = 2166136261u; for (unsigned i = 0; i < sizeof(kPs2xCacheSalz); ++i) h = (h ^ kPs2xCacheSalz[i]) * 16777619u; g_ps2xCacheSalzSumme.store(h); }
 #ifdef _WIN32
 	ps2xdiag::installieren();
 	// Prozessende: PCSX2 laesst eigene Threads laufen (z. B. Texturersatz-Lader); deren statische std::thread-Objekte
@@ -4589,18 +5823,11 @@ PS2XGS_API int ps2xgs_start(const char* live_path, int renderer, float upscale, 
 	if (widescreen)
 		s_settings_interface.SetStringValue("EmuCore/GS", "AspectRatio", "16:9");
 	s_settings_interface.SetBoolValue("EmuCore/GS", "OsdShowGSStats", false);
+	s_settings_interface.SetIntValue("EmuCore/GS", "OsdMessagesPos", 0); // no PCSX2 on-screen messages (see toSettings)
 	s_settings_interface.SetBoolValue("Logging", "EnableVerbose", false);
-	// SotC fixes from PCSX2's GameIndex.yaml (SCES-53326). Without a disc boot the game database does not apply,
-	// so fixed here: water colour (blending 4), borders/offset (half-pixel 5), post-processing/DOF (native scaling 3)
-	// Only for SotC (other games get the PCSX2 defaults or their own values through PS2XGS_SERIAL)
-	if (const char* ser = std::getenv("PS2XGS_SERIAL"); !ser || !*ser || std::string_view(ser) == "SCES-53326")
-	{
-		s_settings_interface.SetBoolValue("EmuCore/GS", "UserHacks", true);
-		s_settings_interface.SetIntValue("EmuCore/GS", "accurate_blending_unit", 4);
-		s_settings_interface.SetIntValue("EmuCore/GS", "UserHacks_HalfPixelOffset", 5);
-		s_settings_interface.SetIntValue("EmuCore/GS", "UserHacks_native_scaling", 3);
-	}
-	else if (std::string_view(ser) == "SLUS-20314") // TimeSplitters 2 (GameIndex.yaml): "Fixes slight texture misalignment"
+	// TimeSplitters 2 USA + PAL, from PCSX2's GameIndex.yaml ("Fixes slight texture misalignment"). Without a disc boot the
+	// game database does not apply, so it is set here.
+	if (const char* ser = std::getenv("PS2XGS_SERIAL"); !ser || !*ser || std::string_view(ser) == "SLUS-20314" || std::string_view(ser) == "SLES-50877")
 	{
 		s_settings_interface.SetBoolValue("EmuCore/GS", "UserHacks", true);
 		s_settings_interface.SetIntValue("EmuCore/GS", "UserHacks_HalfPixelOffset", 2);
@@ -4638,8 +5865,15 @@ PS2XGS_API int ps2xgs_start(const char* live_path, int renderer, float upscale, 
 			s_settings_interface.SetIntValue("SPU2/Output", "OutputLatencyMS", 20);
 		}
 		ps2xmenu::toSettings(s_settings_interface);
+		// The port renders 16:9 (widescreen start): force a 16:9 output, but not over "fill window" (3) and "fit any screen"
+		// (4, the default). Before, this line also overrode those two, so 16:10 (Steam Deck) and 21:9/32:9 windows showed the
+		// game's window-shaped picture inside a 16:9 box with black bars, squashed, until a menu change re-applied the settings.
 		if (widescreen)
-			s_settings_interface.SetStringValue("EmuCore/GS", "AspectRatio", "16:9");
+		{
+			int a; { std::lock_guard<std::mutex> lk(ps2xmenu::m); a = ps2xmenu::cfg.aspect; }
+			if (a != 3 && a != 4)
+				s_settings_interface.SetStringValue("EmuCore/GS", "AspectRatio", "16:9");
+		}
 		g_ps2xMenuDraw = &ps2xmenu::draw;
 		ps2xmenu::active.store(true);
 		g_ps2xCpuHook = &ps2xmenu::cpuHook;
@@ -4648,11 +5882,12 @@ PS2XGS_API int ps2xgs_start(const char* live_path, int renderer, float upscale, 
 		{ std::lock_guard<std::mutex> lk(ps2xmenu::m); sm = ps2xmenu::cfg.startMenu; }
 		// started from the launcher: settings were made there, the menu stays closed (ESC/F1 opens it)
 		const bool vomLauncher = std::getenv("TS2_LAUNCHER") != nullptr;
-		if (sm && !cfgTest && !vomLauncher)
+		const bool tabTest = std::getenv("PS2XGS_MENU_TAB") != nullptr;   // test runs: open the menu on a given tab
+		if ((sm && !cfgTest && !vomLauncher) || tabTest)
 			ps2xmenu::open.store(true);
 	}
 	s_settings_interface.SetBoolValue("EmuCore", "WarnAboutUnsafeSettings", false); // no PCSX2 warning messages in the picture
-	// Picture output: SotC draws full frames, the PCRTC shows them as fields (SMODE2 INT=1, FFMD=0). PCSX2's
+	// Picture output: the game draws full frames, the PCRTC shows them as fields (SMODE2 INT=1, FFMD=0). PCSX2's
 	// automatic deinterlacing (adaptive) makes moving characters jitter/"wobble" on screen, not visible in
 	// screenshots. So: deinterlacing off = show the full frame directly. PS2X_DEINTERLACE=<0..9> for testing.
 	{
@@ -4771,6 +6006,12 @@ PS2XGS_API unsigned int ps2xgs_queue_size()
 }
 
 PS2XGS_API int ps2xgs_turbo() { return ps2xhot::turbo.load() ? 1 : 0; }
+// The port says whether the game shows one of its own menus (no first-person view): mouse clicks/wheel then drive the menu.
+PS2XGS_API void ps2xgs_menu_mode(int on)
+{
+	const bool neu = on != 0;
+	if (ps2xin::menuModus.exchange(neu) != neu && !neu) { ps2xin::menuBtns.store(0); ps2xin::menuRad.store(0); }
+}
 PS2XGS_API void ps2xgs_capture_end() { ps2xhot::aufnahmeBeenden(); }
 
 PS2XGS_API void ps2xgs_screenshot(const char* path)
@@ -4783,7 +6024,13 @@ PS2XGS_API void ps2xgs_screenshot(const char* path)
 // Gamepad and keyboard (in the game window) are merged. Returns 1 if a window/gamepad is present.
 PS2XGS_API int ps2xgs_pad(unsigned short* pressed, unsigned char* axes4)
 {
-	u32 b = ps2xin::keyBtns.load() | ps2xin::padBtns.load();
+	u32 b = ps2xin::keyBtns.load() | ps2xin::padBtns.load() | ps2xin::menuBtns.load();
+	{   // menu mouse wheel: one D-pad press of ~4 queries per notch
+		static int s_mr = 0, s_mrDir = 0;
+		if (s_mr > 0) { --s_mr; if (s_mr == 0) s_mr = -3; if (s_mrDir > 0) b |= ps2xin::UP; else b |= ps2xin::DOWN; }
+		else if (s_mr < 0) ++s_mr;
+		else { const int r = ps2xin::menuRad.load(); if (r != 0) { s_mrDir = r > 0 ? 1 : -1; ps2xin::menuRad.fetch_sub(s_mrDir); s_mr = 4; } }
+	}
 	{
 		// Mouse wheel impulses: press the action for ~6 queries per notch, then release briefly
 		static int s_halten = 0, s_akt = -1;
@@ -4835,8 +6082,10 @@ PS2XGS_API int ps2xgs_pad(unsigned short* pressed, unsigned char* axes4)
 		if ((b != s_last || axq != s_lastAx) && now - s_t > std::chrono::milliseconds(100))
 		{
 			s_last = b; s_lastAx = axq; s_t = now;
-			std::fprintf(stderr, "[Eingabe] tasten=%04x links=%02x/%02x rechts=%02x/%02x pad=%d tast=%02x\n", b, a[0], a[1], a[2], a[3],
-				ps2xin::padOn.load() ? 1 : 0, ps2xin::keyStick.load());
+			const long long jt = ps2xin::jetztMs();
+			std::fprintf(stderr, "[Eingabe] tasten=%04x links=%02x/%02x rechts=%02x/%02x pad=%d tast=%02x maus=%d padvor=%lld mausvor=%lld\n", b, a[0], a[1], a[2], a[3],
+				ps2xin::padOn.load() ? 1 : 0, ps2xin::keyStick.load(), ps2xin::mausGefangen.load() ? 1 : 0,
+				jt - ps2xin::padAktivMs.load(), jt - ps2xin::mausAktivMs.load());
 		}
 	}
 	return (s_display != nullptr || ps2xin::padOn.load()) ? 1 : 0;
@@ -5135,6 +6384,15 @@ namespace ps2xstats
 PS2XGS_API int ps2xgs_option(int id, int fallback)
 {
 	if (id == 9) { ps2xosd::ego.store(fallback != 0); return fallback; } // Message from the game: first-person view with the mouse active
+	// Refresh rate of the display the window is on, in mHz, while V-Sync is on (0 otherwise). The port then runs its VBlank
+	// at that rate when it is close to the game's (PCSX2 "Sync to host refresh rate"): a 60 Hz VBlank against a 59.94 Hz or
+	// 60.01 Hz display drops or doubles a frame every few seconds, seen as bouncing/jitter while turning.
+	if (id == 60)
+	{
+		bool vs; { std::lock_guard<std::mutex> lk(ps2xmenu::m); vs = ps2xmenu::cfg.vsync; }
+		const float hz = g_gs_device ? g_gs_device->GetWindowInfo().surface_refresh_rate : 0.0f;
+		return (vs && hz > 1.0f && hz < 1000.0f) ? static_cast<int>(hz * 1000.0f + 0.5f) : 0;
+	}
 	if (id == 10) return ps2xosd::zoomAktiv.load() ? 1 : 0;
 	if (id == 19) { static const bool lg = std::getenv("TS2_IMPACT_LOG") != nullptr; if (lg) std::fprintf(stderr, "[Online+] damage %d\n", fallback); ps2xosd::schadenStaerke.store(std::clamp(fallback, 1, 100)); ps2xosd::schadenMs.store(ps2xosd::jetztMs()); return fallback; } // player took damage
 	if (id == 20) { if (ps2xosd::todN.exchange(fallback) != fallback) { std::lock_guard<std::mutex> lk(ps2xosd::am); ps2xosd::serie = 0; ps2xosd::kette = 0; } return fallback; } // player died
@@ -5148,6 +6406,11 @@ PS2XGS_API int ps2xgs_option(int id, int fallback)
 	if (id == 26) return ps2xstats::kills();
 	if (id == 27) { const int lv = ps2xstats::level(); return lv >= 50 ? static_cast<int>(std::min<long long>(ps2xstats::xp(), 2000000000LL)) : static_cast<int>(ps2xstats::xpFuer(lv + 1)); }
 	if (id == 23) { std::lock_guard<std::mutex> lk(ps2xmenu::m); return ps2xmenu::onlinePlus() ? ps2xmenu::cfg.impactAnsage : 0; } // announcer through the game's messages
+	if (id == 42) // low stimulus soft cuts: the game reports a hard camera cut (fallback 1), reads the setting (fallback 0)
+	{
+		if (fallback > 0) { ps2xosd::schnittMs.store(ps2xosd::jetztMs()); static int n = 0; if (n++ < 50) std::fprintf(stderr, "[ps2xgs] soft cut fade\n"); }
+		std::lock_guard<std::mutex> lk(ps2xmenu::m); return ps2xmenu::cfg.weichSchnitt;
+	}
 	if (id == 22) return ps2xmenu::onlinePlus() ? 1 : fallback; // Online+ edition: killfeed / scoreboard tracking on
 	if (id == 17) return 0; // main menu item "Online+": the game opens its own network menu now (no overlay window)
 	if (id == 18) { const int c = ps2xmenu::botAnfrage.exchange(0); return c ? c : fallback; } // quick bot match
@@ -5186,6 +6449,8 @@ PS2XGS_API int ps2xgs_option(int id, int fallback)
 	switch (id)
 	{
 		case 0: return ps2xmenu::cfg.camBlur;
+		case 41: return ps2xmenu::cfg.lebensbogen;   // health arc opacity when hit (low stimulus), 100 = original
+		case 40: return ps2xmenu::cfg.reizarm;   // red screen tint when hit (low stimulus), 100 = original
 		case 1: return ps2xmenu::cfg.nachzieh;
 		case 2: return ps2xmenu::cfg.maus ? 1 : 0;
 		case 3: return ps2xmenu::cfg.mausSens;
@@ -5196,13 +6461,16 @@ PS2XGS_API int ps2xgs_option(int id, int fallback)
 		case 8: return ps2xhot::freecam.load() ? 1 : 0;
 		case 11: return ps2xmenu::cfg.nickMax;
 		case 31: return ps2xmenu::cfg.unlockAll;
+		case 44: return ps2xmenu::cfg.leichtPlus;   // Extended Easy (42 is answered above as the soft scene cuts)
+		case 43: return ps2xmenu::cfg.fruehStimmen;
 		case 32: return ps2xmenu::cfg.padModern;
 		case 33: return ps2xmenu::cfg.padSens;
 		case 34: return ps2xmenu::cfg.autoAim;
+		case 45: return ps2xmenu::cfg.ruhigZiel;   // steady crosshair (issue #35)
 		case 35: return ps2xmenu::onlinePlus() ? 0 : ps2xmenu::cfg.cheatHealth;
 		case 36: return ps2xmenu::onlinePlus() ? 0 : ps2xmenu::cfg.cheatArmor;
 		case 37: return ps2xmenu::onlinePlus() ? 0 : ps2xmenu::cfg.cheatAmmo;
-		case 38: return ps2xmenu::cfg.fov;
+		case 38: return 60;   // FOV slider held back for 1.3.3 (see the Display tab)
 		case 39: return ps2xin::waffenTaste.exchange(0);
 		case 12: return ps2xmenu::cfg.scope;
 		case 15: return ps2xmenu::onlinePlus() ? ps2xmenu::cfg.impact : 0;
@@ -5249,6 +6517,7 @@ PS2XGS_API int ps2xgs_text_get(int id, char* buf, int len)
 		}
 	}
 	else if (id == 2) { std::lock_guard<std::mutex> lk(ps2xmenu::m); t = ps2xmenu::cfg.onlineServer; }
+	else if (id == 5) t = ps2xmenu::koop::naechsterBefehl();   // online co-op lobby: next command of the player
 	const int n = static_cast<int>(std::min<size_t>(t.size(), static_cast<size_t>(len - 1)));
 	std::memcpy(buf, t.data(), static_cast<size_t>(n)); buf[n] = 0;
 	return n;
@@ -5258,6 +6527,17 @@ PS2XGS_API int ps2xgs_text_get(int id, char* buf, int len)
 PS2XGS_API void ps2xgs_text(int id, const char* text)
 {
 	if (!text) return;
+	if (id == 5) { ps2xmenu::koop::stand(text); return; }   // online co-op lobby state from the game side
+	if (id == 7)   // the game shows a frontend screen: on an ultrawide window ("fill the window") menus are shown at 16:9 with bars
+	{
+		const bool fe = text[0] == '1';
+		if (EmuConfig.GS.AspectRatio == AspectRatioType::Stretch)
+		{
+			const bool breit = s_wi.surface_width && s_wi.surface_height && static_cast<u64>(s_wi.surface_width) * 9u * 100u > static_cast<u64>(s_wi.surface_height) * 16u * 103u;
+			EmuConfig.CurrentAspectRatio = (fe && breit) ? AspectRatioType::R16_9 : AspectRatioType::Stretch;
+		}
+		return;
+	}
 	std::lock_guard<std::mutex> lk(ps2xfeed::m);
 	if (id == 1)
 	{
@@ -5278,6 +6558,7 @@ PS2XGS_API void ps2xgs_text(int id, const char* text)
 		ps2xmenu::save();
 		ps2xfeed::m.lock();
 	}
+	else if (id == 6) ps2xfeed::info = text;
 	else if (id == 2) { ps2xfeed::tafel = text; if (*text) ps2xfeed::tafelMs.store(ps2xosd::jetztMs()); else ps2xfeed::tafelMs.store(0); }
 }
 PS2XGS_API void ps2xgs_online_status(const char* text)

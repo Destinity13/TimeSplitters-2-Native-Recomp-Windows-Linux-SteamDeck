@@ -321,15 +321,12 @@ static void ensureOsdConfigInitialized()
     uint32_t japLanguage = 1; // non-japanese
     uint32_t ps1drvConfig = 0;
     uint32_t version = 1;  // OSD2
-    // Systemsprache wie die PS2-Konsoleneinstellung: PS2X_LANGUAGE (0-7) oder aus LANG (de -> Deutsch)
+    // System language like the PS2 console setting. TS2 (USA and PAL) always starts in English, whatever the
+    // desktop language is: one port, one look. PS2X_LANGUAGE (0-7: ja, en, fr, es, de, it, nl, pt) picks another one
+    // (PAL has en, fr, de, es, it on the disc; USA is English only).
     uint32_t language = 1; // English
     if (const char *l = std::getenv("PS2X_LANGUAGE"); l && *l)
         language = static_cast<uint32_t>(std::atoi(l)) & 7u;
-    else if (const char *lang = std::getenv("LANG"); lang && lang[0] && lang[1])
-    {
-        const std::string c(lang, 2);
-        language = c == "ja" ? 0u : c == "fr" ? 2u : c == "es" ? 3u : c == "de" ? 4u : c == "it" ? 5u : c == "nl" ? 6u : c == "pt" ? 7u : 1u;
-    }
     g_osd_config_raw = packOsdConfig(spdifMode, screenType, videoOutput, japLanguage, ps1drvConfig, version, language, tz);
     g_osd_config2_raw = packOsdConfig2(0, 0, 0, 0, version, language);
     g_osd_config_initialized = true;

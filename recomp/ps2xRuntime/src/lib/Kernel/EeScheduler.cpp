@@ -5,6 +5,7 @@
 #include <atomic>
 std::atomic<uint64_t> g_eeThrowCount[8];
 #include <cstdio>
+#include <thread>
 #include "runtime/ee_scheduler.h"
 
 #include "ps2_log.h"
@@ -20,6 +21,8 @@ uint32_t ps2xEeCallCycles() noexcept;
 R5900Context *g_ps2xCurCtx = nullptr;
 std::atomic<uint32_t> g_ps2xVblankUs{0};
 std::atomic<uint32_t> g_ps2xHblankHz{15734}; // NTSC default, SetGsCrt sets PAL to 15625
+bool ps2xGsBridgeTurbo();   // gs_frontend.cpp (F10 turbo, TS2_JUMP fast-forward)
+
 namespace
 {
     constexpr int KE_OK = 0;
@@ -56,6 +59,12 @@ namespace
         return dyn ? dyn : us;
     }
 #define kVBlankPeriod std::chrono::microseconds(vblankPeriodUs())
+    // turbo (F10, PS2X_NO_PACING, fast-forward of a TS2_JUMP replay): no waiting for the host clock at all
+    inline bool ps2xNoPacingNow()
+    {
+        static const bool env = [] { const char *e = std::getenv("PS2X_NO_PACING"); return e && *e && *e != '0'; }();
+        return env || ps2xGsBridgeTurbo();
+    }
     constexpr auto kVBlankDuration = std::chrono::microseconds(500);
     constexpr uint64_t kAlarmTickMicroseconds = 64u;
     constexpr uint32_t kDebugPublishDispatchInterval = 4096u;
@@ -155,6 +164,7 @@ void EeScheduler::reset(uint8_t *rdram, const R5900Context &mainContext)
     m_gsVSyncCallbackGp = 0;
     m_gsVSyncCallbackSp = 0;
     m_runtime.memory().gs().vsyncTick.store(0u, std::memory_order_release);
+    { extern std::atomic<uint64_t> *g_ps2xFenceCsr; g_ps2xFenceCsr = &m_runtime.memory().gs().csr; }   // netplay (ps2_memory.cpp)
     m_runtime.memory().resetEeTimers();
 
     GuestThread main{};
@@ -1983,21 +1993,36 @@ void EeScheduler::processDueDeadlines()
                 return;
             }
 
-            static const bool noPacingEnv = std::getenv("PS2X_NO_PACING") != nullptr;
-            extern bool ps2xGsBridgeTurbo();
-            const bool noPacing = noPacingEnv || ps2xGsBridgeTurbo();   // F10 = Turbo
+            const bool noPacing = ps2xNoPacingNow();   // F10 = Turbo
             if (noPacing)
                 pacingDeadline = now;
 
             if (now < pacingDeadline)
             {
-                m_eventCv.wait_until(lock, pacingDeadline, [this]()
-                                     { return !m_events.empty() ||
-                                              m_stopRequested.load(std::memory_order_acquire); });
+                // As PCSX2's frame limiter: sleep off all but the last millisecond, then spin to the exact deadline (sleeps
+                // overshoot by up to a millisecond even with timeBeginPeriod(1); uneven frame spacing = judder while turning).
+                // PS2X_TAKT_SPIN=0 = sleep the whole way as before.
+                static const bool spin = [] { const char *e = std::getenv("PS2X_TAKT_SPIN"); return !(e && *e == '0'); }();
+                const auto schlafBis = spin ? pacingDeadline - std::chrono::milliseconds(1) : pacingDeadline;
+                if (now < schlafBis)
+                    m_eventCv.wait_until(lock, schlafBis, [this]()
+                                         { return !m_events.empty() ||
+                                                  m_stopRequested.load(std::memory_order_acquire); });
                 if (!m_events.empty() || m_stopRequested.load(std::memory_order_acquire))
                 {
                     updateNextDeadline();
                     return;
+                }
+                if (spin)
+                {
+                    lock.unlock();
+                    while (std::chrono::steady_clock::now() < pacingDeadline && !m_stopRequested.load(std::memory_order_acquire)) {}
+                    lock.lock();
+                    if (!m_events.empty() || m_stopRequested.load(std::memory_order_acquire))
+                    {
+                        updateNextDeadline();
+                        return;
+                    }
                 }
             }
 
@@ -2038,13 +2063,50 @@ void EeScheduler::processDueDeadlines()
         {
             if (scheduled.event.type == EeEventType::VBlankStart)
             {
-                // After a pause (menu) or a big hitch do not catch up in fast-forward: restart the pacing
+                // Catch-up limit: a late VBlank keeps its schedule only while it is at most one frame late (absorbs timer
+                // jitter, keeps the long-term rate exact). Before, up to 250 ms were caught up by running the next frames back
+                // to back: on slower PCs every hitch was followed by a burst of fast motion ("slows down and speeds up",
+                // RecompLauncher and Reddit reports). Further behind, the pacing restarts from now, like PCSX2.
+                // PS2X_AUFHOLEN_MS=n sets the limit (250 = old behaviour).
+                static const long aufholMs = [] { const char *e = std::getenv("PS2X_AUFHOLEN_MS"); return (e && *e) ? std::atol(e) : -1L; }();
+                const auto grenze = aufholMs >= 0 ? std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::milliseconds(aufholMs))
+                                                  : std::chrono::duration_cast<std::chrono::steady_clock::duration>(kVBlankPeriod);
                 auto base = scheduled.hostDeadline;
+                {   // PS2X_BREMSE="n:ms" (test runs): every n-th VBlank the host stalls ms milliseconds, like a slow PC's heavy frame
+                    static const std::pair<long, long> br = [] { long n = 0, ms = 0; const char *e = std::getenv("PS2X_BREMSE");
+                        if (e && std::sscanf(e, "%ld:%ld", &n, &ms) == 2 && n > 0 && ms > 0) return std::make_pair(n, ms); return std::make_pair(0L, 0L); }();
+                    if (br.first > 0 && (m_vsyncTick % static_cast<uint64_t>(br.first)) == 0u) std::this_thread::sleep_for(std::chrono::milliseconds(br.second));
+                }
                 const auto nowHost = std::chrono::steady_clock::now();
-                if (m_pacingRebase || nowHost - base > std::chrono::milliseconds(250))
+                {   // PS2X_TAKTLOG=1: spacing of the VBlanks on the host clock, a histogram every 600 frames (pacing research)
+                    static const bool taktLog = [] { const char *e = std::getenv("PS2X_TAKTLOG"); return e && *e == '1'; }();
+                    if (taktLog)
+                    {
+                        static auto vor = nowHost; static uint32_t h[5] = {}, n = 0, aufgeholt = 0;
+                        const double ms = std::chrono::duration<double, std::milli>(nowHost - vor).count(); vor = nowHost;
+                        ++h[ms < 8.0 ? 0 : ms < 14.0 ? 1 : ms < 20.0 ? 2 : ms < 34.0 ? 3 : 4];
+                        if (nowHost - base > std::chrono::milliseconds(2)) ++aufgeholt;
+                        if (++n == 600) { std::fprintf(stderr, "[takt] vblank %llu: <8ms %u  8-14 %u  14-20 %u  20-34 %u  >34 %u  late %u\n",
+                                                        (unsigned long long)m_vsyncTick, h[0], h[1], h[2], h[3], h[4], aufgeholt);
+                                          n = 0; aufgeholt = 0; for (auto &x : h) x = 0; }
+                    }
+                }
+                // As PCSX2's frame limiter (VMManager::Internal::Throttle, "prevents fast forward zoomies"): a VBlank that is
+                // a whole frame or more late moves the schedule on by whole frames, so the pacing keeps its grid and no frames
+                // are rushed out to catch up. Less than a frame late: stays on schedule. PS2X_AUFHOLEN_MS=250 = old behaviour.
+                if (m_pacingRebase || ps2xNoPacingNow())
                 {
                     base = nowHost;
                     m_pacingRebase = false;
+                }
+                else if (aufholMs >= 0)
+                {
+                    if (nowHost - base > grenze) base = nowHost;
+                }
+                else if (nowHost - base >= grenze)
+                {
+                    const auto periode = grenze;
+                    base += ((nowHost - base) / periode) * periode;
                 }
                 scheduleEvent(scheduled.deadlineCycle + kVBlankDurationCycles,
                               base + kVBlankDuration,
@@ -2058,6 +2120,7 @@ void EeScheduler::processDueDeadlines()
     }
 }
 
+void (*g_ps2xVblankHookEe)(uint64_t) = nullptr;   // set by the game override (deterministic mode / netplay)
 void ps2xFlushLazyVif1Chain(PS2Memory &memory);
 
 void EeScheduler::processEvent(const EeEvent &event)
@@ -2071,6 +2134,8 @@ void EeScheduler::processEvent(const EeEvent &event)
         ps2xFlushLazyVif1Chain(m_runtime.memory());
         ++m_vsyncTick;
         m_runtime.memory().gs().vsyncTick.store(m_vsyncTick, std::memory_order_release);
+        { extern std::atomic<uint64_t> g_ps2xDetVsync; g_ps2xDetVsync.store(m_vsyncTick, std::memory_order_release); }   // netplay clock (System.cpp)
+        { extern void (*g_ps2xVblankHookEe)(uint64_t); if (g_ps2xVblankHookEe) g_ps2xVblankHookEe(m_vsyncTick); }   // per-VBlank work of the game override on the EE thread (netplay)
         if ((m_vsyncTick & 1u) != 0u)
         {
             m_runtime.memory().gs().csr.fetch_or(0x2000ull, std::memory_order_acq_rel);
@@ -2106,7 +2171,9 @@ void EeScheduler::processEvent(const EeEvent &event)
         {
             // Game menu open: pause the game (sound, logic, graphics) until it is closed
             extern bool ps2xGsBridgeMenuOpen();
-            if (ps2xGsBridgeMenuOpen())
+            // online co-op (TS2_NETPLAY): the other PC keeps playing, so the menu must not stop this one (lockstep)
+            static const bool s_netplay = [] { const char *e = std::getenv("TS2_NETPLAY"); return e && *e; }();
+            if (!s_netplay && ps2xGsBridgeMenuOpen())
             {
                 while (ps2xGsBridgeMenuOpen() && !m_stopRequested.load(std::memory_order_acquire))
                     std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -2245,8 +2312,24 @@ void EeScheduler::writeGuestU32(uint32_t address, uint32_t value)
     std::memcpy(m_rdram + physical, &value, sizeof(value));
 }
 
+extern void (*g_ps2xVu1Sync)();
+extern std::atomic<bool> g_ps2xVu1Pending;
+bool ps2xDeterministisch();   // Syscalls/System.cpp (netplay)
 void EeScheduler::waitForEvent()
 {
+    // Netplay (PS2X_DETERMINISTIC=1): before the EE idles, the VU1 worker finishes everything it was given. Its GS SIGNAL /
+    // FINISH then count as raised at this exact point of the EE's work instead of whenever the worker thread got there,
+    // which depended on the speed of the PC (j1789: one game frame more on a slow PC). Then they are handled first.
+    if (ps2xDeterministisch())
+    {
+        if (g_ps2xVu1Sync && g_ps2xVu1Pending.load(std::memory_order_acquire)) g_ps2xVu1Sync();
+        { extern void ps2xDetPublishCsr(std::atomic<uint64_t> &csr); ps2xDetPublishCsr(m_runtime.memory().gs().csr); }
+        std::lock_guard lk(m_eventMutex);
+        if (!m_events.empty()) return;
+        const auto &gs = m_runtime.memory().gs();
+        const uint64_t active = (gs.csr.load(std::memory_order_acquire) & 0xFull) & ~((gs.imr >> 8) & 0xFull);
+        if ((active & ~m_gsIrqReported) != 0u) return;   // a GS interrupt became due: let processPendingEvents raise it
+    }
     std::unique_lock lock(m_eventMutex);
     if (!m_events.empty() || m_stopRequested.load(std::memory_order_acquire))
     {
@@ -2287,6 +2370,7 @@ void EeScheduler::waitForEvent()
         }
     }
 
+    if (ps2xNoPacingNow()) hostDeadline = std::chrono::steady_clock::now();   // turbo: skip idle time instead of sleeping
     const bool signaled = m_eventCv.wait_until(lock, hostDeadline, [this]()
                                                { return !m_events.empty() ||
                                                         m_stopRequested.load(std::memory_order_acquire); });

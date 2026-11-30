@@ -404,14 +404,12 @@ namespace ps2recomp
         case OPCODE_BNE:
         case OPCODE_BNEL:
             return fmt::format("GPR_U64(ctx, {}) != GPR_U64(ctx, {})", rsReg, rtReg);
-        // R5900 = 64-Bit-MIPS: blez/bgtz/bltz/bgez pruefen das Vorzeichen des GANZEN Registers (Bit 63). Mit nur 32 Bit
-        // entschied z. B. die Softfloat-Subtraktion (64-Bit-Mantissen) falsch: 1.5 - 2.25 = 15.25, printf("%f") lieferte Unsinn.
         case OPCODE_BLEZ:
         case OPCODE_BLEZL:
-            return fmt::format("GPR_S64(ctx, {}) <= 0", rsReg);
+            return fmt::format("GPR_S32(ctx, {}) <= 0", rsReg);
         case OPCODE_BGTZ:
         case OPCODE_BGTZL:
-            return fmt::format("GPR_S64(ctx, {}) > 0", rsReg);
+            return fmt::format("GPR_S32(ctx, {}) > 0", rsReg);
         case OPCODE_REGIMM:
             switch (m_branchInst.rt)
             {
@@ -419,12 +417,12 @@ namespace ps2recomp
             case REGIMM_BLTZL:
             case REGIMM_BLTZAL:
             case REGIMM_BLTZALL:
-                return fmt::format("GPR_S64(ctx, {}) < 0", rsReg);
+                return fmt::format("GPR_S32(ctx, {}) < 0", rsReg);
             case REGIMM_BGEZ:
             case REGIMM_BGEZL:
             case REGIMM_BGEZAL:
             case REGIMM_BGEZALL:
-                return fmt::format("GPR_S64(ctx, {}) >= 0", rsReg);
+                return fmt::format("GPR_S32(ctx, {}) >= 0", rsReg);
             default:
                 return "false";
             }

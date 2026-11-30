@@ -1051,8 +1051,20 @@ namespace ps2_syscalls
 // COP0 Count (EE clock 294.912 MHz) for MFC0 Count in the translated code (cop0_translator.cpp). Previously frozen at 0:
 // games that measure time with it stood still (TS2: network clock -> packets were never sent).
 #include <chrono>
+// Netplay (lockstep, PS2X_DETERMINISTIC=1): the clock must not depend on the host. Count then runs on the game's own
+// VBlank clock (294.912 MHz / 59.94 Hz per frame) plus a fixed step per read within a frame, so two PCs of any speed
+// read exactly the same values at the same point of the game.
+std::atomic<uint64_t> g_ps2xDetVsync{0};
+bool ps2xDeterministisch() { static const bool an = [] { const char *e = std::getenv("PS2X_DETERMINISTIC"); return e && *e == '1'; }(); return an; }
 uint32_t ps2xCop0Count()
 {
+    if (ps2xDeterministisch())
+    {
+        static thread_local uint64_t s_bild = ~0ull, s_n = 0;
+        const uint64_t v = g_ps2xDetVsync.load(std::memory_order_acquire);
+        if (v != s_bild) { s_bild = v; s_n = 0; }
+        return static_cast<uint32_t>(v * 4920000ull + (++s_n) * 1024ull);
+    }
     static const auto start = std::chrono::steady_clock::now();
     // PS2X_COUNT_KHZ: clock in kHz for testing (default 294912 = EE clock)
     static const uint64_t khz = [] { const char *e = std::getenv("PS2X_COUNT_KHZ"); return e && *e ? std::strtoull(e, nullptr, 10) : 294912ull; }();

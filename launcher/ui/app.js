@@ -18,16 +18,17 @@ const L = {
     "q.lb": "Kino-Balken", "q.lb.s": "Balken in Zwischensequenzen",
     "q.fps": "FPS-Anzeige", "q.fps.s": "Bildrate oben rechts",
     "mini.none": "Keine Server erreichbar", "mini.all": "Alle Server anzeigen",
-    "on.title": "Online", "on.sub": "Server suchen, Favoriten merken, beitreten. Das Spiel verbindet sich automatisch mit dem gewählten Server.",
+    "on.title": "Online", "on.sub": "Gateway wählen, Spiel aussuchen, losspielen. Der offizielle EU-Gateway ist schon drin, jeder kann auch ein eigenes Gateway hosten.",
     "on.search": "Server suchen …", "on.f.free": "Freie Plätze", "on.f.open": "Ohne Passwort", "on.f.fav": "Favoriten", "on.refresh": "Aktualisieren",
-    "on.c.name": "Server", "on.c.players": "Spieler", "on.c.ping": "Ping",
-    "on.direct": "Direkte Adresse (host oder host:port)", "on.add": "Hinzufügen",
+    "on.c.name": "Gateway", "on.c.players": "Spieler", "on.c.ping": "Ping",
+    "on.direct": "Direkte Adresse (host oder host:port)", "on.add": "Hinzufügen", "on.official": "OFFIZIELL", "on.online": "online", "on.game": "Spiel", "on.games": "Spiele", "on.gateway": "Gateway", "on.gamesHere": "Spiele auf diesem Gateway",
+    "on.noGames": "Gerade kein Spiel offen. Erstell im Spiel eins: Online+ → Server Browser → Create Game.", "on.playOnline": "Online spielen", "on.playNote": "Das Spiel öffnet nach deinem Profil direkt den Server Browser. Join-Knöpfe treten dem Spiel sofort bei.",
     "on.you": "Dein Spielername", "on.name": "Name (max. 15 Zeichen)", "on.nameNote": "So sehen dich die anderen in der Lobby.",
     "on.pick": "Wähle links einen Server aus.", "on.join": "Beitreten", "on.joinPlay": "Beitreten & Spielen",
     "on.how1": "Spiel startet und verbindet sich mit dem Server", "on.how2": "Im Spiel: Arcade → Network", "on.how3": "Join Game (Beitreten) oder Start Game (selbst hosten)",
     "on.offline": "Nicht erreichbar", "on.full": "Voll", "on.pwTitle": "Server-Passwort",
-    "on.host": "Eigenen Server hosten", "on.h.name": "Servername", "on.h.pw": "Passwort (optional)",
-    "on.h.start": "Server starten", "on.h.stop": "Server stoppen", "on.h.note": "Port 27713 TCP+UDP im Router freigeben, damit Freunde von außen beitreten können.",
+    "on.host": "Eigenes Gateway hosten", "on.h.name": "Servername", "on.h.pw": "Passwort (optional)",
+    "on.h.start": "Gateway starten", "on.h.stop": "Gateway stoppen", "on.h.note": "Port 27713 TCP+UDP im Router freigeben, damit Freunde von außen beitreten können.",
     "on.h.running": "Dein Server läuft auf Port 27713.", "on.loading": "Server werden abgefragt …", "on.empty": "Keine Server gefunden.",
     "news.title": "News", "news.sub": "Updates, Releases und Ankündigungen direkt aus dem Projekt.", "news.offline": "News konnten nicht geladen werden (offline?).",
     "news.open": "Auf GitHub ansehen", "news.update": "Update verfügbar", "news.latest": "Neueste Meldung", "upd.run": "Update wird installiert …", "upd.done": "Update auf {v} installiert. Spielstände wurden vorher gesichert.", "upd.fail": "Update fehlgeschlagen: {e} – nichts wurde verändert.",
@@ -41,7 +42,7 @@ const L = {
     "upd.what": "Der Launcher sichert zuerst deine Spielstände, lädt dann nur die geänderten Dateien, prüft jede einzelne und tauscht sie erst aus, wenn alles stimmt. Geht etwas schief, bleibt alles wie es war.",
     "set.title": "Optionen", "set.sub": "Alles, was das Spielmenü auch kann, schon vor dem Start. Änderungen gelten beim nächsten Spielstart.",
     "set.save": "Speichern", "set.reset": "Standard", "set.saved": "Gespeichert ✓", "set.unsaved": "Ungespeicherte Änderungen",
-    "tab.gfx": "Grafik", "tab.fx": "Bild", "tab.audio": "Ton & Pad", "tab.input": "Steuerung", "tab.launch": "Start & System",
+    "tab.gfx": "Grafik", "s.mkey": "Spielmenü: zusätzliche Taste neben F1", "s.mkey.s": "ESC schließt ein offenes Menü immer", "tab.cc": "Crystal Cut", "s.cc.pre": "Voreinstellungen", "s.cc.pre.s": "Ändert nur die Einstellungen, um die es geht. Alles lässt sich danach anpassen", "s.cc.p0": "Crystal Cut (alles an)", "s.cc.p1": "Original (PS2)", "s.cc.p2": "Steam Deck 60 fps", "s.cc.p3": "Leistung", "s.cc.p4": "Reizarm", "s.cc.all": "Alle wiederhergestellten Inhalte", "s.cc.all.s": "Aus dem Spiel geschnittene Inhalte, auf der Disc gefunden und zurückgeholt", "s.lp": "Erweiterter Leicht-Modus", "s.lp.s": "Volle Level auf Leicht, Normal und Schwer bleiben gleich", "s.fs": "Frühere Sprachaufnahmen", "s.fs.s": "Louie Bignose spricht mit seiner zuerst aufgenommenen Stimme", "s.mmg": "MapMaker-Gegnerspawns (0 = Original 10)", "s.prof": "Profile", "s.prof.s": "Ein Profil merkt sich alle Einstellungen. Gleiche Profile wie im Spielmenü (ESC/F1)", "s.prof.name": "Profilname", "s.prof.save": "Als Profil speichern", "s.prof.load": "Laden", "s.prof.del": "Löschen", "s.prof.none": "Noch keine Profile", "toast.prof": "Profil gespeichert", "toast.profl": "Profil geladen", "s.cc.more_arcade_maps": "Mehr Arcade-Karten", "s.cc.more_arcade_maps.s": "Chicago, Atom Smasher, NeoTokyo, Spacestation und Robot Factory in der Arcade-Kartenliste", "s.cc.planet_x_arcade": "Planet X im Arcade", "s.cc.planet_x_arcade.s": "Planet X in den Deathmatch-Modi", "s.cc.chicago_spawns": "Chicago-Spawnpunkte", "s.cc.chicago_spawns.s": "19 Spawnpunkte aus dem Story-Aufbau im Arcade", "s.cc.more_characters": "Mehr Figuren", "s.cc.more_characters.s": "25 zusätzliche Figuren, John Vattic eingeschlossen", "s.cc.restored_names": "Wiederhergestellte Namen", "s.cc.restored_names.s": "Gestrichene Figuren und Gegenstände mit richtigen Namen", "s.cc.more_modes": "Mehr Modi", "s.cc.more_modes.s": "One on One, Dam und Wild West in Flame Tag und Virus", "s.cc.thief_teams": "Thief mit Teams", "s.cc.thief_teams.s": "Thief geht mit oder ohne Teams", "s.cc.skating": "Skating-Cheat", "s.cc.skating.s": "Der gestrichene Skating-Cheat ist wieder freischaltbar", "s.cc.gothic_tileset": "Gothic-Kachelsatz", "s.cc.gothic_tileset.s": "Der gestrichene Gothic-Kachelsatz im MapMaker", "s.cc.deagle_texture": "Desert-Eagle-Textur", "s.cc.deagle_texture.s": "Fehlende Textur wird nachgeliefert, keine weiße Waffe mehr", "s.cc.story_enemies": "Gestrichene Story-Gegner", "s.cc.story_enemies.s": "Lean Molly und Ample Sally in Wild West, Marco und der Reaper Splitter in Notre Dame", "s.cc.mapmaker_story_coop": "MapMaker-Story-Koop", "s.cc.mapmaker_story_coop.s": "Jeder angeschlossene Controller spielt MapMaker-Storykarten mit (2 bis 4)", "tab.fx": "Bild", "tab.audio": "Ton & Pad", "tab.input": "Steuerung", "tab.launch": "Start & System",
     "s.res": "Interne Auflösung", "s.asp": "Bildformat", "s.filt": "Texturfilter", "s.aniso": "Anisotrop", "s.tri": "Trilinear",
     "s.vsync": "VSync", "s.vsync.s": "Kein Tearing, minimal mehr Verzögerung", "s.hdtext": "HD-Text", "s.hdtext.s": "Neu gesetzte, scharfe Textseiten",
     "s.cas": "Schärfe (CAS)", "s.cass": "Schärfe-Stärke", "s.fxaa": "FXAA", "s.fxaa.s": "Weiche Kanten (leicht unscharf)",
@@ -49,15 +50,15 @@ const L = {
     "s.vol": "Lautstärke", "s.rumble": "Vibration", "s.rumble.s": "Rumble am Controller", "s.rumblep": "Vibrationsstärke",
     "s.mouse": "Mauszielen", "s.mouse.s": "Klick ins Fenster fängt die Maus", "s.msens": "Mausempfindlichkeit", "s.minv": "Maus invertiert",
     "s.chp": "Cheat: unendlich Leben", "s.chp.s": "Nur Einzelspieler und Splitscreen. Aus in Online+ und Online-Partien", "s.car": "Cheat: unendlich Rüstung", "s.car.s": "Nur Einzelspieler und Splitscreen", "s.cam": "Cheat: unendlich Munition", "s.cam.s": "Der Vorrat sinkt beim Nachladen nicht",
-    "s.aaim": "Zielhilfe (Maus)", "s.aaim.s": "Zieht das Ziel wie auf der PS2 zu Gegnern. Aus = Schüsse gehen genau aufs Fadenkreuz",
+    "s.steady": "Ruhiges Fadenkreuz", "s.steady.s": "Kein Wackeln beim Zielen (Maus und modernes Gamepad-Zielen). Aus = wie im Original", "s.aaim": "Zielhilfe (Maus)", "s.aaim.s": "Zieht das Ziel wie auf der PS2 zu Gegnern. Aus = Schüsse gehen genau aufs Fadenkreuz",
     "s.padm": "Gamepad: modernes Zielen", "s.padm.s": "Rechter Stick dreht die Sicht, Fadenkreuz fest in der Mitte, L2 zoomt. Aus = Original-PS2-Steuerung", "s.pads": "Gamepad: Drehgeschwindigkeit", "s.unlock": "Alles freischalten", "s.unlock.s": "Level, Charaktere und Cheats offen, solange dies an ist. Eigener Fortschritt bleibt",
-    "s.mmode": "Zielmodus immer halten", "s.mmode.s": "Original-Fadenkreuz, aber langsameres Laufen", "s.zoom": "Zoom-Empfindlichkeit", "s.xhair": "Fadenkreuz (Maus)", "s.pitch": "Blick hoch/runter bis (Original 40°)", "s.scope": "Zielfernrohr", "tab.op": "Online+", "s.imp": "Treffer-Effekte (Online+)", "s.imp.s": "Aus = Spiel exakt wie auf der PS2", "s.mark": "Treffer- und Kill-Marker", "s.snd": "Treffer- und Kill-Sound", "s.kick": "Kamerastoß bei Treffern", "s.opnote": "Level, XP und Abschüsse siehst du im Spielmenü (ESC/F1) im Tab Online+.",
+    "s.mmode": "Zielmodus immer halten", "s.mmode.s": "Original-Fadenkreuz, aber langsameres Laufen", "s.zoom": "Zoom-Empfindlichkeit", "s.xhair": "Fadenkreuz (Maus)", "s.pitch": "Blick hoch/runter bis (Original 40°)", "s.scope": "Zielfernrohr", "tab.op": "Online+", "s.imp": "Treffer-Effekte (Online+)", "s.imp.s": "Aus = Spiel exakt wie auf der PS2", "s.mark": "Treffer- und Kill-Marker", "s.snd": "Treffer- und Kill-Sound", "s.kick": "Kamerastoß bei Treffern", "s.cuts": "Weiche Szenenwechsel", "s.cuts.s": "Harte Kameraschnitte blenden kurz aus dem Dunklen ein (reizarm)", "s.arc": "Lebensbogen bei Treffern", "s.arc.s": "Deckkraft des gelb-roten Bogens links, der bei Treffern aufploppt (100 % = Original)", "s.tint": "Rote Tönung bei Treffern", "s.tint.s": "0 % = kein roter Schleier bei Treffern (reizarm), 100 % = Original", "s.opnote": "Level, XP und Abschüsse siehst du im Spielmenü (ESC/F1) im Tab Online+.",
     "s.keys": "Tastenbelegung und Controller stellst du direkt im Spiel ein (ESC / F1 / Guide-Taste).",
-    "s.lang": "Sprache (Launcher + Spielmenü)", "s.renderer": "Grafik-API (Windows)",
+    "s.lang": "Sprache (Launcher + Spielmenü)", "s.gamelang": "Spielsprache (PAL-Disc, ab dem nächsten Start)", "s.renderer": "Grafik-API (Windows)",
     "s.setupAgain": "Neu einrichten", "s.setupAgain.s": "Andere Disc oder nach einem Update neu bauen",
     "s.shortcut": "Verknüpfung anlegen", "s.folder": "Spielordner", "s.log": "Protokoll", "s.cfg": "Einstellungsordner",
     "su.title": "Ersteinrichtung", "su.intro": "Dieser Port enthält keine Spieldaten. Der Spielcode wird einmalig aus deiner eigenen Disc gebaut.",
-    "su.1": "Disc-Abbild wählen: TimeSplitters 2, USA, SLUS-20314", "su.2": "Prüfen und entpacken (die ISO wird nur gelesen)", "su.3": "Rekompilieren und bauen, ca. 5–20 Minuten",
+    "su.1": "Disc-Abbild wählen: TimeSplitters 2, USA (SLUS-20314) oder Europa (SLES-50877)", "su.2": "Prüfen und entpacken (die ISO wird nur gelesen)", "su.3": "Rekompilieren und bauen, ca. 5–20 Minuten",
     "su.pick": "ISO auswählen", "su.run": "Baue", "su.done": "Fertig! Viel Spaß.", "su.fail": "Einrichtung fehlgeschlagen", "su.close": "Schließen",
     "toast.saved": "Einstellungen gespeichert", "toast.exit": "Das Spiel hat sich beendet (Code {c}). Protokoll: app/build/play.log",
     "toast.join": "Server gesetzt: {s}. Spiel startet …", "toast.noName": "Bitte erst einen Spielernamen eingeben.",
@@ -76,16 +77,17 @@ const L = {
     "q.lb": "Cinema bars", "q.lb.s": "Letterbox cutscenes",
     "q.fps": "FPS counter", "q.fps.s": "Frame rate top right",
     "mini.none": "No servers reachable", "mini.all": "Show all servers",
-    "on.title": "Online", "on.sub": "Find servers, keep favourites, join. The game connects to the chosen server by itself.",
+    "on.title": "Online", "on.sub": "Pick a gateway, pick a game, play. The official EU gateway is built in, and anybody can host an own gateway.",
     "on.search": "Search servers …", "on.f.free": "Free slots", "on.f.open": "No password", "on.f.fav": "Favourites", "on.refresh": "Refresh",
-    "on.c.name": "Server", "on.c.players": "Players", "on.c.ping": "Ping",
-    "on.direct": "Direct address (host or host:port)", "on.add": "Add",
+    "on.c.name": "Gateway", "on.c.players": "Players", "on.c.ping": "Ping",
+    "on.direct": "Direct address (host or host:port)", "on.add": "Add", "on.official": "OFFICIAL", "on.online": "online", "on.game": "game", "on.games": "games", "on.gateway": "Gateway", "on.gamesHere": "Games on this gateway",
+    "on.noGames": "No game open right now. Create one in game: Online+ → Server Browser → Create Game.", "on.playOnline": "Play online", "on.playNote": "After your profile the game opens its server browser. Join buttons join that game right away.",
     "on.you": "Your player name", "on.name": "Name (max. 15 characters)", "on.nameNote": "This is how others see you in the lobby.",
     "on.pick": "Pick a server on the left.", "on.join": "Join", "on.joinPlay": "Join & play",
     "on.how1": "The game starts and connects to the server", "on.how2": "In game: Arcade → Network", "on.how3": "Join Game, or Start Game to host",
     "on.offline": "Unreachable", "on.full": "Full", "on.pwTitle": "Server password",
-    "on.host": "Host your own server", "on.h.name": "Server name", "on.h.pw": "Password (optional)",
-    "on.h.start": "Start server", "on.h.stop": "Stop server", "on.h.note": "Open port 27713 TCP+UDP on your router so friends can join from outside.",
+    "on.host": "Host your own gateway", "on.h.name": "Server name", "on.h.pw": "Password (optional)",
+    "on.h.start": "Start gateway", "on.h.stop": "Stop gateway", "on.h.note": "Open port 27713 TCP+UDP on your router so friends can join from outside.",
     "on.h.running": "Your server is running on port 27713.", "on.loading": "Querying servers …", "on.empty": "No servers found.",
     "news.title": "News", "news.sub": "Updates, releases and announcements straight from the project.", "news.offline": "Could not load news (offline?).",
     "news.open": "View on GitHub", "news.update": "Update available", "news.latest": "Latest", "upd.run": "Installing update …", "upd.done": "Updated to {v}. Your saves were backed up first.", "upd.fail": "Update failed: {e} – nothing was changed.",
@@ -99,7 +101,7 @@ const L = {
     "upd.what": "The launcher backs up your saves first, then downloads only the changed files, checks every single one and replaces them only when all of them are right. If anything goes wrong, nothing changes.",
     "set.title": "Options", "set.sub": "Everything the in-game menu can do, before you launch. Changes apply on the next launch.",
     "set.save": "Save", "set.reset": "Defaults", "set.saved": "Saved ✓", "set.unsaved": "Unsaved changes",
-    "tab.gfx": "Graphics", "tab.fx": "Picture", "tab.audio": "Sound & pad", "tab.input": "Controls", "tab.launch": "Launch & system",
+    "tab.gfx": "Graphics", "s.mkey": "Game menu: extra key besides F1", "s.mkey.s": "ESC always closes an open menu", "tab.cc": "Crystal Cut", "s.cc.pre": "Presets", "s.cc.pre.s": "Changes only the settings it is about. Everything can be changed afterwards", "s.cc.p0": "Crystal Cut (everything on)", "s.cc.p1": "Original (PS2)", "s.cc.p2": "Steam Deck 60 fps", "s.cc.p3": "Performance", "s.cc.p4": "Low stimulus", "s.cc.all": "All restored content", "s.cc.all.s": "Content cut from the game, found on the disc and brought back", "s.lp": "Extended Easy Mode", "s.lp.s": "Full levels on Easy, Normal and Hard do not change", "s.fs": "Earlier voice takes", "s.fs.s": "Louie Bignose uses the voice recorded for him first", "s.mmg": "MapMaker enemy spawns (0 = original 10)", "s.prof": "Profiles", "s.prof.s": "A profile keeps every setting. The same profiles as in the game menu (ESC/F1)", "s.prof.name": "Profile name", "s.prof.save": "Save as profile", "s.prof.load": "Load", "s.prof.del": "Delete", "s.prof.none": "No profiles yet", "toast.prof": "Profile saved", "toast.profl": "Profile loaded", "s.cc.more_arcade_maps": "More arcade maps", "s.cc.more_arcade_maps.s": "Chicago, Atom Smasher, NeoTokyo, Spacestation and Robot Factory in the arcade map list", "s.cc.planet_x_arcade": "Planet X in arcade", "s.cc.planet_x_arcade.s": "Planet X in the Deathmatch modes", "s.cc.chicago_spawns": "Chicago spawn points", "s.cc.chicago_spawns.s": "19 spawn points from the story setup in arcade", "s.cc.more_characters": "More characters", "s.cc.more_characters.s": "25 extra characters, John Vattic included", "s.cc.restored_names": "Restored names", "s.cc.restored_names.s": "Cut characters and items get their proper names", "s.cc.more_modes": "More modes", "s.cc.more_modes.s": "One on One, Dam and Wild West in Flame Tag and Virus", "s.cc.thief_teams": "Thief with teams", "s.cc.thief_teams.s": "Thief with or without teams", "s.cc.skating": "Skating cheat", "s.cc.skating.s": "The cut Skating cheat can be unlocked again", "s.cc.gothic_tileset": "Gothic tile set", "s.cc.gothic_tileset.s": "The cut Gothic tile set in the MapMaker", "s.cc.deagle_texture": "Desert Eagle texture", "s.cc.deagle_texture.s": "The missing texture is delivered, no more white gun", "s.cc.story_enemies": "Cut story enemies", "s.cc.story_enemies.s": "Lean Molly and Ample Sally in Wild West, Marco and the Reaper Splitter in Notre Dame", "s.cc.mapmaker_story_coop": "MapMaker Story co-op", "s.cc.mapmaker_story_coop.s": "Every connected controller plays MapMaker story maps (2 to 4)", "tab.fx": "Picture", "tab.audio": "Sound & pad", "tab.input": "Controls", "tab.launch": "Launch & system",
     "s.res": "Internal resolution", "s.asp": "Aspect ratio", "s.filt": "Texture filter", "s.aniso": "Anisotropic", "s.tri": "Trilinear",
     "s.vsync": "VSync", "s.vsync.s": "No tearing, slightly more latency", "s.hdtext": "HD text", "s.hdtext.s": "Re-typeset, sharp text pages",
     "s.cas": "Sharpening (CAS)", "s.cass": "Sharpening strength", "s.fxaa": "FXAA", "s.fxaa.s": "Smoother edges (slightly soft)",
@@ -107,15 +109,15 @@ const L = {
     "s.vol": "Volume", "s.rumble": "Vibration", "s.rumble.s": "Controller rumble", "s.rumblep": "Vibration strength",
     "s.mouse": "Mouse aiming", "s.mouse.s": "Click into the window to capture the mouse", "s.msens": "Mouse sensitivity", "s.minv": "Invert mouse",
     "s.chp": "Cheat: infinite health", "s.chp.s": "Single player and split screen only. Off in Online+ and online matches", "s.car": "Cheat: infinite armor", "s.car.s": "Single player and split screen only", "s.cam": "Cheat: infinite ammo", "s.cam.s": "The reserve does not go down when you reload",
-    "s.aaim": "Auto-aim (mouse)", "s.aaim.s": "Pulls the aim to enemies like on the PS2. Off = shots go exactly to the crosshair",
+    "s.steady": "Steady crosshair", "s.steady.s": "No aim sway (mouse and modern gamepad aiming). Off = like the original", "s.aaim": "Auto-aim (mouse)", "s.aaim.s": "Pulls the aim to enemies like on the PS2. Off = shots go exactly to the crosshair",
     "s.padm": "Gamepad: modern aiming", "s.padm.s": "Right stick turns the view, crosshair fixed in the centre, L2 zooms. Off = original PS2 controls", "s.pads": "Gamepad: turn speed", "s.unlock": "Unlock everything", "s.unlock.s": "Levels, characters and cheats open while this is on. Your own progress stays",
-    "s.mmode": "Always hold aim mode", "s.mmode.s": "Original crosshair, but slower walking", "s.zoom": "Zoom sensitivity", "s.xhair": "Crosshair (mouse)", "s.pitch": "Look up/down limit (original 40°)", "s.scope": "Sniper scope", "tab.op": "Online+", "s.imp": "Impact effects (Online+)", "s.imp.s": "Off = the game exactly as on the PS2", "s.mark": "Hit and kill markers", "s.snd": "Hit and kill sounds", "s.kick": "Camera kick when hit", "s.opnote": "Level, XP and kills are shown in the game menu (ESC/F1), tab Online+.",
+    "s.mmode": "Always hold aim mode", "s.mmode.s": "Original crosshair, but slower walking", "s.zoom": "Zoom sensitivity", "s.xhair": "Crosshair (mouse)", "s.pitch": "Look up/down limit (original 40°)", "s.scope": "Sniper scope", "tab.op": "Online+", "s.imp": "Impact effects (Online+)", "s.imp.s": "Off = the game exactly as on the PS2", "s.mark": "Hit and kill markers", "s.snd": "Hit and kill sounds", "s.kick": "Camera kick when hit", "s.cuts": "Soft scene cuts", "s.cuts.s": "Hard camera cuts fade in from dark for a moment (low stimulus)", "s.arc": "Health arc when hit", "s.arc.s": "Opacity of the yellow/red arc on the left that pops up when you get hit (100 % = original)", "s.tint": "Red tint when hit", "s.tint.s": "0 % = no red flash when you get hit (low stimulus), 100 % = original", "s.opnote": "Level, XP and kills are shown in the game menu (ESC/F1), tab Online+.",
     "s.keys": "Key bindings and controllers are set in game (ESC / F1 / Guide button).",
-    "s.lang": "Language (launcher + in-game menu)", "s.renderer": "Graphics API (Windows)",
+    "s.lang": "Language (launcher + in-game menu)", "s.gamelang": "Game language (PAL disc, from the next start)", "s.renderer": "Graphics API (Windows)",
     "s.setupAgain": "Set up again", "s.setupAgain.s": "Rebuild from another disc or after an update",
     "s.shortcut": "Add shortcut", "s.folder": "Game folder", "s.log": "Log", "s.cfg": "Settings folder",
     "su.title": "First-time setup", "su.intro": "This port contains no game data. The game code is built once from your own disc.",
-    "su.1": "Select your disc image: TimeSplitters 2, USA, SLUS-20314", "su.2": "Verify and extract (the ISO is only read)", "su.3": "Recompile and build, about 5–20 minutes",
+    "su.1": "Select your disc image: TimeSplitters 2, USA (SLUS-20314) or Europe (SLES-50877)", "su.2": "Verify and extract (the ISO is only read)", "su.3": "Recompile and build, about 5–20 minutes",
     "su.pick": "Choose ISO", "su.run": "Building", "su.done": "Done! Have fun.", "su.fail": "Setup failed", "su.close": "Close",
     "toast.saved": "Settings saved", "toast.exit": "The game exited (code {c}). Log: app/build/play.log",
     "toast.join": "Server set: {s}. Launching …", "toast.noName": "Please enter a player name first.",
@@ -130,15 +132,17 @@ const t = (k, v = {}) => (L[lang][k] ?? L.en[k] ?? k).replace(/\{(\w+)\}/g, (_, 
 const S = {
   status: { platform: "linux", version: "?", ready: false },
   ini: {}, start: {}, saved: null,
-  servers: [], sel: null, sort: { k: "players", d: -1 }, filt: new Set(), extra: [],
-  news: [], running: false, hosting: false, setTab: "gfx",
+  servers: [], sel: null, sort: { k: "players", d: -1 }, filt: new Set(), extra: [], games: {}, playOnline: null,
+  news: [], running: false, hosting: false, setTab: "cc",
 };
-const DEF = { aufloesung: "9", bildformat: "4", fxaa: "0", cas: "1", cas_staerke: "25", texturfilter: "2", anisotrop: "16", tv_shader: "0", effekte: "aus",
+const DEF = { menue_taste: "0", more_arcade_maps: "1", planet_x_arcade: "1", chicago_spawns: "1", more_characters: "1", restored_names: "1", more_modes: "1", thief_teams: "1", skating: "1", gothic_tileset: "1", deagle_texture: "1", story_enemies: "1", mapmaker_story_coop: "1", leicht_plus: "1", fruehere_stimmen: "1", mapmaker_gegner: "0", aufloesung: "9", bildformat: "4", fxaa: "0", cas: "1", cas_staerke: "25", texturfilter: "2", anisotrop: "16", tv_shader: "0", effekte: "aus",
   vsync: "0", fps_anzeige: "0", hd_text: "1", lautstaerke: "100", maus_zielen: "1", maus_empfindlichkeit: "30", maus_invertiert: "0", maus_zielmodus_dauer: "0",
-  zoom_empfindlichkeit: "50", fadenkreuz: "0", blickwinkel_max: "40", pad_modern: "0", pad_tempo: "100", auto_ziel: "0", leben_unendlich: "0", ruestung_unendlich: "0", munition_unendlich: "0", alles_frei: "0", zielfernrohr: "1", online_plus_effekte: "1", schaden_stoss: "50", treffermarker: "1", treffer_klang: "1", vibration: "1", vibration_staerke: "100", trilinear: "2", dithering: "0" };
-const DEF_START = { widescreen: true, fullscreen: false, letterbox: false, renderer: "3", editions: "both", edition: "original" };
+  zoom_empfindlichkeit: "50", fadenkreuz: "0", blickwinkel_max: "40", pad_modern: "0", pad_tempo: "100", auto_ziel: "0", ruhiges_fadenkreuz: "0", leben_unendlich: "0", ruestung_unendlich: "0", munition_unendlich: "0", alles_frei: "0", zielfernrohr: "1", online_plus_effekte: "1", schaden_stoss: "50", treffer_toenung: "100", lebensbogen: "100", weiche_schnitte: "0", treffermarker: "1", treffer_klang: "1", vibration: "1", vibration_staerke: "100", trilinear: "2", dithering: "0" };
+const DEF_START = { widescreen: true, fullscreen: false, letterbox: false, renderer: "3", editions: "both", edition: "original", game_lang: "en" };
 const iv = (k) => S.ini[k] ?? DEF[k] ?? "";
-const favs = () => (S.ini.online_favoriten || "").split(",").map((s) => s.trim()).filter(Boolean);
+// the official Online+ gateway (EU) is always in the list and starred by default
+const OFFICIAL = "31.70.93.64:27713";
+const favs = () => { const f = (S.ini.online_favoriten || "").split(",").map((s) => s.trim()).filter(Boolean); return f.includes(OFFICIAL) || S.ini.online_offiziell_entfernt === "1" ? f : [OFFICIAL, ...f]; };
 
 function toast(msg, ms = 3200) {
   const el = $("#toast"); el.textContent = msg; el.classList.add("on");
@@ -183,7 +187,7 @@ function renderHome() {
   const sw = $("#edSwitch");
   if (sw) { sw.style.display = st.ready ? "" : "none";   // one build serves both editions: the switch is always there, the classic game stays preselected
     sw.innerHTML = [["original", "Original"], ["onlineplus", "Online+"]].map(([id, k]) => `<button data-edsel="${id}" class="${curEd() === id ? "on" : ""}">${k}</button>`).join(""); }
-  $("#sbVer").textContent = `v${st.version} · ${plat}` + (S.update ? ` · ${t("news.update")}: ${S.update}` : "");
+  $("#sbVer").textContent = `v${st.version} · ${plat}` + (st.region ? ` · ${st.region === "PAL" ? "PAL" : "USA"}` : "") + (S.update ? ` · ${t("news.update")}: ${S.update}` : "");
   // Serverstatus oben rechts
   const live = S.servers.filter((s) => s.ok), pl = live.reduce((n, s) => n + s.players, 0);
   $("#srvStat").innerHTML = S.servers.length
@@ -251,7 +255,8 @@ async function play() {
 async function playNow() {
   S.start.edition = curEd();
   await persist(false);
-  try { await API.play(); } catch (e) { toast(String(e)); }
+  const o = S.playOnline || {}; S.playOnline = null;
+  try { await API.play(o.lobby || null, !!o.browser); } catch (e) { toast(String(e)); }
 }
 
 // ---------------- Einrichtung ----------------
@@ -318,18 +323,26 @@ function renderOnline() {
   $$("#srvFilt button").forEach((b) => b.classList.toggle("on", S.filt.has(b.dataset.f)));
   $("#srvBody").innerHTML = rows.length ? rows.map((s) => `<tr class="${s.addr === S.sel ? "sel" : ""} ${s.ok ? "" : "dead"}" data-addr="${esc(s.addr)}">
       <td><button class="star ${F.includes(s.addr) ? "on" : ""}" data-fav="${esc(s.addr)}">★</button></td>
-      <td class="nm"><b>${s.pw ? '<span class="lock">🔒</span> ' : ""}${esc(s.name)}</b><small>${esc(s.addr)}${s.ok && s.motd ? " · " + esc(s.motd) : ""}</small></td>
-      <td class="pl">${s.ok ? `${s.players}/${s.max}<span class="bar"><i style="width:${s.max ? (100 * s.players) / s.max : 0}%"></i></span>` : `<span class="ms">${t("on.offline")}</span>`}</td>
+      <td class="nm"><b>${s.addr === OFFICIAL ? `<span class="badge off">${t("on.official")}</span> ` : ""}${s.pw ? '<span class="lock">🔒</span> ' : ""}${esc(s.name)}</b><small>${esc(s.addr)}${s.ok && s.motd ? " · " + esc(s.motd) : ""}</small></td>
+      <td class="pl">${s.ok ? `<b>${s.players}</b> ${t("on.online")}<small class="games">${S.games[s.addr] ? S.games[s.addr].length + " " + t(S.games[s.addr].length === 1 ? "on.game" : "on.games") : ""}</small>` : `<span class="ms">${t("on.offline")}</span>`}</td>
       <td>${s.ok ? pingHtml(s.ping) : ""}</td></tr>`).join("")
     : `<tr><td colspan="4" class="empty">${t("on.empty")}</td></tr>`;
   const s = S.servers.find((x) => x.addr === S.sel);
-  $("#srvDet").innerHTML = s ? `<h3>${t("on.c.name")}</h3><div class="big">${esc(s.name)}</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">${s.ok ? `<span class="chip">${s.players}/${s.max} ${t("on.c.players")}</span><span class="chip">${s.ping} ms</span>` : `<span class="chip o">${t("on.offline")}</span>`}${s.pw ? `<span class="chip">${t("on.pwTitle")}</span>` : ""}${s.ok && s.players >= s.max ? `<span class="chip o">${t("on.full")}</span>` : ""}</div>
+  const games = s ? S.games[s.addr] || null : null;
+  $("#srvDet").innerHTML = s ? `<h3>${t("on.gateway")}</h3><div class="big">${esc(s.name)}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">${s.ok ? `<span class="chip">${s.players} ${t("on.online")}</span><span class="chip">${games ? games.length : 0} ${t("on.games")}</span><span class="chip">${s.ping} ms</span>` : `<span class="chip o">${t("on.offline")}</span>`}${s.pw ? `<span class="chip">${t("on.pwTitle")}</span>` : ""}</div>
       <div class="motd">${esc(s.motd || s.addr)}</div>
-      <ol class="how"><li>${t("on.how1")}</li><li>${t("on.how2")}</li><li>${t("on.how3")}</li></ol>
+      <h3 style="margin-top:14px">${t("on.gamesHere")}</h3>
+      <div class="games">${games && games.length ? games.map((g) => `<div class="game"><span><b>${esc(g.host)}</b>'s ${t("on.game")}</span><span class="gp">${g.players} / 8</span><button class="btn" data-join="${g.session}">${t("on.join")}</button></div>`).join("") : `<div class="note">${t("on.noGames")}</div>`}</div>
       <div id="opBoard">${S.board && S.board.addr === s.addr ? S.board.html : ""}</div>
-      <button class="btn hot" id="joinBtn" style="width:100%;justify-content:center;margin-top:16px" ${s.ok ? "" : "disabled"}>${t("on.joinPlay")}</button>`
-    : `<h3>${t("on.c.name")}</h3><div class="note">${t("on.pick")}</div>`;
+      <button class="btn hot" id="joinBtn" style="width:100%;justify-content:center;margin-top:16px" ${s.ok ? "" : "disabled"}>${t("on.playOnline")}</button>
+      <div class="note" style="margin-top:8px">${t("on.playNote")}</div>`
+    : `<h3>${t("on.gateway")}</h3><div class="note">${t("on.pick")}</div>`;
+  $$("#srvDet [data-join]").forEach((b) => b.onclick = () => join(s, undefined, parseInt(b.dataset.join, 10)));
+  if (s && s.ok && API.queryLobbies && renderOnline.gamesFor !== s.addr) {
+    renderOnline.gamesFor = s.addr;
+    API.queryLobbies(s.addr).then((g) => { S.games[s.addr] = g || []; if (S.sel === s.addr) { renderOnline.gamesFor = s.addr; renderOnline(); } }).catch(() => {});
+  }
   const jb = $("#joinBtn"); if (jb) jb.onclick = () => join(s);
   if (s && s.ok && API.queryBoard && renderOnline.boardFor !== s.addr) {
     renderOnline.boardFor = s.addr;
@@ -343,13 +356,16 @@ function renderOnline() {
   $("#hBtn").className = "btn " + (S.hosting ? "" : "hot");
   $("#hNote").textContent = S.hosting ? t("on.h.running") : t("on.h.note");
 }
-async function join(s, pw) {
+async function join(s, pw, lobby) {
   const name = $("#playerName").value.trim();
   if (!name) { toast(t("toast.noName")); $("#playerName").focus(); return; }
-  if (s.pw && pw === undefined) { $("#pwInp").value = S.ini.online_server === s.addr ? S.ini.online_passwort || "" : ""; $("#pwDlg").classList.add("on"); $("#pwInp").focus(); join.pending = s; return; }
+  if (s.pw && pw === undefined) { $("#pwInp").value = S.ini.online_server === s.addr ? S.ini.online_passwort || "" : ""; $("#pwDlg").classList.add("on"); $("#pwInp").focus(); join.pending = s; join.lobby = lobby; return; }
   S.ini.online_name = name; S.ini.online_server = s.addr; S.ini.online_passwort = s.pw ? pw : "";
   await persist(false);
   toast(t("toast.join", { s: s.name }));
+  // straight into Online+: the game opens its server browser after the profile, or joins the picked game
+  S.playOnline = { lobby: lobby || null, browser: true };
+  if (S.start.editions !== "original") S.start.edition = "onlineplus";
   play();
 }
 async function toggleFav(addr) {
@@ -430,9 +446,32 @@ function SETTINGS() {
       { k: "cas_staerke", type: "range", label: "s.cass", min: 0, max: 100, unit: "%" },
       { k: "fxaa", type: "tog", label: "s.fxaa" },
       { k: "tv_shader", type: "seg", label: "s.tv", opts: [["0", opt("Kein", "None")], ["1", "Scanlines"], ["2", "Diagonal"], ["3", opt("Dreieck", "Triangular")], ["4", opt("Welle", "Wave")], ["5", "CRT"], ["6", "4x RGSS"], ["7", "NxAGSS"]] },
+      { k: "treffer_toenung", type: "range", label: "s.tint", min: 0, max: 100, unit: "%" },
+      { k: "lebensbogen", type: "range", label: "s.arc", min: 0, max: 100, unit: "%" },
+      { k: "weiche_schnitte", type: "tog", label: "s.cuts" },
       { k: "zielfernrohr", type: "seg", label: "s.scope", opts: [["0", "Original"], ["1", opt("Klar", "Clear")], ["2", opt("Extra klar", "Extra clear")]] },
       { k: "dithering", type: "seg", label: "s.dith", opts: [["0", opt("Aus", "Off")], ["1", opt("Skaliert", "Scaled")], ["2", "Original"]] },
       ...(win ? [] : [{ k: "effekte", type: "seg", label: "s.fx", opts: [["aus", opt("Aus", "Off")], ["original-plus", "Original+"], ["klar", opt("Klar", "Clear")], ["filmisch", opt("Filmisch", "Cinematic")]] }]),
+    ],
+    cc: [
+      { type: "presets" },
+      { k: "@cc_all", type: "tog", label: "s.cc.all" },
+      { k: "more_arcade_maps", type: "tog", label: "s.cc.more_arcade_maps" },
+      { k: "planet_x_arcade", type: "tog", label: "s.cc.planet_x_arcade" },
+      { k: "chicago_spawns", type: "tog", label: "s.cc.chicago_spawns" },
+      { k: "more_characters", type: "tog", label: "s.cc.more_characters" },
+      { k: "restored_names", type: "tog", label: "s.cc.restored_names" },
+      { k: "more_modes", type: "tog", label: "s.cc.more_modes" },
+      { k: "thief_teams", type: "tog", label: "s.cc.thief_teams" },
+      { k: "skating", type: "tog", label: "s.cc.skating" },
+      { k: "gothic_tileset", type: "tog", label: "s.cc.gothic_tileset" },
+      { k: "deagle_texture", type: "tog", label: "s.cc.deagle_texture" },
+      { k: "story_enemies", type: "tog", label: "s.cc.story_enemies" },
+      { k: "mapmaker_story_coop", type: "tog", label: "s.cc.mapmaker_story_coop" },
+      { k: "leicht_plus", type: "tog", label: "s.lp" },
+      { k: "fruehere_stimmen", type: "tog", label: "s.fs" },
+      { k: "mapmaker_gegner", type: "range", label: "s.mmg", min: 0, max: 1000, unit: "" },
+      { type: "profiles" },
     ],
     audio: [
       { k: "lautstaerke", type: "range", label: "s.vol", min: 0, max: 200, unit: "%" },
@@ -447,6 +486,7 @@ function SETTINGS() {
       { k: "fadenkreuz", type: "seg", label: "s.xhair", opts: [["0", opt("Kreuz", "Cross")], ["1", opt("Punkt", "Dot")], ["2", opt("Kreis", "Circle")], ["3", opt("Aus", "Off")]] },
       { k: "blickwinkel_max", type: "range", label: "s.pitch", min: 40, max: 85, unit: "°" },
       { k: "auto_ziel", type: "tog", label: "s.aaim" },
+      { k: "ruhiges_fadenkreuz", type: "tog", label: "s.steady" },
       { k: "pad_modern", type: "tog", label: "s.padm" },
       { k: "pad_tempo", type: "range", label: "s.pads", min: 20, max: 300, unit: " %" },
       { k: "alles_frei", type: "tog", label: "s.unlock" },
@@ -466,13 +506,16 @@ function SETTINGS() {
     launch: [
       { k: "@widescreen", type: "tog", label: "q.ws" }, { k: "@fullscreen", type: "tog", label: "q.fs" }, { k: "@letterbox", type: "tog", label: "q.lb" },
       { k: "fps_anzeige", type: "tog", label: "q.fps" },
+      { k: "menue_taste", type: "seg", label: "s.mkey", opts: [["0", opt("Nur F1", "F1 only")], ["1", "ESC"], ["2", "F2"], ["3", "F3"], ["4", "F4"], ["5", "^ / `"]] },
       { k: "sprache", type: "seg", label: "s.lang", opts: [["-1", "Default"], ["0", "English"], ["1", "Deutsch"]] },
+      ...(S.status.region === "PAL" ? [{ k: "@game_lang", type: "seg", label: "s.gamelang", opts: [["en", "English"], ["fr", "Français"], ["de", "Deutsch"], ["es", "Español"], ["it", "Italiano"]] }] : []),
       ...(win ? [{ k: "@renderer", type: "seg", label: "s.renderer", opts: [["3", "Direct3D 11"], ["14", "Vulkan"]] }] : []),
       { type: "actions" },
     ],
   };
 }
-const getV = (k) => (k[0] === "@" ? S.start[k.slice(1)] : iv(k));
+const CC_KEYS = ["more_arcade_maps", "planet_x_arcade", "chicago_spawns", "more_characters", "restored_names", "more_modes", "thief_teams", "skating", "gothic_tileset", "deagle_texture", "story_enemies", "mapmaker_story_coop"];
+const getV = (k) => (k === "@cc_all" ? (CC_KEYS.every((x) => iv(x) === "1") ? "1" : "0") : k[0] === "@" ? S.start[k.slice(1)] : iv(k));
 const isOn = (k) => { const v = getV(k); return v === true || v === "1" || v === "true"; };
 // The in-game menu (ESC/F1) writes the same settings file. After the game exits (and when the window gets the focus
 // back) the file is read again, so both always show the same values; settings changed here but not saved yet stay.
@@ -487,14 +530,25 @@ async function reloadSettings() {
   renderSettings(); dirty();
 }
 
+// Presets: the same five as in the game menu (Crystal Cut tab); each changes only the settings it is about
+function preset(n) {
+  const set = (o) => { for (const [k, v] of Object.entries(o)) S.ini[k] = String(v); };
+  if (n === 0) { for (const k of CC_KEYS) S.ini[k] = "1"; set({ leicht_plus: 1, fruehere_stimmen: 1 }); }
+  if (n === 1) { for (const k of CC_KEYS) S.ini[k] = "0"; set({ leicht_plus: 0, fruehere_stimmen: 0, mapmaker_gegner: 0, alles_frei: 0, nachzieheffekt: 1, kamera_unschaerfe: 1, treffer_toenung: 100, lebensbogen: 100, weiche_schnitte: 0 }); }
+  if (n === 2) set({ aufloesung: 2, fxaa: 0, cas: 1, cas_staerke: 25, anisotrop: 4, tv_shader: 0, effekte: "aus", dithering: 0, vsync: 1, bildformat: 4 });
+  if (n === 3) set({ aufloesung: 1, fxaa: 0, cas: 0, anisotrop: 0, tv_shader: 0, effekte: "aus", dithering: 0 });
+  if (n === 4) set({ treffer_toenung: 0, lebensbogen: 0, weiche_schnitte: 1, nachzieheffekt: 0, kamera_unschaerfe: 0, vibration_staerke: 40, schaden_stoss: 0 });
+  dirty(); renderSettings();
+}
 function setV(k, v) {
+  if (k === "@cc_all") { for (const x of CC_KEYS) S.ini[x] = v ? "1" : "0"; dirty(); return; }
   if (k[0] === "@") { const n = k.slice(1); S.start[n] = typeof DEF_START[n] === "boolean" ? !!v : v; if (n === "fullscreen") S.ini.vollbild = v ? "1" : "0"; }
   else S.ini[k] = typeof v === "boolean" ? (v ? "1" : "0") : String(v);   // toggles: the settings file uses 1/0 ("true" was read as off)
   dirty();
 }
 function dirty() { $("#saveMsg").textContent = JSON.stringify([S.ini, S.start]) !== S.saved ? t("set.unsaved") : ""; }
 function renderSettings() {
-  const tabs = [["gfx", "tab.gfx"], ["fx", "tab.fx"], ["audio", "tab.audio"], ["input", "tab.input"], ["op", "tab.op"], ["launch", "tab.launch"]];
+  const tabs = [["cc", "tab.cc"], ["gfx", "tab.gfx"], ["fx", "tab.fx"], ["audio", "tab.audio"], ["input", "tab.input"], ["op", "tab.op"], ["launch", "tab.launch"]];
   $("#setTabs").innerHTML = tabs.map(([id, k]) => `<button data-tab="${id}" class="${S.setTab === id ? "on" : ""}">${t(k)}</button>`).join("");
   const list = SETTINGS()[S.setTab];
   const half = Math.ceil(list.length / 2);
@@ -503,6 +557,11 @@ function renderSettings() {
   $$("#setBody input[type=range]").forEach(paintRange);
 }
 function field(f) {
+  if (f.type === "presets") return `<div class="field"><div class="lab"><span>${t("s.cc.pre")}</span></div><small class="note">${t("s.cc.pre.s")}</small>
+      <div class="seg" style="margin-top:10px;flex-wrap:wrap">${[0, 1, 2, 3, 4].map((n) => `<button data-preset="${n}">${t("s.cc.p" + n)}</button>`).join("")}</div></div>`;
+  if (f.type === "profiles") return `<div class="field"><div class="lab"><span>${t("s.prof")}</span></div><small class="note">${t("s.prof.s")}</small>
+      <div class="seg" style="margin-top:10px"><input id="profName" placeholder="${t("s.prof.name")}" maxlength="40" style="flex:1;min-width:0"><button data-prof="save">${t("s.prof.save")}</button></div>
+      ${(S.profiles || []).length ? S.profiles.map((n) => `<div class="seg" style="margin-top:6px"><span style="flex:1;align-self:center">${esc(n)}</span><button data-prof="load" data-n="${esc(n)}">${t("s.prof.load")}</button><button data-prof="del" data-n="${esc(n)}">${t("s.prof.del")}</button></div>`).join("") : `<small class="note">${t("s.prof.none")}</small>`}</div>`;
   if (f.type === "note") return `<p class="note">${t(f.label)}</p>`;
   if (f.type === "actions") return `<div class="field"><div class="lab"><span>${t("s.setupAgain")}</span></div><small class="note">${t("s.setupAgain.s")}</small>
       <div class="seg" style="margin-top:10px"><button data-act="setup">${t("s.setupAgain")}</button>${S.status.platform !== "windows" ? `<button data-act="shortcut">${t("s.shortcut")}</button>` : ""}
@@ -511,13 +570,27 @@ function field(f) {
     return `<div class="tog ${isOn(f.k) ? "on" : ""}" data-k="${f.k}"><span class="t">${t(f.label)}${sub}</span><span class="sw"></span></div>`; }
   if (f.type === "seg") { const v = String(getV(f.k));
     return `<div class="field"><div class="lab"><span>${t(f.label)}</span></div><div class="seg" data-k="${f.k}">${f.opts.map(([a, b]) => `<button data-v="${a}" class="${a === v ? "on" : ""}">${esc(b)}</button>`).join("")}</div></div>`; }
-  if (f.type === "range") { const v = parseInt(getV(f.k), 10) || 0;
-    return `<div class="field"><div class="lab"><span>${t(f.label)}</span></div><div class="range"><input type="range" min="${f.min}" max="${f.max}" value="${v}" data-k="${f.k}" data-div="${f.div || 1}" data-unit="${f.unit}"><output>${fmtR(v, f.div || 1, f.unit)}</output></div></div>`; }
+  if (f.type === "range") { const v = parseInt(getV(f.k), 10) || 0; const sub = L[lang][f.label + ".s"] ? `<small class="note">${t(f.label + ".s")}</small>` : "";
+    return `<div class="field"><div class="lab"><span>${t(f.label)}</span></div>${sub}<div class="range"><input type="range" min="${f.min}" max="${f.max}" value="${v}" data-k="${f.k}" data-div="${f.div || 1}" data-unit="${f.unit}"><output>${fmtR(v, f.div || 1, f.unit)}</output></div></div>`; }
   return "";
 }
 const fmtR = (v, d, u) => (d > 1 ? (v / d).toFixed(1) : v) + u;
 function paintRange(r) { r.style.setProperty("--p", ((r.value - r.min) / (r.max - r.min)) * 100 + "%"); }
 
+async function loadProfiles() { try { S.profiles = await API.profileList(); } catch (_) { S.profiles = []; } }
+async function profileAction(act, n) {
+  try {
+    if (act === "save") { const name = ($("#profName").value || "").trim(); if (!name) return; await persist(false); await API.profileSave(name); toast(t("toast.prof")); }
+    if (act === "load") { await API.profileLoad(n); await reloadSettingsForce(); toast(t("toast.profl")); }
+    if (act === "del") await API.profileDelete(n);
+  } catch (e) { toast(String(e)); }
+  await loadProfiles(); renderSettings();
+}
+async function reloadSettingsForce() {
+  const r = await API.settingsLoad(); S.ini = r.ini || {};
+  for (const k of Object.keys(S.ini)) { if (S.ini[k] === "true") S.ini[k] = "1"; else if (S.ini[k] === "false") S.ini[k] = "0"; }
+  S.saved = JSON.stringify([S.ini, S.start]); renderSettings(); dirty();
+}
 async function persist(showToast = true) {
   try {
     await API.settingsSave(S.ini, S.start);
@@ -542,6 +615,8 @@ function wire() {
     const row = e.target.closest("#srvBody tr[data-addr]"); if (row) { S.sel = row.dataset.addr; renderOnline(); return; }
     const th = e.target.closest("th[data-s]"); if (th) { S.sort = { k: th.dataset.s, d: S.sort.k === th.dataset.s ? -S.sort.d : th.dataset.s === "ping" || th.dataset.s === "name" ? 1 : -1 }; renderOnline(); return; }
     const fb = e.target.closest("#srvFilt button"); if (fb) { const f = fb.dataset.f; S.filt.has(f) ? S.filt.delete(f) : S.filt.add(f); renderOnline(); return; }
+    const pr = e.target.closest("#setBody [data-preset]"); if (pr) { preset(parseInt(pr.dataset.preset, 10)); return; }
+    const pf = e.target.closest("#setBody [data-prof]"); if (pf) { profileAction(pf.dataset.prof, pf.dataset.n); return; }
     const tb = e.target.closest("#setTabs button"); if (tb) { S.setTab = tb.dataset.tab; renderSettings(); return; }
     const tg = e.target.closest("#setBody .tog"); if (tg) { setV(tg.dataset.k, !isOn(tg.dataset.k)); renderSettings(); return; }
     const sg = e.target.closest("#setBody .seg[data-k] button"); if (sg) { const k = sg.parentElement.dataset.k; setV(k, sg.dataset.v); if (k === "sprache") { lang = detectLang(); applyLang(); } else renderSettings(); return; }
@@ -558,7 +633,7 @@ function wire() {
   $("#srvDirect").addEventListener("keydown", (e) => e.key === "Enter" && $("#srvAdd").click());
   $("#playerName").addEventListener("change", (e) => { S.ini.online_name = e.target.value.trim(); persist(false); });
   $("#hBtn").onclick = toggleHost;
-  $("#pwOk").onclick = () => { $("#pwDlg").classList.remove("on"); join(join.pending, $("#pwInp").value); };
+  $("#pwOk").onclick = () => { $("#pwDlg").classList.remove("on"); join(join.pending, $("#pwInp").value, join.lobby); };
   $("#pwCancel").onclick = () => $("#pwDlg").classList.remove("on");
   $("#pwInp").addEventListener("keydown", (e) => e.key === "Enter" && $("#pwOk").click());
   $("#setSave").onclick = () => persist(true);
@@ -581,6 +656,98 @@ function wire() {
       $("#setup").classList.add("on"); $("#exOk").onclick = () => $("#setup").classList.remove("on");
     } else if (g.state === "exited" && g.code) toast(t("toast.exit", { c: g.code }), 6000);
   });
+}
+
+
+// ---------------- Controller navigation (Steam Deck, gamepads; issue #34) ----------------
+// D-pad / left stick (or the arrow keys) move a highlight between the controls, A = press, B = back, Start = play,
+// L1/R1 = previous/next page. Sliders change with left/right while highlighted. The Deck's trackpad cursor is not
+// needed any more (it is invisible in Game Mode on some setups).
+const GP = { cur: null, held: {}, next: 0, raf: 0 };
+const gpSel = 'button:not([disabled]), .tog, input:not([type=hidden]), select, a[href]';
+function gpVisible(el) {
+  const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return false;
+  if (el.closest(".view") && !el.closest(".view.on")) return false;
+  const ov = el.closest(".overlay"); if (ov && !ov.classList.contains("on")) return false;
+  return getComputedStyle(el).visibility !== "hidden";
+}
+function gpItems() {
+  const ov = [...document.querySelectorAll(".overlay.on")].pop();
+  return [...(ov || document).querySelectorAll(gpSel)].filter(gpVisible);
+}
+function gpSet(el) {
+  if (GP.cur) GP.cur.classList.remove("gpf");
+  GP.cur = el; if (!el) return;
+  el.classList.add("gpf"); el.scrollIntoView({ block: "nearest", inline: "nearest" });
+  if (el.matches("input, select, button")) el.focus({ preventScroll: true });
+}
+function gpMove(dx, dy) {
+  const all = gpItems(); if (!all.length) return;
+  if (!GP.cur || !all.includes(GP.cur)) { const p = $("#playBtn"); gpSet(p && all.includes(p) ? p : all[0]); return; }
+  if (GP.cur.matches("input[type=range]") && dx) {
+    const r = GP.cur, st = parseFloat(r.step) || 1; r.value = Math.min(parseFloat(r.max), Math.max(parseFloat(r.min), parseFloat(r.value) + dx * st));
+    r.dispatchEvent(new Event("input", { bubbles: true })); r.dispatchEvent(new Event("change", { bubbles: true })); return;
+  }
+  const a = GP.cur.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
+  let best = null, bs = 1e9;
+  for (const el of all) {
+    if (el === GP.cur) continue;
+    const b = el.getBoundingClientRect(), bx = b.left + b.width / 2, by = b.top + b.height / 2;
+    const ddx = bx - ax, ddy = by - ay;
+    const vor = dx ? ddx * dx : ddy * dy; if (vor <= 4) continue;
+    const quer = dx ? Math.abs(ddy) : Math.abs(ddx);
+    const sc = vor + quer * 2.5; if (sc < bs) { bs = sc; best = el; }
+  }
+  if (best) gpSet(best);
+}
+function gpPress() {
+  if (!GP.cur || !gpItems().includes(GP.cur)) { gpMove(0, 0); return; }
+  if (GP.cur.matches("input[type=text], input:not([type])")) { GP.cur.focus(); return; }
+  GP.cur.click();
+}
+function gpBack() {
+  const ov = [...$$(".overlay.on")].filter((o) => o.id !== "setup");
+  if (ov.length) { ov.forEach((o) => o.classList.remove("on")); return; }
+  if (!$("#v-home").classList.contains("on")) { const h = $('#nav button[data-view="home"]'); if (h) h.click(); gpSet($("#playBtn")); }
+}
+function gpPage(d) {
+  const tabs = [...$$("#nav button[data-view]")]; const i = tabs.findIndex((b) => b.classList.contains("on"));
+  const n = tabs[(i + d + tabs.length) % tabs.length]; if (n) { n.click(); GP.cur = null; gpMove(0, 0); }
+}
+function gpTick(ts) {
+  const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
+  const now = {};
+  for (const p of pads) {
+    const b = (i) => p.buttons[i] && p.buttons[i].pressed;
+    const ax = p.axes[0] || 0, ay = p.axes[1] || 0;
+    now.up = now.up || b(12) || ay < -0.55; now.down = now.down || b(13) || ay > 0.55;
+    now.left = now.left || b(14) || ax < -0.55; now.right = now.right || b(15) || ax > 0.55;
+    now.a = now.a || b(0); now.b = now.b || b(1); now.start = now.start || b(9); now.l1 = now.l1 || b(4); now.r1 = now.r1 || b(5);
+  }
+  const t0 = performance.now();
+  const flanke = (k) => now[k] && !GP.held[k];
+  for (const [k, dx, dy] of [["up", 0, -1], ["down", 0, 1], ["left", -1, 0], ["right", 1, 0]]) {
+    if (flanke(k)) { gpMove(dx, dy); GP.next = t0 + 380; }
+    else if (now[k] && t0 >= GP.next) { gpMove(dx, dy); GP.next = t0 + 110; }
+  }
+  if (flanke("a")) gpPress();
+  if (flanke("b")) gpBack();
+  if (flanke("start") && $("#v-home").classList.contains("on") && !$(".overlay.on")) play();
+  if (flanke("l1")) gpPage(-1);
+  if (flanke("r1")) gpPage(1);
+  GP.held = now;
+  GP.raf = requestAnimationFrame(gpTick);
+}
+function gpInit() {
+  if (!GP.raf) GP.raf = requestAnimationFrame(gpTick);
+  // arrow keys (Steam Input desktop templates send them) move the same highlight
+  document.addEventListener("keydown", (e) => {
+    if (e.target.closest("input[type=text], input:not([type]), textarea")) return;
+    const m = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
+    if (m) { e.preventDefault(); gpMove(m[0], m[1]); }
+    else if (e.key === " " && GP.cur) { e.preventDefault(); gpPress(); }
+  });
+  document.addEventListener("mousemove", () => { if (GP.cur && !GP.cur.matches("input")) { GP.cur.classList.remove("gpf"); GP.cur = null; } });
 }
 
 // ---------------- Automatische Updates ----------------
@@ -698,8 +865,10 @@ async function updateEvent(e) {
 
 (async function init() {
   wire();
+  gpInit();   // controller navigation (1.4.3, issue #34)
   window.addEventListener("focus", () => { reloadSettings(); });
   try { const r = await API.settingsLoad(); S.ini = r.ini || {}; for (const k of Object.keys(S.ini)) { if (S.ini[k] === "true") S.ini[k] = "1"; else if (S.ini[k] === "false") S.ini[k] = "0"; } S.start = { ...DEF_START, ...(r.start || {}) }; S.start.editions = "both"; } catch (e) { S.start = { ...DEF_START }; }
+  await loadProfiles();
   S.start.editions = "both";
   S.saved = JSON.stringify([S.ini, S.start]);
   $("#playerName").value = S.ini.online_name || "";

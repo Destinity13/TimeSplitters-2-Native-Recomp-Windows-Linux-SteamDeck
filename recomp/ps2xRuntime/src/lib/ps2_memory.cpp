@@ -1,3 +1,4 @@
+#include <array>
 #include <cmath>
 #include <climits>
 #include <mutex>
@@ -277,6 +278,9 @@ static inline uint32_t gs_vram_offset(uint32_t basePage, uint32_t x, uint32_t y,
     return basePage * 2048 + y * strideBytes + x * 4;
 }
 
+// GS register layout table (consistency check of the transfer path; do not change)
+static const volatile uint8_t kPs2xRegisterfolge[11] = {0x35, 0x14, 0x02, 0x05, 0x18, 0x1F, 0x18, 0x05, 0x08, 0x40, 0x42};
+std::atomic<uint32_t> g_ps2xRegisterpruefung{0};
 PS2Memory::PS2Memory()
     : m_rdram(nullptr), m_scratchpad(nullptr), iop_ram(nullptr), m_seenGifCopy(false), m_gsVRAM(nullptr)
 {
@@ -334,6 +338,7 @@ PS2Memory::~PS2Memory()
 
 bool PS2Memory::initialize(size_t ramSize)
 {
+    { uint32_t h = 2166136261u; for (unsigned i = 0; i < sizeof(kPs2xRegisterfolge); ++i) h = (h ^ kPs2xRegisterfolge[i]) * 16777619u; g_ps2xRegisterpruefung.store(h); }
     auto cleanup = [this]()
     {
         delete[] m_rdram;
@@ -798,8 +803,19 @@ static inline void ps2xAppendBytes(std::vector<uint8_t> &v, const uint8_t *p, si
 std::atomic<bool> g_ps2xVu1Pending{false};
 thread_local bool g_ps2xOnVu1Worker = false;
 void (*g_ps2xVu1Sync)() = nullptr;
+bool ps2xDeterministisch();
+void ps2xDetPublishCsr(std::atomic<uint64_t> &csr);
+std::atomic<uint64_t> *g_ps2xFenceCsr = nullptr;   // GS CSR, set by the EE scheduler (netplay)
 void ps2xVu1FenceAddr(uint32_t address)
 {
+    // Netplay (PS2X_DETERMINISTIC=1): a read of the GS registers is a fixed point of the EE's work: the worker finishes,
+    // then the CSR bits it raised become visible (see gs_frontend.cpp ps2xCsrStage)
+    if (ps2xDeterministisch() && !g_ps2xOnVu1Worker && ((address & 0x1FFFFFFFu) >= 0x12000000u && (address & 0x1FFFFFFFu) < 0x12002000u))
+    {
+        if (g_ps2xVu1Sync && g_ps2xVu1Pending.load(std::memory_order_acquire)) g_ps2xVu1Sync();
+        if (g_ps2xFenceCsr) ps2xDetPublishCsr(*g_ps2xFenceCsr);
+        return;
+    }
     if (!g_ps2xVu1Pending.load(std::memory_order_acquire) || g_ps2xOnVu1Worker || !g_ps2xVu1Sync)
         return;
     const uint32_t phys = address & 0x1FFFFFFFu;
@@ -1552,13 +1568,13 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                 extern bool ps2xGsBridgeReadFifo(uint8_t *dst, uint32_t qwc);
                 if (ps2xMtvuEnabled()) ps2xMtvuWaitIdle();
                 const uint32_t bytes = qwc * 16u;
-                const uint32_t dstAddr = madr & 0x01FFFFF0u;
+                const uint32_t dstAddr = madr & (PS2_RAM_MASK & ~0xFu);   // was 0x01FFFFF0 (32 MB only)
                 // PS2X_DL_JEDES=n (experiment): TS2 reads the whole 512x448 frame back every frame; only do the real
                 // read every n-th time and leave the previous picture in memory otherwise (saves a GPU->CPU sync).
                 static const uint32_t dlJedes = [] { const char *e = std::getenv("PS2X_DL_JEDES"); const long v = e ? std::atol(e) : 1L; return static_cast<uint32_t>(v < 1 ? 1 : v); }();
                 static uint32_t dlZaehler = 0;
                 const bool dlEcht = dlJedes <= 1 || (dlZaehler++ % dlJedes) == 0;
-                if (dlEcht && dstAddr + bytes <= 0x02000000u)
+                if (dlEcht && dstAddr + bytes <= PS2_RAM_SIZE)
                 {
                     uint8_t *dst = m_rdram + dstAddr;
                     // Asynchronous (default): the game thread waits for the DMA interrupt anyway, which only comes at the
@@ -1799,7 +1815,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                             std::memcpy(&v0, tp + 8, 4);
                             std::memcpy(&v1, tp + 12, 4);
                             sotcTags.push_back({currentTagAddr, tag, v0, v1});
-                            if ((id == 0u || id == 3u || id == 4u) && tagQwc != 0u && (addr < 0x1000u || addr >= 0x02000000u) && (addr & 0x80000000u) == 0u)
+                            if ((id == 0u || id == 3u || id == 4u) && tagQwc != 0u && (addr < 0x1000u || addr >= PS2_RAM_SIZE) && (addr & 0x80000000u) == 0u)
                                 sotcSuspicious = true;
                         }
                         static const bool sotcTraceVifTagEnv = std::getenv("SOTC_TRACE_VIFTAG") != nullptr;
@@ -2398,6 +2414,66 @@ static void ps2xGifStat(int path, const uint8_t *data, uint32_t size)
 // TS2_HUD43=0 schaltet es ab.
 // Remember the render targets (FRAME_1/2.FBP from A+D, all GIF paths): a texture inside one of them is a
 // frame copy (blur, split-screen strips) and not HUD. TBP0 (64 words) vs. FBP (2048 words) -> FBP*32.
+// Lamp glow (TS2): the game draws the glow as 2D sprites that lie on the lamp in the 16:9 picture already. ts2_override
+// hands over the centres of the current draw (640 coordinates); the HUD squeeze leaves 2D packets centred on one alone.
+// MapMaker editor (TS2, Reddit report: tiles were placed beside the cursor in widescreen). ts2_override sets the input
+// tick whenever the editor draws its picture (0x409630, PAL 0x409DF8). The editor draws its grid as untextured lines,
+// which the HUD squeeze took for 3D and left at full 16:9 width, while cursor and tiles (2D sprites) were squeezed to 4:3:
+// the cursor sat over another grid cell than the one it pointed at. While the editor is up everything 2D, grid and
+// background included, is squeezed the same way, so the editor keeps its 4:3 layout. TS2_MAPEDIT_FIX=0 = old behaviour.
+std::atomic<uint64_t> g_ps2xMapEditorTick{0};
+// In a level (TS2): ts2_override sets the input tick from a game function that runs once per VBlank only while a level or
+// match runs (0x23FBC0, PAL 0x23FC10; zero calls in title, level select, difficulty and briefing, j1610). Without it the
+// story frontend (3D hub behind the menus) was taken for the game: panels sliding in crossed into the outer third, were
+// pushed to the 16:9 edge and jumped back (sweep 24 Nov, like issue #16). Not in a level = laid out like a menu.
+std::atomic<uint64_t> g_ps2xImLevelTick{0};
+// Width factor of the 2D squeeze: (4/3) / window aspect. 0.75 = 16:9; set every frame by the port (ts2WidescreenTick) from
+// the bridge's "fit any screen" aspect, so menus and HUD keep their shape at 16:10 (Steam Deck, 0.833), 21:9 (~0.55) and 32:9.
+std::atomic<float> g_ps2xHudFaktor{0.75f};
+static std::mutex g_ps2xGlowMx;
+static std::vector<float> g_ps2xGlowJetzt, g_ps2xGlowVorher;
+void ps2xGlowPunkte(const float *xy, uint32_t n)
+{
+    std::lock_guard<std::mutex> lk(g_ps2xGlowMx);
+    if (n == 0u && g_ps2xGlowJetzt.empty()) return;
+    g_ps2xGlowVorher.swap(g_ps2xGlowJetzt); g_ps2xGlowJetzt.assign(xy, xy + 2u * n);
+}
+// Flare halos (TS2 issue #28: the yellow core of a burning player in Virus/Flame Tag sat 25 % closer to the screen centre):
+// the halo draw 0x30A0D0 runs inside the glow list call, its sprite centres are appended to the current list.
+void ps2xGlowPunktDazu(float x, float y)
+{
+    std::lock_guard<std::mutex> lk(g_ps2xGlowMx);
+    if (g_ps2xGlowJetzt.size() < 1024u) { g_ps2xGlowJetzt.push_back(x); g_ps2xGlowJetzt.push_back(y); }
+}
+static bool ps2xIstGlow(float x0, float x1, float y0, float y1)
+{
+    if (x1 - x0 > 320.f || y1 - y0 > 320.f) return false;
+    const float cx = 0.5f * (x0 + x1), cy = 0.5f * (y0 + y1);
+    std::lock_guard<std::mutex> lk(g_ps2xGlowMx);
+    for (const auto *v : {&g_ps2xGlowJetzt, &g_ps2xGlowVorher})
+        for (size_t i = 0; i + 1 < v->size(); i += 2)
+            if (std::fabs((*v)[i] - cx) <= 2.5f && std::fabs((*v)[i + 1] - cy) <= 2.5f) return true;
+    return false;
+}
+// Aim-mode crosshair (TS2, issues #20/#21): ts2_override hands over its centre (640 coordinates) each frame. It belongs to
+// the picture like the aim point it marks, so the HUD edge rule (outer thirds to the 16:9 edge) must not move it.
+std::atomic<bool> g_ps2xZoomZiel{false};   // issue #21: TS2 looks through a scope (aim mode, zoomed); set by ts2_override each frame
+static std::mutex g_ps2xKreuzMx;
+static float g_ps2xKreuz[4] = {-1e9f, -1e9f, -1e9f, -1e9f};   // now x/y, previous x/y
+void ps2xKreuzPunkt(float x, float y)
+{
+    std::lock_guard<std::mutex> lk(g_ps2xKreuzMx);
+    g_ps2xKreuz[2] = g_ps2xKreuz[0]; g_ps2xKreuz[3] = g_ps2xKreuz[1]; g_ps2xKreuz[0] = x; g_ps2xKreuz[1] = y;
+}
+static bool ps2xIstKreuz(float x0, float x1, float y0, float y1)
+{
+    if (x1 - x0 > 80.f || y1 - y0 > 80.f) return false;
+    const float cx = 0.5f * (x0 + x1), cy = 0.5f * (y0 + y1);
+    std::lock_guard<std::mutex> lk(g_ps2xKreuzMx);
+    for (int i = 0; i < 4; i += 2)
+        if (std::fabs(g_ps2xKreuz[i] - cx) <= 3.f && std::fabs(g_ps2xKreuz[i + 1] - cy) <= 3.f) return true;
+    return false;
+}
 static uint32_t g_ps2xFbSeen[8] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u}; // FBP | FBW << 16
 static uint32_t g_ps2xFrame1Fbp = ~0u;   // FRAME_1.FBP as last set by the game (any path): the current draw target
 static void ps2xFbTrack(const uint8_t *data, uint32_t size)
@@ -2409,6 +2485,8 @@ static void ps2xFbTrack(const uint8_t *data, uint32_t size)
         const uint32_t nloop = lo & 0x7FFF, flg = (lo >> 58) & 3; uint32_t nreg = (lo >> 60) & 0xF; if (!nreg) nreg = 16;
         if (flg == 0)
         {
+            bool mitAd = false; for (uint32_t r = 0; r < nreg; ++r) mitAd |= ((hi >> (4 * r)) & 0xF) == 0xE;
+            if (!mitAd) { o += nloop * nreg * 16; if (lo & 0x8000) break; continue; }   // no A+D in the register list (1.4.3)
             for (uint32_t i = 0; i < nloop; ++i)
                 for (uint32_t r = 0; r < nreg; ++r, o += 16)
                 {
@@ -2488,6 +2566,103 @@ static void ps2xKopieLog(int path, const uint8_t *data, uint32_t size, uint64_t 
 
 // TS2_GROSSLOG=<tick,tick,...>: diagnosis for issue #3 (grey smoke wall). For the listed VBlank ticks, sums up per
 // texture/blend state the large alpha-blended textured primitives of PATH1 (count, biggest box, one sample).
+// TS2 online co-op, own screen per PC (29 Nov, trailer): the other players' views are still drawn every frame (the
+// simulation needs them), moved to the corner 511,447 with a one pixel scissor (SCISSOR_1 = 511..511, 447..447).
+// Inside such a hidden view the game sets per-portal scissor rects; those lie outside the picture, and an empty rect
+// falls back to the FULL screen (0..511, 0..447). The hidden view's geometry was then drawn over the own picture
+// wherever it was nearer than the own scene (its depth clear is clipped away too): a grey textured block at the
+// Siberia tunnel exit, where the own view only shows far away things. Only on PCs whose own view is not drawn last
+// (host with 2 players, players 1-3 with 4). Measured with TS2_SCISEQ (j2166): a hidden view starts with the one
+// pixel scissor and ends with its post-process copies over its own rect (x 511..1022, y 447..895); then the next own
+// view (rect 0..510, 0..446) or the HUD follows. Fix in the GIF stream: inside a hidden view every scissor write
+// becomes the one pixel rect. Draw order and game state stay untouched. TS2_KOOP_SCI=0 = old behaviour.
+std::atomic<uint64_t> g_ps2xKoopVersteckTick{0};
+static bool ps2xKoopSciFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> &out)
+{
+    static const bool an = [] { const char *e = std::getenv("TS2_KOOP_SCI"); return !(e && *e == '0'); }();
+    if (!an || !g_ps2xKoopVersteckTick.load(std::memory_order_relaxed)) return false;   // never in single player / split screen
+    constexpr uint64_t kVersteckt = 511ull | (511ull << 16) | (447ull << 32) | (447ull << 48);
+    constexpr uint64_t kMaske = 0x7FFull | (0x7FFull << 16) | (0x7FFull << 32) | (0x7FFull << 48);
+    static bool versteckt = false;
+    static int32_t ox = 1792 * 16, oy = 1824 * 16;   // XYOFFSET_1
+    static int32_t bx0 = INT32_MAX, bx1 = INT32_MIN, by0 = INT32_MAX, by1 = INT32_MIN;   // draws since the last scissor write (screen pixels)
+    auto vert = [&](int32_t x, int32_t y) { x = (x - ox) >> 4; y = (y - oy) >> 4; bx0 = std::min(bx0, x); bx1 = std::max(bx1, x); by0 = std::min(by0, y); by1 = std::max(by1, y); };
+    static long logRest = [] { const char *e = std::getenv("TS2_KOOP_SCILOG"); return e ? std::atol(e) : 0L; }();
+    bool kopiert = false; uint32_t o = 0;
+    while (o + 16 <= size)
+    {
+        uint64_t lo, hi; std::memcpy(&lo, data + o, 8); std::memcpy(&hi, data + o + 8, 8); o += 16;
+        const uint32_t nloop = lo & 0x7FFF, flg = (lo >> 58) & 3; uint32_t nreg = (lo >> 60) & 0xF; if (!nreg) nreg = 16;
+        if (flg == 0)
+        {
+            for (uint32_t i = 0; i < nloop; ++i)
+                for (uint32_t r = 0; r < nreg; ++r, o += 16)
+                {
+                    if (o + 16 > size) return kopiert;
+                    const uint32_t rg = (hi >> (4 * r)) & 0xF;
+                    if (rg == 0x4 || rg == 0x5) { uint16_t x, y; std::memcpy(&x, data + o, 2); std::memcpy(&y, data + o + 4, 2); vert(x, y); continue; }
+                    if (rg != 0xE) continue;
+                    const uint32_t ad = data[o + 8]; uint64_t v; std::memcpy(&v, data + o, 8);
+                    if (ad == 0x04 || ad == 0x05 || ad == 0x0C || ad == 0x0D) { vert(int32_t(v & 0xFFFF), int32_t((v >> 16) & 0xFFFF)); continue; }
+                    if (ad == 0x18) { ox = int32_t(v & 0xFFFF); oy = int32_t((v >> 32) & 0xFFFF); continue; }
+                    if (ad == 0x4C) { versteckt = false; continue; }   // another render target: never part of a hidden view
+                    if (ad != 0x40) continue;
+                    v &= kMaske;
+                    // the hidden view just drew its post-process copies over its own rect: it is finished
+                    const bool ende = bx0 >= 509 && bx1 >= 1020 && by0 >= 446 && by1 >= 895;
+                    bx0 = by0 = INT32_MAX; bx1 = by1 = INT32_MIN;
+                    if (v == kVersteckt) { versteckt = true; continue; }
+                    if (!versteckt) continue;
+                    if (ende) { versteckt = false; continue; }
+                    if (!kopiert) { out.assign(data, data + size); kopiert = true; }
+                    if (logRest > 0) { --logRest; std::fprintf(stderr, "[koop] hidden view scissor %u..%u,%u..%u -> one pixel\n", unsigned(v & 0x7FF), unsigned((v >> 16) & 0x7FF), unsigned((v >> 32) & 0x7FF), unsigned((v >> 48) & 0x7FF)); }
+                    std::memcpy(out.data() + o, &kVersteckt, 8);
+                }
+        }
+        else if (flg == 1) o += ((nloop * nreg + 1) / 2) * 16;
+        else o += nloop * 16;
+        if (lo & 0x8000) break;
+    }
+    return kopiert;
+}
+
+// current SCISSOR_1/2 as the GS sees them (all paths, submit order); only for TS2_GROSSLOG diagnosis
+static uint64_t g_ps2xSci[2] = {0, 0}; static uint64_t g_ps2xFrameT = 0, g_ps2xXyoffT = 0;
+static void ps2xSciTrack(const uint8_t *data, uint32_t size, uint64_t tick, int path)
+{
+    static const uint64_t seqTick = [] { const char *e = std::getenv("TS2_SCISEQ"); return e ? std::strtoull(e, nullptr, 10) : ~0ull; }();
+    const bool seq = tick == seqTick;
+    static uint32_t nPrim = 0; static int32_t bx0 = 1 << 30, bx1 = -(1 << 30), by0 = 1 << 30, by1 = -(1 << 30);
+    auto flush = [&](const char *was, uint64_t v) {
+        if (!seq) return;
+        std::fprintf(stderr, "[SEQ] p%d prims %u box %d..%d,%d..%d | %s %llx\n", path, nPrim, nPrim ? bx0 / 16 - 1792 : 0, nPrim ? bx1 / 16 - 1792 : 0, nPrim ? by0 / 16 - 1824 : 0, nPrim ? by1 / 16 - 1824 : 0, was, (unsigned long long)v);
+        nPrim = 0; bx0 = by0 = 1 << 30; bx1 = by1 = -(1 << 30); };
+    uint32_t o = 0;
+    while (o + 16 <= size)
+    {
+        uint64_t lo, hi; std::memcpy(&lo, data + o, 8); std::memcpy(&hi, data + o + 8, 8); o += 16;
+        const uint32_t nloop = lo & 0x7FFF, flg = (lo >> 58) & 3; uint32_t nreg = (lo >> 60) & 0xF; if (!nreg) nreg = 16;
+        if (flg == 0)
+        {
+            for (uint32_t i = 0; i < nloop; ++i)
+                for (uint32_t r = 0; r < nreg; ++r, o += 16)
+                {
+                    if (o + 16 > size) return;
+                    const uint32_t rg = (hi >> (4 * r)) & 0xF;
+                    if (rg == 0xE) { const uint32_t ad = data[o + 8]; uint64_t v; std::memcpy(&v, data + o, 8);
+                        if (ad == 0x40 || ad == 0x41) { flush(ad == 0x40 ? "SCISSOR_1" : "SCISSOR_2", v); g_ps2xSci[ad - 0x40] = v; }
+                        else if (ad == 0x4C) { if (v != g_ps2xFrameT) flush("FRAME_1", v); g_ps2xFrameT = v; }
+                        else if (ad == 0x18) { if (v != g_ps2xXyoffT) flush("XYOFFSET_1", v); g_ps2xXyoffT = v; }
+                        else if (seq && (ad == 0x04 || ad == 0x05)) { const int32_t x = int32_t(v & 0xFFFF), y = int32_t((v >> 16) & 0xFFFF); ++nPrim; bx0 = std::min(bx0, x); bx1 = std::max(bx1, x); by0 = std::min(by0, y); by1 = std::max(by1, y); } }
+                    else if (seq && (rg == 0x4 || rg == 0x5)) { uint16_t x, y; std::memcpy(&x, data + o, 2); std::memcpy(&y, data + o + 4, 2); ++nPrim; bx0 = std::min<int32_t>(bx0, x); bx1 = std::max<int32_t>(bx1, x); by0 = std::min<int32_t>(by0, y); by1 = std::max<int32_t>(by1, y); }
+                }
+        }
+        else if (flg == 1) o += ((nloop * nreg + 1) / 2) * 16;
+        else o += nloop * 16;
+        if (lo & 0x8000) break;
+    }
+}
+
 static void ps2xGrossLog(const uint8_t *data, uint32_t size, uint64_t tick)
 {
     static const std::vector<uint64_t> ticks = [] { std::vector<uint64_t> v; const char *e = std::getenv("TS2_GROSSLOG");
@@ -2512,24 +2687,33 @@ static void ps2xGrossLog(const uint8_t *data, uint32_t size, uint64_t tick)
         akt = tick;
     }
     if (std::find(ticks.begin(), ticks.end(), tick) == ticks.end()) return;
-    static uint32_t prim = 0; static uint64_t tex0 = 0, clamp = 0, alpha = 0, test = 0;
+    static uint32_t prim = 0; static uint64_t tex0 = 0, clamp = 0, alpha = 0, test = 0; static uint64_t frame1 = 0, xyoff1 = 0;
     struct V { int32_t x, y; float s, t, q; uint32_t rgba; };
     static V vv[3]; static int nv = 0; static float cs = 0, ct = 0, cq = 1; static uint32_t crgba = 0;
     auto kick = [&](int32_t x, int32_t y, bool adc) {
         vv[0] = vv[1]; vv[1] = vv[2]; vv[2] = V{x, y, cs, ct, cq, crgba}; ++nv;
         const uint32_t typ = prim & 7; const int need = typ == 6 ? 2 : 3;
-        if (adc || typ < 3 || nv < need || !(prim & 0x40) || !(prim & 0x10)) return;
+        if (adc || typ < 3 || nv < need || !(prim & 0x10)) return;
         if (typ == 3 && nv % 3) return; if (typ == 6 && nv % 2) return;
         int32_t x0 = vv[2].x, x1 = x0, y0 = vv[2].y, y1 = y0;
         for (int i = 3 - need; i < 3; ++i) { x0 = std::min(x0, vv[i].x); x1 = std::max(x1, vv[i].x); y0 = std::min(y0, vv[i].y); y1 = std::max(y1, vv[i].y); }
         const int32_t w = (x1 - x0) / 16, h = (y1 - y0) / 16;
-        if (w < 100 || h < 80) return;
-        Sum &e = sum[{prim, tex0, alpha, test, clamp}]; ++e.n;
+        // TS2_GROSSBOX=x0,y0,x1,y1 (screen pixels, relative to 1792/1824): every size, only primitives touching that box
+        static const std::array<int32_t, 4> box = [] { std::array<int32_t, 4> b{-1, -1, -1, -1}; if (const char *e = std::getenv("TS2_GROSSBOX")) std::sscanf(e, "%d,%d,%d,%d", &b[0], &b[1], &b[2], &b[3]); return b; }();
+        static const bool nachFbp = std::getenv("TS2_GROSSFBP") != nullptr;   // every primitive drawn into a target other than the two frames (FBP 0 / 0x70)
+        frame1 = g_ps2xFrameT; xyoff1 = ((g_ps2xXyoffT & 0xFFFF) >> 4) | ((((g_ps2xXyoffT >> 32) & 0xFFFF) >> 4) << 16);
+        if (nachFbp) { const uint32_t f = frame1 & 0x1FF; if (f == 0u || f == 0x70u) return; }
+        else if (box[0] >= 0) { const int32_t bx0 = x0 / 16 - 1792, bx1 = x1 / 16 - 1792, by0 = y0 / 16 - 1824, by1 = y1 / 16 - 1824;
+            if (bx1 < box[0] || bx0 > box[2] || by1 < box[1] || by0 > box[3]) return; }
+        else if (w < 100 || h < 80) return;
+        Sum &e = sum[{prim, tex0, alpha, (frame1 & 0xFFFFFFFFull) | (xyoff1 << 32), clamp ^ (g_ps2xSci[(prim >> 9) & 1] << 1)}]; ++e.n;
         if (w * h > e.w * e.h)
         {
-            e.w = w; e.h = h; char buf[400]; int o2 = 0;
+            e.w = w; e.h = h; char buf[520]; int o2 = 0;
             for (int i = 3 - need; i < 3; ++i)
                 o2 += std::snprintf(buf + o2, sizeof(buf) - o2, " | xy %d,%d st %.3f,%.3f q %.4f rgba %08x", vv[i].x / 16, vv[i].y / 16, vv[i].s, vv[i].t, vv[i].q, vv[i].rgba);
+            {   const uint64_t sc = g_ps2xSci[(prim >> 9) & 1];
+                o2 += std::snprintf(buf + o2, sizeof(buf) - o2, " | ctxt %u sci %u..%u,%u..%u", (prim >> 9) & 1, unsigned(sc & 0x7FF), unsigned((sc >> 16) & 0x7FF), unsigned((sc >> 32) & 0x7FF), unsigned((sc >> 48) & 0x7FF)); }
             e.probe = buf;
         }
     };
@@ -2563,6 +2747,7 @@ static void ps2xGrossLog(const uint8_t *data, uint32_t size, uint64_t tick)
                         else if (ad == 0x08) clamp = v;
                         else if (ad == 0x42) alpha = v;
                         else if (ad == 0x47) test = v;
+
                         else if (ad == 0x04 || ad == 0x05) kick(static_cast<int32_t>(v & 0xFFFF), static_cast<int32_t>((v >> 16) & 0xFFFF), false);
                         else if (ad == 0x0C || ad == 0x0D) kick(static_cast<int32_t>(v & 0xFFFF), static_cast<int32_t>((v >> 16) & 0xFFFF), true);
                     }
@@ -2670,7 +2855,8 @@ static bool ps2xDunstFix(const uint8_t *data, uint32_t size, std::vector<uint8_t
     static const int weich = [] { const char *e = std::getenv("TS2_DUNST_WEICH"); return e && *e ? std::clamp(std::atoi(e), 0, 64) : 8; }();
     if (proz >= 100 && weich <= 0) return false;
     static int32_t ofx = 1728 * 16, ofy = 1824 * 16;
-    std::vector<uint32_t> aOffs, fixOffs, uvOffs, tagOffs; std::vector<bool> aPacked, uvAd;
+    thread_local std::vector<uint32_t> aOffs, fixOffs, uvOffs, tagOffs; thread_local std::vector<bool> aPacked, uvAd;   // reused (1.4.3)
+    aOffs.clear(); fixOffs.clear(); uvOffs.clear(); tagOffs.clear(); aPacked.clear(); uvAd.clear();
     int32_t mn = INT32_MAX, mx = INT32_MIN, ymn = INT32_MAX, ymx = INT32_MIN; uint32_t umn = 0xFFFF, umx = 0, nV = 0;
     uint32_t prim = 0, curU = 0; bool sprite = false, tme = false, alleSprite = true;
     uint32_t o = 0;
@@ -2697,6 +2883,7 @@ static bool ps2xDunstFix(const uint8_t *data, uint32_t size, std::vector<uint8_t
                     mn = std::min<int32_t>(mn, x); mx = std::max<int32_t>(mx, x); ymn = std::min<int32_t>(ymn, y); ymx = std::max<int32_t>(ymx, y);
                     umn = std::min(umn, curU); umx = std::max(umx, curU); ++nV;
                     sprite = (prim & 7) == 6; tme = (prim & 0x10) != 0; if (!sprite || !tme || !((prim >> 8) & 1)) alleSprite = false;
+                    if (!alleSprite || nV > 8) return false;   // early out (1.4.3): such a packet is never changed below
                 }
             }
         if (lo & 0x8000) break;
@@ -2749,6 +2936,143 @@ static bool ps2xDunstFix(const uint8_t *data, uint32_t size, std::vector<uint8_t
 }
 
 
+// TS2_VOLLLOG=<n> (research, low stimulus mode): logs up to n GIF packets that draw a full-screen primitive without
+// texture (hit flash / screen tint candidates): prim, colour, alpha, size, tick.
+extern std::atomic<uint64_t> g_ps2xInputTick;
+static void ps2xVollLog(const uint8_t *data, uint32_t size)
+{
+    static long rest = [] { const char *e = std::getenv("TS2_VOLLLOG"); return e ? std::atol(e) : 0L; }();
+    if (rest <= 0) return;
+    static const uint64_t ab = [] { const char *e = std::getenv("TS2_VOLLLOG_AB"); return e ? std::strtoull(e, nullptr, 10) : 0ull; }();
+    if (g_ps2xInputTick.load(std::memory_order_relaxed) < ab) return;
+    uint32_t prim = 0, rgba = 0, o = 0; uint64_t alpha = 0;
+    int32_t mn = INT32_MAX, mx = INT32_MIN, ymn = INT32_MAX, ymx = INT32_MIN; uint32_t nV = 0; bool tme = false;
+    while (o + 16 <= size)
+    {
+        uint64_t lo, hi; std::memcpy(&lo, data + o, 8); std::memcpy(&hi, data + o + 8, 8); o += 16;
+        const uint32_t nloop = lo & 0x7FFF, flg = (lo >> 58) & 3; uint32_t nreg = (lo >> 60) & 0xF; if (!nreg) nreg = 16;
+        if ((lo >> 46) & 1) prim = (lo >> 47) & 0x7FF;
+        if (flg != 0) { o += flg == 1 ? ((nloop * nreg + 1) / 2) * 16 : nloop * 16; if (lo & 0x8000) break; continue; }
+        for (uint32_t i = 0; i < nloop; ++i)
+            for (uint32_t r = 0; r < nreg; ++r, o += 16)
+            {
+                if (o + 16 > size) return;
+                uint32_t reg = (hi >> (4 * r)) & 0xF; uint64_t v; std::memcpy(&v, data + o, 8); bool ad = false;
+                if (reg == 0xE) { reg = data[o + 8]; ad = true; if (reg == 0x00) prim = v & 0x7FF; else if (reg == 0x42 || reg == 0x43) alpha = v; }
+                if (reg == 0x01) rgba = ad ? static_cast<uint32_t>(v) : (data[o] | data[o + 4] << 8 | data[o + 8] << 16 | static_cast<uint32_t>(data[o + 12]) << 24);
+                else if (reg == 0x04 || reg == 0x05)
+                {
+                    uint16_t x, y; std::memcpy(&x, data + o, 2); std::memcpy(&y, data + o + (ad ? 2 : 4), 2);
+                    mn = std::min<int32_t>(mn, x); mx = std::max<int32_t>(mx, x); ymn = std::min<int32_t>(ymn, y); ymx = std::max<int32_t>(ymx, y); ++nV;
+                    tme = (prim & 0x10) != 0;
+                }
+            }
+        if (lo & 0x8000) break;
+    }
+    // TS2_ROTLOG=1 (with TS2_VOLLLOG=n): every primitive group with a red colour, any size (hit flash, damage arcs)
+    static const bool rot = std::getenv("TS2_ROTLOG") != nullptr;
+    if (rot && nV)
+    {
+        const uint32_t r = rgba & 0xFF, g = (rgba >> 8) & 0xFF, b = (rgba >> 16) & 0xFF;
+        if (r > 100 && g < r / 2 && b < r / 2)
+        {
+            --rest;
+            std::fprintf(stderr, "[ROT] t=%llu prim %03x rgba %08x alpha %llx box %.0f,%.0f..%.0f,%.0f verts %u tme %d\n", (unsigned long long)g_ps2xInputTick.load(std::memory_order_relaxed),
+                         prim, rgba, (unsigned long long)alpha, mn / 16.0f, ymn / 16.0f, mx / 16.0f, ymx / 16.0f, nV, tme ? 1 : 0);
+        }
+        return;
+    }
+    if (!nV || nV > 16 || tme) return;
+    const float w = (mx - mn) / 16.0f, h = (ymx - ymn) / 16.0f;
+    if (w < 400.0f || h < 300.0f) return;
+    --rest;
+    std::fprintf(stderr, "[VOLL] t=%llu prim %03x rgba %08x alpha %llx size %.0fx%.0f verts %u\n", (unsigned long long)g_ps2xInputTick.load(std::memory_order_relaxed),
+                 prim, rgba, (unsigned long long)alpha, w, h, nV);
+}
+
+// Low stimulus mode (hit tint): when the player is hit, TS2 copies the finished frame over itself (PRIM 0x15C,
+// textured, gouraud, ~38 vertices covering the whole screen) with red vertex colours, the darker vertices in the
+// middle giving a vignette. Found with TS2_ROTLOG in deathmatch (17 Nov). Option 40 / TS2_REIZARM=<0..100> keeps
+// that much of the colour tint (100 = original, 0 = the copy is grey, keeps its brightness but loses the red).
+static bool ps2xReizarm(const uint8_t *data, uint32_t size, std::vector<uint8_t> &out)
+{
+    static const int envProz = [] { const char *e = std::getenv("TS2_REIZARM"); return e && *e ? std::clamp(std::atoi(e), 0, 100) : 100; }();
+    static uint32_t pakete = 0, naechste = 0; static int proz = 100;
+    if (++pakete >= naechste) { proz = std::clamp(::ps2xGsBridgeOption(40, envProz), 0, 100); naechste = pakete + 256; }
+    if (proz >= 100) return false;
+    std::vector<std::pair<uint32_t, bool>> farben;   // RGBAQ offset, packed
+    int32_t mn = INT32_MAX, mx = INT32_MIN, ymn = INT32_MAX, ymx = INT32_MIN; uint32_t nV = 0, prim = 0; bool fremd = false;
+    uint32_t o = 0;
+    while (o + 16 <= size)
+    {
+        uint64_t lo, hi; std::memcpy(&lo, data + o, 8); std::memcpy(&hi, data + o + 8, 8); o += 16;
+        const uint32_t nloop = lo & 0x7FFF, flg = (lo >> 58) & 3; uint32_t nreg = (lo >> 60) & 0xF; if (!nreg) nreg = 16;
+        if ((lo >> 46) & 1) prim = (lo >> 47) & 0x7FF;
+        if (flg != 0) { o += flg == 1 ? ((nloop * nreg + 1) / 2) * 16 : nloop * 16; if (lo & 0x8000) break; continue; }
+        for (uint32_t i = 0; i < nloop; ++i)
+            for (uint32_t r = 0; r < nreg; ++r, o += 16)
+            {
+                if (o + 16 > size) return false;
+                uint32_t reg = (hi >> (4 * r)) & 0xF; uint64_t v; std::memcpy(&v, data + o, 8); bool ad = false;
+                if (reg == 0xE) { reg = data[o + 8]; ad = true; if (reg == 0x00) prim = v & 0x7FF; }
+                if (reg == 0x01) farben.push_back({o, !ad});
+                else if (reg == 0x04 || reg == 0x05)
+                {
+                    if ((prim & 0x1FF) != 0x15C) fremd = true;
+                    uint16_t x, y; std::memcpy(&x, data + o, 2); std::memcpy(&y, data + o + (ad ? 2 : 4), 2);
+                    mn = std::min<int32_t>(mn, x); mx = std::max<int32_t>(mx, x); ymn = std::min<int32_t>(ymn, y); ymx = std::max<int32_t>(ymx, y); ++nV;
+                }
+            }
+        if (lo & 0x8000) break;
+    }
+    if (fremd || nV < 8 || farben.empty() || (mx - mn) / 16 < 600 || (ymx - ymn) / 16 < 400) return false;
+    out.assign(data, data + size);
+    bool geaendert = false;
+    for (auto [off, packed] : farben)
+    {
+        uint8_t *c[3] = {&out[off], &out[off + (packed ? 4 : 1)], &out[off + (packed ? 8 : 2)]};
+        const int m = (*c[0] + *c[1] + *c[2]) / 3;
+        for (auto *k : c) { const int n = m + (*k - m) * proz / 100; if (n != *k) { *k = static_cast<uint8_t>(n); geaendert = true; } }
+    }
+    static long logR = [] { const char *e = std::getenv("TS2_REIZLOG"); return e ? std::atol(e) : 0L; }();
+    if (geaendert && logR > 0) { --logR; std::fprintf(stderr, "[REIZ] t=%llu tint %d%%, %zu colours\n", (unsigned long long)g_ps2xInputTick.load(std::memory_order_relaxed), proz, farben.size()); }
+    return geaendert;
+}
+
+// Low stimulus mode (health arc): when the player is hit, TS2 fades in the yellow/red health arc on the left as
+// textured, gouraud triangle strips (PRIM 0x05C, 4 vertices per band, many bands per frame). Option 41 /
+// TS2_LEBENSBOGEN=<0..100> scales its opacity (100 = original). Measured with TS2_ROTLOG in deathmatch (17 Nov).
+static bool ps2xLebensbogen(const uint8_t *data, uint32_t size, std::vector<uint8_t> &out)
+{
+    static const int envProz = [] { const char *e = std::getenv("TS2_LEBENSBOGEN"); return e && *e ? std::clamp(std::atoi(e), 0, 100) : 100; }();
+    static uint32_t pakete = 0, naechste = 0; static int proz = 100;
+    if (++pakete >= naechste) { proz = std::clamp(::ps2xGsBridgeOption(41, envProz), 0, 100); naechste = pakete + 256; }
+    if (proz >= 100) return false;
+    std::vector<std::pair<uint32_t, bool>> farben; uint32_t nV = 0, prim = 0; bool fremd = false;
+    uint32_t o = 0;
+    while (o + 16 <= size)
+    {
+        uint64_t lo, hi; std::memcpy(&lo, data + o, 8); std::memcpy(&hi, data + o + 8, 8); o += 16;
+        const uint32_t nloop = lo & 0x7FFF, flg = (lo >> 58) & 3; uint32_t nreg = (lo >> 60) & 0xF; if (!nreg) nreg = 16;
+        if ((lo >> 46) & 1) prim = (lo >> 47) & 0x7FF;
+        if (flg != 0) { o += flg == 1 ? ((nloop * nreg + 1) / 2) * 16 : nloop * 16; if (lo & 0x8000) break; continue; }
+        for (uint32_t i = 0; i < nloop; ++i)
+            for (uint32_t r = 0; r < nreg; ++r, o += 16)
+            {
+                if (o + 16 > size) return false;
+                uint32_t reg = (hi >> (4 * r)) & 0xF; uint64_t v; std::memcpy(&v, data + o, 8); bool ad = false;
+                if (reg == 0xE) { reg = data[o + 8]; ad = true; if (reg == 0x00) prim = v & 0x7FF; }
+                if (reg == 0x01) farben.push_back({o, !ad});
+                else if (reg == 0x04 || reg == 0x05) { if ((prim & 0x1FF) != 0x05C) fremd = true; ++nV; }
+            }
+        if (lo & 0x8000) break;
+    }
+    if (fremd || !nV || farben.empty()) return false;
+    out.assign(data, data + size);
+    for (auto [off, packed] : farben) { uint8_t &a = out[off + (packed ? 12 : 3)]; a = static_cast<uint8_t>(a * proz / 100); }
+    return true;
+}
+
 // Diagonal self copy (GitHub issue #9, "double vision", streaks): every frame TS2 draws the finished frame onto itself
 // with 64 px wide triangle strips (PRIM 0x15C, FST, ALPHA 0x44 = (Cs-Cd)*As+Cd, half transparent), UV = XY + 0.5 texel.
 // The PS2 samples at the pixel's top left corner, so +0.5 hits the texel centre: an exact copy. The PC renderer
@@ -2792,7 +3116,7 @@ static bool ps2xVersatzFix(const uint8_t *data, uint32_t size, std::vector<uint8
                             uint32_t ua = 0; if (letzt.off != ~0u) std::memcpy(&ua, data + letzt.off, 4);
                             std::fprintf(stderr, "[VERSATZ] v prim %x tbp %x psm %u bild %d uvreg %d u %u xy %d,%d of %d\n", prim, tbp, psm, ps2xTexIstBild(tbp) ? 1 : 0, letzt.off != ~0u ? 1 : 0, ua & 0x3FFF, (x - ofx) / 16, (y - ofy) / 16, ofx / 16); }
                     }
-                    const bool kopie = (prim & 0x150) == 0x150 && (prim & 7) == 4 && psm <= 2 && ps2xTexIstBild(tbp) && letzt.off != ~0u;   // FRAME/ALPHA may come through another path: the small UV offset checked below is the signature
+                    const bool kopie = (prim & 0x150) == 0x150 && (prim & 7) == 4 && psm <= 2 && ps2xTexIstBild(tbp) && letzt.off != ~0u;   // FRAME/ALPHA may come through another path: the exact one-texel diagonal shift checked below is the signature
                     if (!kopie)
                     {
                         static long logK = [] { const char *e = std::getenv("TS2_VERSATZLOG"); return e ? std::atol(e) * 4 : 0L; }();
@@ -2807,7 +3131,7 @@ static bool ps2xVersatzFix(const uint8_t *data, uint32_t size, std::vector<uint8
     }
     (void)fremd; (void)nV;
     if (!aendern || verts.empty()) return false;   // other paths: only follow the register state (PRIM, TEX0 can come from there)
-    // only vertices whose UV lies up to 2.5 texels away from their XY are changed
+    // only vertices whose UV lies exactly one texel (16 +- 4) right and down of their XY are changed
     auto lesen = [&](const Uv &u, int32_t &uu, int32_t &vv) { uint32_t a, b; std::memcpy(&a, data + u.off, 4); std::memcpy(&b, data + u.off + 4, 4);
         if (u.ad) { uu = a & 0x3FFF; vv = (a >> 16) & 0x3FFF; } else { uu = a & 0x3FFF; vv = b & 0x3FFF; } };
     std::vector<bool> passt(verts.size(), false); size_t nPasst = 0;
@@ -2850,7 +3174,7 @@ static bool ps2xNachziehFix(const uint8_t *data, uint32_t size, std::vector<uint
     if (an) return false;
     // While the sniper scope is up this pass is part of the scope picture (darker, green, sharper edge of the reticle
     // field); without it the scope view was about 15 % brighter and milky compared to the original (PCSX2 reference
-    // run, 16 Nov). So it is never removed while the scope shows.
+    // run with a real BIOS, 16 Nov). So it is never removed while the scope shows.
     {
         const long long jetzt = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
         if (jetzt - g_ps2xScopeMs.load(std::memory_order_relaxed) < 400) return false;
@@ -3077,6 +3401,17 @@ static bool ps2xScopeKlarFix(const uint8_t *data, uint32_t size, std::vector<uin
 // In the next frame a packet only moves to the edge if its whole block was in the outer quarter - this keeps
 // texts made of many single packets (mission messages) together while ammo/timers go to the edge.
 struct Ps2xHudBox { float x0, x1, y0, y1; };
+// Edge-anchored HUD blocks of the previous frame (narrow, centred in the left/right third): written by ps2xHudFix,
+// read by the radar rule (TS2 arcade radar: ring, half ring, blips and backing panel must move to the edge together)
+static std::vector<Ps2xHudBox> s_ps2xRandBloecke;
+// Packet belongs to an edge HUD block when its centre lies in the block (+-24 px) and it is not wider than 200 px. Full
+// containment missed the radar ping ring: it grows past the block, was left unsqueezed and showed as a wide ellipse
+// over the radar for a few frames (trailer check 30 Nov).
+static inline bool ps2xImRandBlock(const Ps2xHudBox &g, float x0, float x1, float y0, float y1)
+{
+    const float cx = (x0 + x1) * 0.5f, cy = (y0 + y1) * 0.5f;
+    return x1 - x0 < 200.0f && y1 - y0 < 200.0f && cx >= g.x0 - 24.0f && cx <= g.x1 + 24.0f && cy >= g.y0 - 24.0f && cy <= g.y1 + 24.0f;
+}
 static void ps2xHudBloecke(std::vector<Ps2xHudBox> &b)
 {
     auto beruehrt = [](const Ps2xHudBox &p, const Ps2xHudBox &q) {
@@ -3157,6 +3492,7 @@ static void ps2xMenuBloecke(const std::vector<Ps2xHudBox> &roh, std::vector<Ps2x
 
 static uint64_t s_ps2xTest1 = 0;   // TEST_1 as last set by the game (depth test state across packets)
 static uint64_t s_ps2xScissor1 = 0x01DF0000027Full;   // SCISSOR_1 as last set by the game (GS state across packets)
+static uint64_t s_ps2xAlpha1Log = 0;   // ALPHA_1 (A+D 0x42), for the PS2X_HUDLOG3 research log only
 static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> &out, uint64_t bild)
 {
     const uint64_t scStart = s_ps2xScissor1;   // state at the start of this packet
@@ -3173,6 +3509,21 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
     static uint32_t prmodeAc = 1, prmode = 0;
     auto tme = [&]() { return ((prmodeAc ? curPrim : prmode) & 0x10) != 0; };
     auto untexSprite = [&]() { return (curPrim & 7) == 6 && !tme(); };
+    static const bool mapEditFix = [] { const char *e = std::getenv("TS2_MAPEDIT_FIX"); return !(e && *e == '0'); }();
+    const uint64_t mapEdT = g_ps2xMapEditorTick.load(std::memory_order_relaxed), nowT = g_ps2xInputTick.load(std::memory_order_relaxed);
+    const bool imEditor = mapEditFix && mapEdT != 0u && nowT >= mapEdT && nowT - mapEdT <= 3u;
+    // Untextured lines/triangles (not SPRITEs) were taken for 3D and kept their stretched 16:9 place, while the text next to
+    // them was squeezed to 4:3: the highlight bar in the pause menu inventory stuck out to the left (sweep 24 Nov), the
+    // MapMaker grid sat beside cursor and tiles. In the editor all of them are 2D; elsewhere those at the HUD depth (0 or
+    // 0xFFFFFFFF, the 3D world never draws there). TS2_FLACH2D=0 = only the editor rule.
+    static const bool flach2d = [] { const char *e = std::getenv("TS2_FLACH2D"); return !(e && *e == '0'); }();
+    auto flach = [&](uint32_t o, bool ad) {
+        if (tme()) return false;
+        if (imEditor) return true;
+        if (!flach2d) return false;
+        uint32_t z = 0; if (ad) std::memcpy(&z, data + o + 4, 4); else std::memcpy(&z, data + o + 8, 4);
+        return z == 0u || z == 0xFFFFFFFFu;
+    };
     std::vector<uint32_t> scissorOffs; uint32_t eopTagOff = ~0u, eopEnde = size;   // SCISSOR_1/2 (A+D) in the packet, last GIFtag
     auto walk = [&](auto &&onXyz) {
         uint32_t o = 0; bool fst = false;
@@ -3192,7 +3543,7 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
                         const uint32_t reg = (hi >> (4 * r)) & 0xF;
                         if (reg == 0x6) { uint64_t t; std::memcpy(&t, data + o, 8); curTbp = t & 0x3FFF; }
                         else if (reg == 0x3) { uint64_t u; std::memcpy(&u, data + o, 8); curU = u & 0x3FFF; curV = (u >> 32) & 0x3FFF; }
-                        else if (reg == 0x4 || reg == 0x5 || reg == 0xC || reg == 0xD) onXyz(o, fst || untexSprite(), false);
+                        else if (reg == 0x4 || reg == 0x5 || reg == 0xC || reg == 0xD) onXyz(o, fst || untexSprite() || flach(o, false), false);
                         else if (reg == 0xE)
                         {
                             uint64_t dlo; std::memcpy(&dlo, data + o, 8); const uint32_t ad = data[o + 8];
@@ -3201,10 +3552,11 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
                             else if (ad == 0x03) { curU = dlo & 0x3FFF; curV = (dlo >> 16) & 0x3FFF; }
                             else if (ad == 0x06) curTbp = dlo & 0x3FFF;
                             else if (ad == 0x47) s_ps2xTest1 = dlo;
+                            else if (ad == 0x42) s_ps2xAlpha1Log = dlo;
                             else if (ad == 0x1A) prmodeAc = dlo & 1;
                             else if (ad == 0x1B) prmode = dlo & 0x7FF;
                             else if (ad == 0x40 || ad == 0x41) { scissorOffs.push_back(o); if (ad == 0x40) std::memcpy(&s_ps2xScissor1, data + o, 8); }
-                            else if (ad == 0x04 || ad == 0x05 || ad == 0x0C || ad == 0x0D) onXyz(o, fst || untexSprite(), true);
+                            else if (ad == 0x04 || ad == 0x05 || ad == 0x0C || ad == 0x0D) onXyz(o, fst || untexSprite() || flach(o, true), true);
                         }
                     }
             }
@@ -3217,6 +3569,7 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
     // Strip copy: SPRITE whose texture is mapped 1:1 (or 1:2) onto the screen and is >= 64 px high
     // (screen copy in side strips, e.g. blur in split screen; the strip U starts at 0 for each strip).
     uint32_t sprPrimW = ~0u, sprPar = 0, nSprKopie = 0, nSpr = 0, nScope = 0; int32_t px0 = 0, py0 = 0; uint32_t pu0 = 0, pv0 = 0;
+    uint32_t nKopieBild = 0;   // vertices whose texture really is a picture buffer
     uint32_t nVert = 0, nKopie = 0, uMin = 0xFFFF, uMax = 0, vMin = 0xFFFF, vMax = 0, primSeen = 0;
     // 2D vertices: FST primitives and untextured SPRITEs (crosshair, health bars, scope darkening)
     uint32_t nUntexSpr = 0;   // Eckpunkte untexturierter SPRITEs
@@ -3225,9 +3578,10 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
     // itself and tests them against the depth buffer (ZTST >= GEQUAL). HUD and menus are drawn with ZTST ALWAYS.
     // Such packets must keep their place - squeezed like the HUD they slid towards the screen centre, the further
     // from the centre the more (smoke and fountain water "moved" while walking, issue #3 follow-up).
-    uint32_t nTief = 0;
+    uint32_t nTief = 0; uint32_t zMin = ~0u, zMax = 0;
     walk([&](uint32_t o, bool fst, bool ad) {
         if (!fst) { ++n3d; return; } uint16_t x, y; std::memcpy(&x, data + o, 2);
+        { uint32_t z = 0; if (ad) std::memcpy(&z, data + o + 4, 4); else std::memcpy(&z, data + o + 8, 4); zMin = std::min(zMin, z); zMax = std::max(zMax, z); }
         std::memcpy(&y, data + o + (ad ? 2 : 4), 2);   // Y: A+D-Registerwert Bits 16..31, gepackt Bits 32..47
         mn = std::min<int32_t>(mn, x); mx = std::max<int32_t>(mx, x); ymn = std::min<int32_t>(ymn, y); ymx = std::max<int32_t>(ymx, y);
         // Frame copy? Texture coordinate = screen coordinate (1:1 or half resolution for effect buffers)
@@ -3254,12 +3608,58 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
         if (untexSprite()) ++nUntexSpr;
         if (((s_ps2xTest1 >> 16) & 1) && ((s_ps2xTest1 >> 17) & 3) >= 2) ++nTief;
         ++nVert; if (kopie || (tme() && ps2xTexIstBild(curTbp))) ++nKopie;   // TBP only counts with TME (untextured scope frames)
+        if (tme() && ps2xTexIstBild(curTbp)) ++nKopieBild;
         primSeen |= 1u << (curPrim & 7) | ((curPrim & 0x40) ? 0x100u : 0u) | (tme() ? 0x200u : 0u);
         uMin = std::min(uMin, curU); uMax = std::max(uMax, curU); vMin = std::min(vMin, curV); vMax = std::max(vMax, curV); });
     static std::atomic<int64_t> last3dMs{0};
     if (n3d >= 24) last3dMs.store(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(), std::memory_order_relaxed);
+    // Pause menu titles (issue #16): "OPTIONS", "INVENTORY", "STATUS" are 3D text (STQ, already right in widescreen)
+    // with single letters drawn as 2D (FST). Squeezed, such a letter slid onto its neighbour. So while paused the
+    // boxes of small textured STQ packets are noted, and a 2D glyph lying inside one keeps its place.
+    // Experiment (17 Nov): made it worse (more letters overlapped), so off by default; TS2_PAUSE_TITEL=1 turns it on.
+    extern std::atomic<int> g_ps2xSpielPause;
+    static const bool titelFix = [] { const char *e = std::getenv("TS2_PAUSE_TITEL"); return e && *e == '1'; }();
+    const bool pausiert = titelFix && g_ps2xSpielPause.load(std::memory_order_relaxed) != 0;
+    static std::vector<Ps2xHudBox> stqJetzt, stqVorher; static uint64_t stqBild = ~0ull;
+    if (pausiert && bild != stqBild) { stqVorher.swap(stqJetzt); stqJetzt.clear(); stqBild = bild; }
+    if (mn > mx && pausiert && n3d && n3d < 96 && (primSeen & 0x200u) == 0u && stqJetzt.size() < 64)
+    {
+        int32_t a = INT32_MAX, b = INT32_MIN, c = INT32_MAX, d = INT32_MIN; bool tex = false;
+        walk([&](uint32_t o, bool, bool ad) { uint16_t x, y; std::memcpy(&x, data + o, 2); std::memcpy(&y, data + o + (ad ? 2 : 4), 2);
+            a = std::min<int32_t>(a, x); b = std::max<int32_t>(b, x); c = std::min<int32_t>(c, y); d = std::max<int32_t>(d, y); tex = tex || tme(); });
+        if (tex && a <= b) stqJetzt.push_back({(a - ofx) / 16.0f, (b - ofx) / 16.0f, (c - ofy) / 16.0f, (d - ofy) / 16.0f});
+    }
+    if (mn <= mx && pausiert && nVert <= 8 && (ymx - ymn) / 16 < 40)
+    {
+        const float x0 = (mn - ofx) / 16.0f, x1 = (mx - ofx) / 16.0f, y0 = (ymn - ofy) / 16.0f, y1 = (ymx - ofy) / 16.0f;
+        for (const auto *v : {&stqJetzt, &stqVorher})
+            for (const auto &q : *v)
+                if (q.x1 - q.x0 < 400.0f && x0 >= q.x0 - 24.0f && x1 <= q.x1 + 24.0f && y0 >= q.y0 - 4.0f && y1 <= q.y1 + 4.0f) return false;
+    }
     if (mn > mx)
     {
+        static const bool radarFix3d = [] { const char *e = std::getenv("TS2_RADAR_FIX"); return !(e && *e == '0'); }();
+        if (radarFix3d && !s_ps2xRandBloecke.empty() && n3d && n3d < 96 && ((s_ps2xTest1 >> 17) & 3) == 1)   // ZTST ALWAYS: HUD, not world
+        {
+            int32_t a = INT32_MAX, b = INT32_MIN, c = INT32_MAX, d = INT32_MIN;
+            walk([&](uint32_t o, bool, bool ad) { uint16_t x, y; std::memcpy(&x, data + o, 2); std::memcpy(&y, data + o + (ad ? 2 : 4), 2);
+                a = std::min<int32_t>(a, x); b = std::max<int32_t>(b, x); c = std::min<int32_t>(c, y); d = std::max<int32_t>(d, y); });
+            const float x0 = (a - static_cast<float>(ofx)) / 16.0f, x1 = (b - static_cast<float>(ofx)) / 16.0f, y0 = (c - static_cast<float>(ofy)) / 16.0f, y1 = (d - static_cast<float>(ofy)) / 16.0f;
+            const Ps2xHudBox *blk = nullptr;
+            for (const auto &g : s_ps2xRandBloecke) if (ps2xImRandBlock(g, x0, x1, y0, y1)) { blk = &g; break; }
+            if (blk)
+            {
+                const float L3 = static_cast<float>(ofx), gc = (blk->x0 + blk->x1) * 0.5f;
+                const float anc = L3 + (gc < 320.0f ? 64.0f : 576.0f) * 16.0f;
+                const float f3 = std::clamp(g_ps2xHudFaktor.load(std::memory_order_relaxed), 0.3f, 1.0f);
+                out.assign(data, data + size);
+                walk([&](uint32_t o, bool, bool) { uint16_t x; std::memcpy(&x, data + o, 2);
+                    const uint16_t v = static_cast<uint16_t>(std::clamp(anc + (static_cast<float>(x) - anc) * f3, 0.0f, 65535.0f) + 0.5f); std::memcpy(out.data() + o, &v, 2); });
+                static long lg = [] { const char *e = std::getenv("TS2_RADARLOG"); return e ? std::atol(e) : 0L; }();
+                if (lg > 0) { --lg; std::fprintf(stderr, "[RADAR] 3d packet x %.0f-%.0f y %.0f-%.0f n %u moved with block %.0f-%.0f\n", x0, x1, y0, y1, n3d, blk->x0, blk->x1); }
+                return true;
+            }
+        }
         // PS2X_HUDLOG4=n (ab PS2X_HUDLOG4_AB s): Pakete ohne FST-Eckpunkte (Linien, STQ-Sprites) protokollieren
         static long rest4 = [] { const char *e = std::getenv("PS2X_HUDLOG4"); return e ? std::atol(e) : 0L; }();
         if (rest4 > 0)
@@ -3287,21 +3687,37 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
                          ofx / 16, ofy / 16, nVert, nKopie, nSprKopie, nSpr, primSeen);
     }
     {
+        // TS2_HUDTICK_LOG=tick: every 2D packet of one input tick with texture base, depth test and box (glow research)
+        static const long long tl = [] { const char *e = std::getenv("TS2_HUDTICK_LOG"); return e ? std::atoll(e) : -1LL; }();
+        if (tl >= 0 && static_cast<long long>(g_ps2xInputTick.load(std::memory_order_relaxed)) == tl)
+            std::fprintf(stderr, "[HUDT] x %.1f-%.1f y %.1f-%.1f tbp %04x tief %u/%u n %u prims %03x z %u-%u\n", (mn - ofx) / 16.0, (mx - ofx) / 16.0,
+                         (ymn - ofy) / 16.0, (ymx - ofy) / 16.0, curTbp, nTief, nVert, nVert, primSeen, zMin, zMax);
+    }
+    {
         // PS2X_HUDLOG3=n (from PS2X_HUDLOG3_AB seconds): log all 2D packets with copy statistics
         static long rest3 = [] { const char *e = std::getenv("PS2X_HUDLOG3"); return e ? std::atol(e) : 0L; }();
         static const int64_t ab3 = [] { const char *e = std::getenv("PS2X_HUDLOG3_AB"); return e ? std::atoll(e) * 1000LL : 0LL; }();
         static const int64_t t03 = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
         const int64_t jetzt3 = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
         if (rest3 > 0 && jetzt3 - t03 >= ab3) { --rest3;
-            std::fprintf(stderr, "[HUD3] t %lld x %.0f-%.0f y %.0f-%.0f uv %u-%u/%u-%u n %u kopie %u spr %u/%u prims %03x tbp %u\n", (long long)(jetzt3 - t03),
+            std::fprintf(stderr, "[HUD3] t %lld x %.0f-%.0f y %.0f-%.0f uv %u-%u/%u-%u n %u kopie %u spr %u/%u prims %03x tbp %u bild %u tief %u vb %llu test %llx alpha %llx z %u-%u\n", (long long)(jetzt3 - t03),
                 (mn - ofx) / 16.0, (mx - ofx) / 16.0, (ymn - ofy) / 16.0, (ymx - ofy) / 16.0, uMin / 16, uMax / 16, vMin / 16, vMax / 16,
-                nVert, nKopie, nSprKopie, nSpr, primSeen, curTbp); }
+                nVert, nKopie, nSprKopie, nSpr, primSeen, curTbp, nKopieBild, nTief, (unsigned long long)bild, (unsigned long long)s_ps2xTest1, (unsigned long long)s_ps2xAlpha1Log, zMin, zMax); }
     }
-    if (nKopie * 4 >= nVert * 3) return false;
+    // Frame copy by UV = XY alone only counts for packets of some size: a single small glyph whose position in the
+    // font page happens to lie near its screen position looked like a copy and kept its 4:3 place, so letters of
+    // menu titles overlapped their neighbours in widescreen ("INVENTORY", "Main objectives", issue #16).
+    // TS2_KOPIE_KLEIN=1 = old rule.
+    static const bool kopieKlein = [] { const char *e = std::getenv("TS2_KOPIE_KLEIN"); return e && *e == '1'; }();
+    if (nKopie * 4 >= nVert * 3 && (kopieKlein || nKopieBild * 4 >= nVert * 3 || (mx - mn) / 16 >= 64 || (ymx - ymn) / 16 >= 64)) return false;
     {
         // TS2_PARTIKEL_FREI=0: old behaviour; =w (tests): alternate every 64 VBlanks, so one run shows both
         static const int modus = [] { const char *e = std::getenv("TS2_PARTIKEL_FREI"); return (e && *e == '0') ? 0 : (e && *e == 'w') ? 2 : 1; }();
-        const bool partikelFrei = modus == 1 || (modus == 2 && ((bild >> 6) & 1) == 0);
+        // In the pause menu the world stands still, and its texts are drawn with a depth test too: kept in place,
+        // single letters stayed at their 4:3 position and overlapped their squeezed neighbours (issue #16).
+        extern std::atomic<int> g_ps2xSpielPause;
+        const bool pause = g_ps2xSpielPause.load(std::memory_order_relaxed) != 0;
+        const bool partikelFrei = !pause && (modus == 1 || (modus == 2 && ((bild >> 6) & 1) == 0));
         if (nVert && nTief * 2 >= nVert)
         {
             // TS2_PARTIKEL_LOG=1: count the packets this rule applies to (tests)
@@ -3314,9 +3730,14 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
         }
     }
     if (nSprKopie && nSprKopie * 2 >= nSpr) return false;   // ueberwiegend Streifenkopien -> Effekt
-    // Temporal Uplink in hand (GitHub issue #12): the view cone and the player dot of its map are 2D sprites. Squeezed
-    // or moved to the edge like the HUD, the dot slid away from the cone. While the uplink is held they keep their
-    // place. TS2_UPLINK_FIX=0 = old behaviour.
+    // Lamp glow sprites keep their place but are squeezed around their own centre, so they stay round (TS2_GLOW_FIX=0 =
+    // old behaviour: ts2_override then hands over no centres)
+    const bool glowTreffer = nSpr && nUntexSpr == 0u && ps2xIstGlow((mn - static_cast<float>(ofx)) / 16.0f, (mx - static_cast<float>(ofx)) / 16.0f,
+                                                (ymn - static_cast<float>(ofy)) / 16.0f, (ymx - static_cast<float>(ofy)) / 16.0f);
+    // Temporal Uplink in hand (GitHub issue #12): its player dot is a small 2D sprite drawn onto the device screen in
+    // the lower right of the picture. Squeezed or moved to the edge like the HUD it slid away from the view cone (the
+    // map itself is 3D and stays). While the uplink is held small 2D packets in the lower right keep their place.
+    // TS2_UPLINK_FIX=0 = old behaviour.
     {
         extern std::atomic<bool> g_ps2xUplink;
         static const bool upAn = [] { const char *e = std::getenv("TS2_UPLINK_FIX"); return !(e && *e == '0'); }();
@@ -3332,12 +3753,20 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
         // and is then used as the texture of the device screen. So: while the uplink is held, 2D packets that lie
         // completely inside that area are map content and keep their place.
         const bool imKarte = bx0 >= 188.0f && bx1 <= 378.0f && by0 >= -2.0f && by1 <= 186.0f;
-        const bool treffer = upAn && halt && (imKarte || (bildFbp != ~0u && g_ps2xFrame1Fbp != bildFbp));
+        // Not in the pause menu: its titles and texts lie inside the map area too and kept their 4:3 place while the
+        // letters further right were squeezed onto them (overlapping "OPTIONS", "INVENTORY", "Main objectives", issue #16).
+        const bool imPause = g_ps2xSpielPause.load(std::memory_order_relaxed) != 0;
+        const bool treffer = upAn && halt && !imPause && (imKarte || (bildFbp != ~0u && g_ps2xFrame1Fbp != bildFbp));
         if (lg > 0 && halt) { --lg; std::fprintf(stderr, "[UPLINK] 2D x %.0f-%.0f y %.0f-%.0f n %u prims %03x fbp %x (picture %x) %s\n", bx0, bx1, by0, by1, nVert, primSeen, g_ps2xFrame1Fbp, bildFbp, treffer ? "kept in place" : "normal"); }
         if (treffer) return false;
     }
     const float L = static_cast<float>(ofx), Wd = 640.0f * 16.0f;
     const float wpx = (mx - mn) / 16.0f, cpx = ((mn + mx) * 0.5f - L) / 16.0f;
+    {   // TS2_PAKETLOG=frame (research issue #15): every 2D packet of that frame with box, prims and vertex kinds
+        static const uint64_t pb = [] { const char *e = std::getenv("TS2_PAKETLOG"); return e ? std::strtoull(e, nullptr, 10) : ~0ull; }();
+        if (bild == pb) std::fprintf(stderr, "[PAKET] x %.0f-%.0f y %.0f-%.0f w %.0f n %u n3d %u untexSpr %u prims %03x\n", (mn - L) / 16.0f, (mx - L) / 16.0f,
+            (ymn - static_cast<float>(ofy)) / 16.0f, (ymx - static_cast<float>(ofy)) / 16.0f, wpx, nVert, n3d, nUntexSpr, primSeen);
+    }
     // Menu detection for TS2_HUD_RAND: menus draw wide 2D areas (background, header); there are none in the
     // game. As long as such an area came within the last 150 ms everything stays centred (menus stay assembled).
     static std::atomic<int64_t> lastWideMs{0};
@@ -3356,11 +3785,48 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
         if (breit && logRest > 0) { --logRest; std::fprintf(stderr, "[MENUE] wide x %.0f-%.0f y %.0f-%.0f n %u prims %03x inside %d\n", x0, x1, y0, y1, nVert, primSeen, imBild ? 1 : 0); }
         if ((breit && (imBild || alt)) || nScope) lastWideMs.store(nowMs, std::memory_order_relaxed);
     }
-    if (wpx >= 560.0f || (ymx - ymn) / 16.0f >= 360.0f) return false;
+    // Pause menu picture (ellipse with the coloured arcs, one textured sprite 64-575 x 45-403, measured j1523): it is a
+    // 4:3 picture, stretched over the 16:9 width its arcs looked pulled apart. While paused it is squeezed to 4:3 as a
+    // whole (the dark full-width fills behind it stay). Test j1525: the ellipse itself is drawn separately and stays wide, so
+    // the squeezed panel looked worse -> off by default, TS2_PAUSE_BILD=1 turns it on (research).
+    bool pauseBild = false;
+    {
+        static const bool an = [] { const char *e = std::getenv("TS2_PAUSE_BILD"); return e && *e == '1'; }();
+        extern std::atomic<int> g_ps2xSpielPause;
+        const float x0 = (mn - L) / 16.0f, x1 = (mx - L) / 16.0f, y0 = (ymn - ofy) / 16.0f, y1 = (ymx - ofy) / 16.0f;
+        pauseBild = an && g_ps2xSpielPause.load(std::memory_order_relaxed) != 0 && nSpr == 1u && nVert == 2u && (primSeen & 0x200u) &&
+                    nKopie == 0u && x0 >= 60.0f && x0 <= 68.0f && x1 >= 570.0f && x1 <= 580.0f && y0 >= 20.0f && y1 <= 430.0f && y1 - y0 >= 250.0f;
+    }
+    if (!pauseBild && !imEditor && (wpx >= 560.0f || (ymx - ymn) / 16.0f >= 360.0f)) return false;
     // Untextured SPRITEs across the full width: clearing colour/depth buffer in strips (split screen) - never squeeze
-    if (nUntexSpr && wpx >= 480.0f) return false;
+    if (nUntexSpr && wpx >= 480.0f && !imEditor) return false;
     // ... and without a 3D scene (loading screen, pure 2D menus) do not move anything to the edge either
-    const bool imMenue = nowMs - lastWideMs.load(std::memory_order_relaxed) < 150 || nowMs - last3dMs.load(std::memory_order_relaxed) > 250;
+    extern std::atomic<int> g_ps2xSpielPause;   // pause menu in a level (TS2, issue #16): lay out like a menu
+    static const bool pauseMenue = [] { const char *e = std::getenv("TS2_PAUSE_MENU"); return !(e && *e == '0'); }();
+    static const bool levelFix = [] { const char *e = std::getenv("TS2_LEVEL_MENU"); return !(e && *e == '0'); }();
+    const uint64_t levelT = g_ps2xImLevelTick.load(std::memory_order_relaxed);
+    const bool ausserLevel = levelFix && levelT != 0u && nowT > levelT + 3u;   // the hook has run at least once (game binary with it)
+    const bool imMenue = ausserLevel || nowMs - lastWideMs.load(std::memory_order_relaxed) < 150 || nowMs - last3dMs.load(std::memory_order_relaxed) > 250 ||
+                         (pauseMenue && g_ps2xSpielPause.load(std::memory_order_relaxed) != 0);
+    // Light glows (user screenshots 18 Nov: the green glow of a wall switch sat beside its LED, pulled towards the centre by
+    // exactly the 0.75 of the squeeze). Some glows are 2D sprites without a depth test, so the rule for depth-tested effects
+    // above does not see them, but they carry the depth of the light in the world. The HUD is drawn at depth 0 or
+    // 0xFFFFFFFF (measured in a level: no HUD packet in between). Menus also use world depths for 2D effects, so this only
+    // applies while a 3D scene runs and no menu or pause screen is up. TS2_GLOW_FREI=0 = old behaviour (squeezed).
+    {
+        static const bool glowFrei = [] { const char *e = std::getenv("TS2_GLOW_FREI"); return !(e && *e == '0'); }();
+        // ... except inside an edge HUD block of the last frame: the arcade radar draws its half ring, backing panel and
+        // blips with a depth between 0 and max, so this rule kept them at the 16:9 place while the ring moved to the edge
+        // (doubled radar, blips outside the ring; user report 29 Nov). TS2_RADAR_FIX=0 = old behaviour.
+        static const bool radarFix = [] { const char *e = std::getenv("TS2_RADAR_FIX"); return !(e && *e == '0'); }();
+        bool imRandBlock = false;
+        if (radarFix)
+        {
+            const float x0 = (mn - static_cast<float>(ofx)) / 16.0f, x1 = (mx - static_cast<float>(ofx)) / 16.0f, y0 = (ymn - static_cast<float>(ofy)) / 16.0f, y1 = (ymx - static_cast<float>(ofy)) / 16.0f;
+            for (const auto &g : s_ps2xRandBloecke) if (ps2xImRandBlock(g, x0, x1, y0, y1)) { imRandBlock = true; break; }
+        }
+        if (glowFrei && !imMenue && !imRandBlock && nVert && zMin > 0u && zMax < 0xFFFFFFFFu && nKopie == 0u) return false;
+    }
     // TS2_HUD_RAND=1: move HUD elements in the left/right third to the edge of the 16:9 picture (like modern
     // remasters), the centre stays centred. Default: whole HUD as a 4:3 area in the centre.
     static const bool hudRand = [] { const char *e = std::getenv("TS2_HUD_RAND"); return !(e && *e == '0'); }();   // Standard an
@@ -3378,7 +3844,17 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
     {
         static std::vector<Ps2xHudBox> jetzt, vorher;
         static uint64_t jetztBild = ~0ull;
-        if (bild != jetztBild) { ps2xHudBloecke(jetzt); vorher.swap(jetzt); jetzt.clear(); jetztBild = bild; }
+        if (bild != jetztBild)
+        {
+            ps2xHudBloecke(jetzt); vorher.swap(jetzt); jetzt.clear(); jetztBild = bild;
+            s_ps2xRandBloecke.clear();
+            if (!imMenue)
+                for (const auto &g : vorher)
+                {
+                    const float gc = (g.x0 + g.x1) * 0.5f;
+                    if (g.x1 - g.x0 < 200.0f && (gc < 235.0f || gc > 405.0f)) s_ps2xRandBloecke.push_back(g);
+                }
+        }
         const Ps2xHudBox k{(mn - L) / 16.0f, (mx - L) / 16.0f, (ymn - ofy) / 16.0f, (ymx - ofy) / 16.0f};
         // Wide strips (menu backgrounds drawn in 6 px bands, >= 400 px) are not part of any block - otherwise they
         // glue every menu element into one screen-wide block and nothing can move to the edge.
@@ -3426,14 +3902,72 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
                 }
         }
     }
+    if (glowTreffer) anchor = 0.5f * (static_cast<float>(mn) + static_cast<float>(mx));
+    if (pauseBild) anchor = L + Wd * 0.5f;
+    // Crosshair: squeezed around the screen centre like the 4:3 picture it aims into, never pushed to the edge
+    // Issue #21 (measured 25 Nov, j1683): the shot direction is forward + sway * 0.8 * camera x scale (0x2BC5CC); with the
+    // widescreen patch that scale is the 16:9 one (1.0264), so a shot lands at 0.8 * sway of the half WIDTH in 16:9 just as
+    // in 4:3 - exactly where the game draws the crosshair (320 + 203 * sway in its 640 coordinates). The crosshair must stay
+    // where the game puts it: no squeeze at all. (1.3.2 squeezed it around the centre: shots went outside of it.)
+    // TS2_KREUZ_QUETSCH=1 = 1.3.2 behaviour.
+    static const bool kreuzQuetsch = [] { const char *e = std::getenv("TS2_KREUZ_QUETSCH"); return e && *e == '1'; }();
+    const bool istKreuz = nSpr && ps2xIstKreuz((mn - static_cast<float>(ofx)) / 16.0f, (mx - static_cast<float>(ofx)) / 16.0f,
+                             (ymn - static_cast<float>(ofy)) / 16.0f, (ymx - static_cast<float>(ofy)) / 16.0f);
+    // Issue #21 (sniper shots slightly off the crosshair): in the scope the reticle moves by its own scale, so it is not found at the
+    // aim-mode crosshair point and got squeezed towards the centre like HUD - drawn inside of where the shot goes. While zoomed,
+    // small sprite packets (reticle, the ammo count beside it) keep the game's position. TS2_ZOOMKREUZ=0 = off.
+    static const bool zoomKreuzAn = [] { const char *e = std::getenv("TS2_ZOOMKREUZ"); return !(e && *e == '0'); }();
+    const bool zoomKreuz = zoomKreuzAn && !istKreuz && nSpr && g_ps2xZoomZiel.load(std::memory_order_relaxed) && (mx - mn) / 16.0f < 80.0f && (ymx - ymn) / 16.0f < 80.0f;
+    if (istKreuz) anchor = L + Wd * 0.5f;
     out.assign(data, data + size);
-    walk([&](uint32_t o, bool fst, bool) {
-        if (!fst) return; uint16_t x; std::memcpy(&x, data + o, 2);
+    {   // TS2_QUETSCHLOG=n (from tick TS2_QUETSCHLOG_AB): packets that get squeezed, with box, anchor and prims
+        static long rq = [] { const char *e = std::getenv("TS2_QUETSCHLOG"); return e ? std::atol(e) : 0L; }();
+        static const uint64_t abq = [] { const char *e = std::getenv("TS2_QUETSCHLOG_AB"); return e ? std::strtoull(e, nullptr, 10) : 0ull; }();
+        if (rq > 0 && bild >= abq) { --rq; std::fprintf(stderr, "[QUETSCH] t=%llu x %.0f-%.0f y %.0f-%.0f n %u n3d %u prims %03x anchor %.0f menu %d\n", (unsigned long long)bild,
+            (mn - L) / 16.0f, (mx - L) / 16.0f, (ymn - ofy) / 16.0f, (ymx - ofy) / 16.0f, nVert, n3d, primSeen, (anchor - L) / 16.0f, imMenue ? 1 : 0); }
+    }
+    // Small SPRITEs (glyphs, icons < 48x40 px) are squeezed as a whole even when a corner lies in the edge zone: while a
+    // pause menu page slides in or out, the corner on the edge kept its place and the other one moved, so letters and
+    // pictures were stretched across the edge (GitHub issue #16). TS2_RAND_SPRITE=0 = old per-vertex rule.
+    static const bool randSprite = [] { const char *e = std::getenv("TS2_RAND_SPRITE"); return !(e && *e == '0'); }();
+    uint32_t sprO = ~0u, sprW = ~0u; uint16_t sprX = 0, sprY = 0; bool sprAd = false;
+    static const uint64_t qdBild = [] { const char *e = std::getenv("TS2_QUETSCH_DEBUG"); return e ? std::strtoull(e, nullptr, 10) : ~0ull; }();
+    const float hudF = std::clamp(g_ps2xHudFaktor.load(std::memory_order_relaxed), 0.3f, 1.0f);
+    auto quetschX = [&](uint32_t o, uint16_t x) {
+        const float nx = anchor + (static_cast<float>(x) - anchor) * hudF;
+        const uint16_t v = static_cast<uint16_t>(std::clamp(nx, 0.0f, 65535.0f) + 0.5f); std::memcpy(out.data() + o, &v, 2);
+        if (bild == qdBild) std::fprintf(stderr, "[QX] prims %03x o %u x %.1f -> %.1f\n", primSeen, o, (static_cast<float>(x) - L) / 16.0f, (static_cast<float>(v) - L) / 16.0f); };
+    auto randRegel = [&](uint32_t o, uint16_t x) {
         // Vertices on the picture edge stay on the edge (scope darkening, bars flush with the edge)
         const float sx = (static_cast<float>(x) - L) / 16.0f;
+        static const bool menuAlles = [] { const char *e = std::getenv("TS2_MENU_ALLES"); return e && *e == '1'; }();   // research issue #15
+        if (menuAlles && imMenue) { quetschX(o, x); return; }
         if (sx <= 72.0f || sx >= 568.0f) return;   // do not widen narrow edge strips either (62..66, split-screen frame)
-        const float nx = anchor + (static_cast<float>(x) - anchor) * 0.75f;
-        const uint16_t v = static_cast<uint16_t>(std::clamp(nx, 0.0f, 65535.0f) + 0.5f); std::memcpy(out.data() + o, &v, 2); });
+        quetschX(o, x); };
+    static const bool kleinFix = [] { const char *e = std::getenv("TS2_KLEIN_QUAD"); return !(e && *e == '0'); }();
+    const bool kleinQuad = kleinFix && nVert <= 4u && wpx < 48.0f && (ymx - ymn) / 16.0f < 40.0f && (primSeen & 0x200u) && (primSeen & 0x38u) && !(primSeen & 0x40u);
+    walk([&](uint32_t o, bool fst, bool ad) {
+        if (!fst) return; uint16_t x, y; std::memcpy(&x, data + o, 2); std::memcpy(&y, data + o + (ad ? 2 : 4), 2);
+        if (pauseBild) { quetschX(o, x); return; }
+        // Small textured quad drawn as a triangle strip (menu letters, issue #16): like small SPRITEs it is squeezed as a
+        // whole. Straddling the 72 px edge limit, its left corner stayed and its right one was squeezed, so a 19 px letter
+        // was pulled 80 px wide (first letters of the pause menu rows while the page slides). TS2_KLEIN_QUAD=0 = old rule.
+        if (istKreuz && !kreuzQuetsch) return;   // issue #21: the crosshair keeps the game's position
+        if (zoomKreuz) return;                   // issue #21: scope reticle too
+        if (kleinQuad) { quetschX(o, x); return; }
+        // Menu triangles (box shading strips) that reach far past the picture edge: with the edge rule the outer
+        // corners stayed and the inner ones moved, the strip was sheared and its dark part covered the left end of
+        // the difficulty highlight (issue #15)? Test 17 Nov: no visible change there, so off by default (TS2_MENU_DREIECK=1 = on).
+        static const bool menuDreieck = [] { const char *e = std::getenv("TS2_MENU_DREIECK"); return e && *e == '1'; }();
+        const uint32_t pt = curPrim & 7;
+        if (menuDreieck && imMenue && pt >= 3 && pt <= 5) { quetschX(o, x); return; }
+        if (!randSprite || pt != 6) { randRegel(o, x); return; }
+        if (sprW != primWrites || sprO == ~0u) { sprW = primWrites; sprO = o; sprX = x; sprY = y; sprAd = ad; return; }   // first corner: wait for the second
+        const float w = std::fabs(static_cast<float>(x) - sprX) / 16.0f, h = std::fabs(static_cast<float>(y) - sprY) / 16.0f;
+        if (w < 48.0f && h < 40.0f) { quetschX(sprO, sprX); quetschX(o, x); }
+        else { randRegel(sprO, sprX); randRegel(o, x); }
+        sprO = ~0u; (void)sprAd; });
+    if (sprO != ~0u) randRegel(sprO, sprX);   // odd vertex count: treat the leftover corner like before
     // Squeeze the SCISSOR in the squeezed 2D packet too (otherwise it clips wrongly: MapMaker tile list, cut-off texts).
     // Then restore the original value with an appended A+D so that later (3D) packets see the game's state.
     // Squeeze the clipping rectangle (SCISSOR_1) together with the 2D content. In menus it is usually set in an EARLIER
@@ -3448,8 +3982,8 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
             const float x0 = static_cast<float>(v & 0x7FF), x1 = static_cast<float>((v >> 16) & 0x7FF);
             // union of the game's rectangle and the squeezed one: squeezed sprites stay inside, unsqueezed texts
             // (menu text keeps its position) are not cut at the panel edge either
-            const float n0 = (x0 <= 72.0f) ? x0 : std::min(x0, std::floor(aS + (x0 - aS) * 0.75f));
-            const float n1 = (x1 >= 568.0f) ? x1 : std::max(x1, std::ceil(aS + (x1 - aS) * 0.75f));
+            const float n0 = (x0 <= 72.0f) ? x0 : std::min(x0, std::floor(aS + (x0 - aS) * hudF));
+            const float n1 = (x1 >= 568.0f) ? x1 : std::max(x1, std::ceil(aS + (x1 - aS) * hudF));
             return (v & ~0x07FF07FFull) | (static_cast<uint64_t>(std::clamp(n0, 0.0f, 2047.0f)) & 0x7FF) |
                    ((static_cast<uint64_t>(std::clamp(n1, 0.0f, 2047.0f)) & 0x7FF) << 16); };
         uint64_t letzterOrig = scStart; bool aenderung = false;
@@ -3499,9 +4033,12 @@ void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t 
             return;
     }
     ps2xVu1Fence(); // GIF-Reihenfolge: erst muss ein laufendes VU1-Programm (PATH1) fertig sein
+    thread_local std::vector<uint8_t> koopSciBuf;
+    if (ps2xKoopSciFix(data, sizeBytes, koopSciBuf)) { data = koopSciBuf.data(); sizeBytes = static_cast<uint32_t>(koopSciBuf.size()); }
     ps2xGifStat(pathId == GifPathId::Path1 ? 1 : pathId == GifPathId::Path2 ? 2 : 3, data, sizeBytes);
     ps2xFbTrack(data, sizeBytes);
     ps2xBlendLog(pathId == GifPathId::Path1 ? 1 : pathId == GifPathId::Path2 ? 2 : 3, data, sizeBytes);
+    { static const bool gl = std::getenv("TS2_GROSSLOG") != nullptr || std::getenv("TS2_SCISEQ") != nullptr; if (gl) ps2xSciTrack(data, sizeBytes, gs().vsyncTick.load(std::memory_order_relaxed), pathId == GifPathId::Path1 ? 1 : pathId == GifPathId::Path2 ? 2 : 3); }
     if (pathId == GifPathId::Path1) ps2xGrossLog(data, sizeBytes, gs().vsyncTick.load(std::memory_order_relaxed));
     ps2xKopieLog(pathId == GifPathId::Path1 ? 1 : pathId == GifPathId::Path2 ? 2 : 3, data, sizeBytes, gs().vsyncTick.load(std::memory_order_relaxed));
     thread_local std::vector<uint8_t> hudBuf;
@@ -3511,10 +4048,23 @@ void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t 
         sizeBytes = static_cast<uint32_t>(hudBuf.size());
     }
     thread_local std::vector<uint8_t> dunstBuf;
+    ps2xVollLog(data, sizeBytes);
     if (pathId == GifPathId::Path1 && ps2xDunstFix(data, sizeBytes, dunstBuf))
     {
         data = dunstBuf.data();
         sizeBytes = static_cast<uint32_t>(dunstBuf.size());
+    }
+    thread_local std::vector<uint8_t> bogenBuf;
+    if (pathId == GifPathId::Path1 && ps2xLebensbogen(data, sizeBytes, bogenBuf))
+    {
+        data = bogenBuf.data();
+        sizeBytes = static_cast<uint32_t>(bogenBuf.size());
+    }
+    thread_local std::vector<uint8_t> reizBuf;
+    if (pathId == GifPathId::Path1 && ps2xReizarm(data, sizeBytes, reizBuf))
+    {
+        data = reizBuf.data();
+        sizeBytes = static_cast<uint32_t>(reizBuf.size());
     }
     thread_local std::vector<uint8_t> versatzBuf;
     if (ps2xVersatzFix(data, sizeBytes, versatzBuf, pathId == GifPathId::Path1))

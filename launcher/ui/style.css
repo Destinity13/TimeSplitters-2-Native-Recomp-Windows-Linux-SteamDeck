@@ -252,3 +252,14 @@ ol.top li span { opacity: .75; }
 .ustep .ud { font-size: 12px; opacity: .9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ustep.done { color: #cfe9d8; } .ustep.done .ui { color: #4fd18b; }
 .ustep.now { color: #fff; background: rgba(255,140,40,.12); box-shadow: inset 3px 0 0 #ff8a2a; } .ustep.now .ui { color: #ff8a2a; }
+/* Online: official gateway badge, players online + games, games of a gateway */
+.badge.off { display:inline-block; font-size:10px; letter-spacing:.12em; padding:2px 6px; border-radius:4px; background:#f07020; color:#111; vertical-align:2px; }
+td.pl small.games { display:block; opacity:.6; font-size:11px; margin-top:2px; }
+#srvDet .games { display:flex; flex-direction:column; gap:6px; margin-top:6px; }
+#srvDet .game { display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:8px; background:rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.08); }
+#srvDet .game span:first-child { flex:1; }
+#srvDet .game .gp { opacity:.7; font-variant-numeric: tabular-nums; }
+#srvDet .game .btn { padding:4px 12px; }
+
+/* controller navigation highlight (1.4.3, issue #34) */
+.gpf { outline: 2px solid #ff8a1f !important; outline-offset: 2px; box-shadow: 0 0 0 4px rgba(255,138,31,.25) !important; }

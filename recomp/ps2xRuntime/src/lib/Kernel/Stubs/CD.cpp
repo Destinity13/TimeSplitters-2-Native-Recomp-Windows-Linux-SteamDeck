@@ -1,3 +1,7 @@
+#include <atomic>
+#include <cstdint>
+bool ps2xDeterministisch();                    // Syscalls/System.cpp (netplay)
+extern std::atomic<uint64_t> g_ps2xDetVsync;   // Syscalls/System.cpp (netplay)
 #include "Common.h"
 #include "CD.h"
 #include "MPEG.h"
@@ -518,6 +522,14 @@ namespace ps2_stubs
         }
 
         std::time_t now = std::time(nullptr);
+        {   // Netplay (PS2X_DETERMINISTIC=1): the console clock comes from the session (PS2X_NETPLAY_TIME, seconds since 1970,
+            // set by the host for everyone) and runs on the game's VBlank clock, never on the host clock
+            if (ps2xDeterministisch())
+            {
+                static const std::time_t basis = [] { const char *e = std::getenv("PS2X_NETPLAY_TIME"); return e && *e ? static_cast<std::time_t>(std::strtoll(e, nullptr, 10)) : static_cast<std::time_t>(1795000000); }();
+                now = basis + static_cast<std::time_t>(g_ps2xDetVsync.load(std::memory_order_acquire) / 60u);
+            }
+        }
         std::tm localTm{};
 #ifdef _WIN32
         localtime_s(&localTm, &now);

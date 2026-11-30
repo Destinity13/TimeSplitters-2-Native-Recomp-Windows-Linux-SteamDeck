@@ -4,6 +4,19 @@
 
 AMD Ryzen (32 threads) + Radeon RX 7900 XT, CachyOS, PCSX2 GS (Vulkan) via the bridge.
 
+## 1.4.3: made for weak PCs
+
+The PC above is far from what most players have, so 1.4.3 looked at the cost per frame instead of the frame rate on a
+fast machine. Paced to 60 FPS the whole game uses about 0.37 CPU cores. What mattered most on weak PCs was not the CPU:
+
+| Change | Why | Effect |
+|---|---|---|
+| **No GPU readback every frame** (`HWDownloadMode=2`) | TS2 reads the 512x448 frame back from the GS every frame; with hardware rendering that was a full GPU to CPU copy and a stall, about 0.86 times per frame | 0 readbacks, screenshots identical |
+| **Auto resolution** | Auto picked 4x on 1080p and only stepped down slowly, starting high again every time | starts lower (2x on the Deck), steps down faster, remembers the step |
+| **Weak PC preset** | one switch for everything that costs GPU time | |
+| **PGO for the player build** | the setup compiles the game on the player's PC with the shipped zig clang 22; the profile comes from an instrumented LLVM 22 build run through story, sniper and deathmatch | 231 to 236 FPS without, 261 to 262 FPS with the profile: about **+12 %** (story route, 2 cores, unpaced, 3 runs each). USA disc; the PAL code has other function names and gets its own profile next |
+| **Runtime** | fog check returns early, GIF tags without A+D skipped in frame tracking, VU1 job clocks only with `PS2X_MTVU_STAT=1` | about +3 % unpaced on 2 cores |
+
 ## Frame rate (`pc033`–`pc035`)
 
 Measured with `PS2X_FPSLOG=1`: every 250 VBlanks the port prints VBlanks per second and how many of them showed a

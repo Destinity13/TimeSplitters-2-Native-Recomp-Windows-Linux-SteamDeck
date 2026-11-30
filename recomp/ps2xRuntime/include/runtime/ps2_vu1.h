@@ -46,6 +46,8 @@ public:
     };
 
     explicit VU1Interpreter(Unit unit = Unit::VU1);
+    // Decoded listing of a micro memory image (.dec for tools/vu1rec_ts2.py), without a running game (tools/release/vu1dec.cpp)
+    static void dumpDecodedImage(const uint8_t *vuCode, uint32_t codeSize, const char *path);
 
     void reset();
 
