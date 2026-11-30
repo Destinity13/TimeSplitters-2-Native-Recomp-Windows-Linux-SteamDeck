@@ -26,6 +26,9 @@
 #include <string>
 #include <vector>
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX   // windows.h min/max macros break std::max (MSVC build)
+#endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <process.h>
@@ -760,7 +763,7 @@ int main(int argc, char **argv)
         if (a == "--port") srv.port = uint16_t(std::atoi(wert().c_str()));
         else if (a == "--name") srv.name = wert();
         else if (a == "--motd") srv.motd = wert();
-        else if (a == "--max") srv.max = std::max(2, std::atoi(wert().c_str()));
+        else if (a == "--max") srv.max = (std::max)(2, std::atoi(wert().c_str()));
         else if (a == "--password") srv.passwort = wert();
         else if (a == "--stats") srv.statsDatei = wert();
         else
