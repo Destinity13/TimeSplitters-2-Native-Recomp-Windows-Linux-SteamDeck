@@ -4,6 +4,7 @@ Patch notes, dev logs and what we're working on next. The same posts also show u
 
 | Date | Post | Type |
 |---|---|---|
+| 2026-12-01 | **[Sorry, and what happens next: a full rework of Crystal Cut](2026-12-01-sorry-and-full-rework.md)** | Important |
 | 2026-11-30 | [Crystal Cut 1.4.5.1 Hotfix: steady crosshair now really holds still](2026-11-30-patch-notes-1-4-5-1.md) | Hotfix |
 | 2026-11-30 | [Crystal Cut 1.4.5 Hotfix: lights, mouse aiming and lobbies](2026-11-30-patch-notes-1-4-5.md) | Hotfix |
 | 2026-11-30 | [Crystal Cut 1.4.4 Hotfix: controller aiming, scopes, Steam Deck launcher and PAL speed](2026-11-30-patch-notes-1-4-4.md) | Hotfix |

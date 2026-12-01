@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-12-01T00:30:00Z",
+    "title": "Sorry, and what happens next: a full rework of Crystal Cut",
+    "tag": "Important",
+    "body": "**Sorry for the last days.** We stacked fixes on top of fixes and broke things that worked before.\n- Every system gets rebuilt on a clean base that behaves exactly like the game does in PCSX2\n- **Every feature stays**, as a clean option on top\n- Checked frame by frame against the original\n- Tested on mouse, controllers, Steam Deck, weaker PCs, USA and PAL and online before anything ships\n- Online Story Co-op comes back only when it really works\n1.4.5.1 stays the current version until then.",
+    "url": "https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/blob/main/news/2026-12-01-sorry-and-full-rework.md"
+  },
+  {
     "date": "2026-11-30T23:15:00Z",
     "title": "Crystal Cut 1.4.5.1 Hotfix: steady crosshair now really holds still",
     "tag": "Hotfix",

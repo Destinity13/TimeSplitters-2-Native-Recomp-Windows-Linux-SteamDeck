@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> **Sorry, and what happens next: a full rework of Crystal Cut.** The last updates stacked fixes on top of fixes and broke things that worked before. We are rebuilding every system on a clean base that behaves exactly like the game does in PCSX2, keeping every feature as a clean option on top, and testing on the setups you actually play on before anything ships. [Read the full post](news/2026-12-01-sorry-and-full-rework.md)
+
 <div align="center">
 
 <img src="docs/screenshots/banner_crystalcut.jpg" width="100%" alt="Crystal Cut: the restored native PC port of TimeSplitters 2">
@@ -29,8 +32,8 @@ And light enough for old laptops and handhelds.**
 
 <table>
 <tr>
+<td width="50%" valign="top"><a href="news/2026-12-01-sorry-and-full-rework.md"><img src="news/img/lights-1-4-5.jpg" width="100%" alt=""></a><br><sub>2026-12-01 · Important</sub><br><b><a href="news/2026-12-01-sorry-and-full-rework.md">Sorry, and what happens next: a full rework of Crystal Cut</a></b><br><sub>No more stacked fixes. Every system rebuilt on a clean base that behaves like the original, every feature kept as a clean option, tested on real setups before anything ships.</sub></td>
 <td width="50%" valign="top"><a href="news/2026-11-30-patch-notes-1-4-5.md"><img src="news/img/lights-1-4-5.jpg" width="100%" alt=""></a><br><sub>2026-11-30 · Hotfix</sub><br><b><a href="news/2026-11-30-patch-notes-1-4-5.md">Crystal Cut 1.4.5 Hotfix: lights, mouse aiming and lobbies</a></b><br><sub>Lights no longer shine through walls, smooth mouse aiming with a controller plugged in, steady crosshair for every setup, lobbies start as Deathmatch.</sub></td>
-<td width="50%" valign="top"><a href="news/2026-11-30-patch-notes-1-4-4.md"><img src="news/img/scope-1-4-4.jpg" width="100%" alt=""></a><br><sub>2026-11-30 · Hotfix</sub><br><b><a href="news/2026-11-30-patch-notes-1-4-4.md">Crystal Cut 1.4.4 Hotfix: controller aiming, scopes, Steam Deck launcher and PAL speed</a></b><br><sub>Modern controller aiming works again, scopes pan and aim diagonally with a gamepad, the launcher is rebuilt for controllers, and the PAL disc gets the speed boost too.</sub></td>
 
 </tr>
 </table>
