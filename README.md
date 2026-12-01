@@ -32,8 +32,8 @@ And light enough for old laptops and handhelds.**
 
 <table>
 <tr>
+<td width="50%" valign="top"><a href="news/2026-12-01-devlog-rework-day-1.md"><img src="news/img/devlog-rework-day-1.jpg" width="100%" alt=""></a><br><sub>2026-12-01 · Devlog</sub><br><b><a href="news/2026-12-01-devlog-rework-day-1.md">Devlog: Rework Day 1</a></b><br><sub>Every function mapped, all story levels compared with PCSX2, the turret bug fixed and every special tested with classic controls, modern aiming and mouse.</sub></td>
 <td width="50%" valign="top"><a href="news/2026-12-01-sorry-and-full-rework.md"><img src="news/img/lights-1-4-5.jpg" width="100%" alt=""></a><br><sub>2026-12-01 · Important</sub><br><b><a href="news/2026-12-01-sorry-and-full-rework.md">Sorry, and what happens next: a full rework of Crystal Cut</a></b><br><sub>No more stacked fixes. Every system rebuilt on a clean base that behaves like the original, every feature kept as a clean option, tested on real setups before anything ships.</sub></td>
-<td width="50%" valign="top"><a href="news/2026-11-30-patch-notes-1-4-5.md"><img src="news/img/lights-1-4-5.jpg" width="100%" alt=""></a><br><sub>2026-11-30 · Hotfix</sub><br><b><a href="news/2026-11-30-patch-notes-1-4-5.md">Crystal Cut 1.4.5 Hotfix: lights, mouse aiming and lobbies</a></b><br><sub>Lights no longer shine through walls, smooth mouse aiming with a controller plugged in, steady crosshair for every setup, lobbies start as Deathmatch.</sub></td>
 
 </tr>
 </table>

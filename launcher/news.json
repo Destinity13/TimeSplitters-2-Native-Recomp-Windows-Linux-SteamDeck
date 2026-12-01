@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-12-01T22:50:00Z",
+    "title": "Devlog: Rework Day 1",
+    "tag": "Devlog",
+    "body": "**First day of the full rundown.**\n- Every function of the game mapped, all 10 story levels compared with PCSX2\n- Tools that test any object in any level on their own\n- **Turret bug fixed** (fists instead of shooting with modern aiming), comes with the next update\n- 19 specials and the Anaconda minigame tested with classic controls, modern aiming and mouse\nNext: NeoTokyo rain, Astrolander, RetroRacer, PAL 60 Hz, Steam Deck, story co op.",
+    "url": "https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/blob/main/news/2026-12-01-devlog-rework-day-1.md"
+  },
+  {
     "date": "2026-12-01T00:30:00Z",
     "title": "Sorry, and what happens next: a full rework of Crystal Cut",
     "tag": "Important",
