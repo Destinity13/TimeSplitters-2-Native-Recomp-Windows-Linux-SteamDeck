@@ -1030,6 +1030,58 @@ async fn query_board(addr: String) -> Vec<TopEntry> {
     .unwrap_or_default()
 }
 
+// Issue #44: gateways in the own network show up without typing an address. One broadcast "T2IN"+nonce to
+// 255.255.255.255 on the default port (the gateway answers it like the unicast query, see Bridge.cpp online::lanSuchen).
+fn lan_search(nonce: u32) -> Vec<SrvInfo> {
+    let mut out: Vec<SrvInfo> = Vec::new();
+    let Ok(port) = DEFAULT_PORT.parse::<u16>() else { return out };
+    let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else { return out };
+    if sock.set_broadcast(true).is_err() {
+        return out;
+    }
+    let _ = sock.set_read_timeout(Some(Duration::from_millis(200)));
+    let mut q = [0u8; 8];
+    q[..4].copy_from_slice(b"T2IN");
+    q[4..].copy_from_slice(&nonce.to_le_bytes());
+    let t0 = Instant::now();
+    // 255.255.255.255 is not delivered back to the own PC on Linux: a gateway hosted on this PC is asked at 127.0.0.1
+    let a = sock.send_to(&q, ("255.255.255.255", port)).is_ok();
+    let l = sock.send_to(&q, ("127.0.0.1", port)).is_ok();
+    if !a && !l {
+        return out;
+    }
+    let mut b = [0u8; 512];
+    while t0.elapsed() < Duration::from_millis(900) {
+        let Ok((n, from)) = sock.recv_from(&mut b) else { continue };
+        if n < 15 || &b[..4] != b"T2IN" || b[4..8] != nonce.to_le_bytes() {
+            continue;
+        }
+        let addr = format!("{}:{}", from.ip(), from.port());
+        if out.iter().any(|x| x.addr == addr) {
+            continue;
+        }
+        let u16le = |p: usize| u16::from_le_bytes([b[p], b[p + 1]]);
+        let rest = &b[15..n];
+        let mut parts = rest.splitn(2, |c| *c == 0);
+        let name: String = String::from_utf8_lossy(parts.next().unwrap_or_default()).chars().take(58).collect();
+        out.push(SrvInfo {
+            addr,
+            ok: true,
+            proto: u16le(8),
+            players: u16le(10),
+            max: u16le(12),
+            pw: b[14] != 0,
+            name: format!("{name} (LAN)"),
+            motd: String::from_utf8_lossy(parts.next().unwrap_or_default()).trim_end_matches('\0').chars().take(160).collect(),
+            ping: t0.elapsed().as_millis() as u32,
+        });
+    }
+    // the own gateway answers on 127.0.0.1 and maybe on its LAN address too: keep the LAN address
+    let lan: Vec<(String, String)> = out.iter().filter(|x| !x.addr.starts_with("127.")).map(|x| (x.name.clone(), x.addr.rsplit(':').next().unwrap_or("").to_string())).collect();
+    out.retain(|x| !(x.addr.starts_with("127.") && lan.iter().any(|(n, p)| *n == x.name && p.as_str() == x.addr.rsplit(':').next().unwrap_or(""))));
+    out
+}
+
 #[tauri::command]
 async fn query_servers(addrs: Vec<String>) -> Vec<SrvInfo> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -1041,7 +1093,16 @@ async fn query_servers(addrs: Vec<String>) -> Vec<SrvInfo> {
                 .enumerate()
                 .map(|(i, a)| s.spawn(move || query_one(a, seed ^ (i as u32).wrapping_mul(2654435761))))
                 .collect();
-            hs.into_iter().filter_map(|h| h.join().ok()).collect()
+            let lan = s.spawn(move || lan_search(seed ^ 0x4C41_4E00));
+            let mut res: Vec<SrvInfo> = hs.into_iter().filter_map(|h| h.join().ok()).collect();
+            for l in lan.join().unwrap_or_default() {
+                match res.iter_mut().find(|x| x.addr == l.addr) {
+                    Some(x) if !x.ok => *x = l,
+                    Some(_) => {}
+                    None => res.push(l),
+                }
+            }
+            res
         })
     })
     .await

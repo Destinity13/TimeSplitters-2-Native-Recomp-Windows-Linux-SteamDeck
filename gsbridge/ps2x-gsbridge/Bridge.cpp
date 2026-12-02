@@ -1185,6 +1185,10 @@ static void menuFontScale(float s)
 #include <netdb.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #endif
 #include "pcsx2/ImGui/ImGuiManager.h"
 #include "pcsx2/MTGS.h"
@@ -1198,6 +1202,8 @@ static void menuFontScale(float s)
 #include <fstream>
 #include <sys/stat.h>
 namespace ps2xosd { std::atomic<u32> btns{0}, axes{0x80808080u}, keyBtns{0}; std::atomic<bool> ego{false}, zoomAktiv{false}, mausDa{false};
+	// MapMaker key help: the game reports the MapMaker (text id 8), keyboard/mouse use is time-stamped (steady_clock ms)
+	std::atomic<bool> mapmaker{false}; std::atomic<long long> tastMs{0};
 	// Online+ impact: time of the last hit / kill reported by the game (steady_clock ms), counters to detect new events
 	std::atomic<long long> trefferMs{0}, killMs{0}; std::atomic<int> trefferN{0}, killN{0};
 	// Online+ arcade layer: damage edge flash, multi-kill / streak announcer
@@ -1634,7 +1640,7 @@ namespace ps2xmenu
 	{
 		int autoMax = 0;         // learned upper limit of the auto resolution (frame rate guard, kept between sessions; 0 = none)
 		int upscale = 9 /* auto: fits the screen, steps down when the PC cannot hold the frame rate */, aspect = 4, cas = 1, casSharp = 25, tv = 0, filter = 2, aniso = 16, dither = 0;
-		int sbB = 50, sbC = 50, sbS = 50, rumblePct = 100, hz = 50, volume = 100, camBlur = 0, nachzieh = 0, reizarm = 100, lebensbogen = 100, weichSchnitt = 0;   // camBlur: haze overlay (off = clear picture)
+		int sbB = 50, sbC = 50, sbS = 50, rumblePct = 100, hz = 50, volume = 100, camBlur = 0, nachzieh = 0, reizarm = 100, lebensbogen = 100, weichSchnitt = 0, mmHilfe = 1;   // camBlur: haze overlay (off = clear picture)
 		bool fxaa = false, shadeboost = false, fullscreen = false, showFps = false, rumble = true, vsync = false, startMenu = false;   // start menu: the launcher already did the setup
 		int tri = 2;             // Trilinear filtering: 0 automatic (PCSX2 default), 1 as PS2, 2 forced (uses the mipmaps of replacement textures)
 		int fx = 0;              // Effects (vkBasalt): 0 off, 1 original-plus, 2 clear, 3 cinematic - applies on the next start
@@ -1709,7 +1715,7 @@ namespace ps2xmenu
 		{"aufloesung", "resolution"}, {"aufloesung_auto_max", "resolution_auto_max"}, {"bildformat", "aspect"}, {"cas_staerke", "cas_strength"}, {"farbe", "color_adjust"},
 		{"helligkeit", "brightness"}, {"kontrast", "contrast"}, {"saettigung", "saturation"}, {"texturfilter", "texture_filter"},
 		{"anisotrop", "anisotropic"}, {"vollbild", "fullscreen"}, {"fps_anzeige", "show_fps"}, {"vibration_staerke", "vibration_strength"},
-		{"startmenue", "start_menu"}, {"bildrate", "refresh_rate"}, {"lautstaerke", "volume"}, {"kamera_unschaerfe", "camera_blur"}, {"treffer_toenung", "hit_tint"}, {"lebensbogen", "health_arc"}, {"weiche_schnitte", "soft_cuts"},
+		{"startmenue", "start_menu"}, {"bildrate", "refresh_rate"}, {"lautstaerke", "volume"}, {"kamera_unschaerfe", "camera_blur"}, {"treffer_toenung", "hit_tint"}, {"lebensbogen", "health_arc"}, {"mapmaker_tastenhilfe", "mapmaker_key_help"}, {"weiche_schnitte", "soft_cuts"},
 		{"nachzieheffekt", "motion_trail"}, {"maus_zielen", "mouse_aim"}, {"maus_empfindlichkeit", "mouse_sensitivity"},
 		{"maus_invertiert", "mouse_invert"}, {"maus_zielmodus_dauer", "aim_mode_hold"}, {"sprache", "language"},
 		{"eingabeanzeige", "show_input"}, {"maus_mit_pad", "mouse_with_gamepad"}, {"zoom_empfindlichkeit", "zoom_sensitivity"}, {"belegung_version", "bindings_version"},
@@ -1787,6 +1793,7 @@ namespace ps2xmenu
 			else if (k == "treffer_toenung") cfg.reizarm = std::clamp(v, 0, 100);
 			else if (k == "lebensbogen") cfg.lebensbogen = std::clamp(v, 0, 100);
 			else if (k == "weiche_schnitte") cfg.weichSchnitt = v != 0 ? 1 : 0;
+			else if (k == "mapmaker_tastenhilfe") cfg.mmHilfe = v != 0 ? 1 : 0;
 			else if (k == "nachzieheffekt") cfg.nachzieh = v != 0 ? 1 : 0;
 			else if (k == "hd_text") cfg.hdText = v != 0;
 			else if (k == "maus_zielen") cfg.maus = v != 0;
@@ -1912,7 +1919,7 @@ namespace ps2xmenu
 		  << "\ncas_staerke=" << c.casSharp << "\ndithering=" << c.dither << "\ntv_shader=" << c.tv << "\nfarbe=" << c.shadeboost << "\nhelligkeit=" << c.sbB
 		  << "\nkontrast=" << c.sbC << "\nsaettigung=" << c.sbS << "\ntexturfilter=" << c.filter << "\nanisotrop=" << c.aniso
 		  << "\nvollbild=" << c.fullscreen << "\nfps_anzeige=" << c.showFps << "\nvibration=" << c.rumble
-		  << "\nvibration_staerke=" << c.rumblePct << "\nvsync=" << c.vsync << "\nbildrate=" << c.hz << "\nlautstaerke=" << c.volume << "\nkamera_unschaerfe=" << c.camBlur << "\nnachzieheffekt=" << c.nachzieh << "\ntreffer_toenung=" << c.reizarm << "\nlebensbogen=" << c.lebensbogen << "\nweiche_schnitte=" << c.weichSchnitt << "\nstartmenue=" << c.startMenu << "\neffekte=" << (c.fx == 1 ? "original-plus" : c.fx == 2 ? "klar" : c.fx == 3 ? "filmisch" : "aus") << "\ntrilinear=" << c.tri << "\nhd_text=" << c.hdText << "\nmaus_zielen=" << c.maus << "\nmaus_empfindlichkeit=" << c.mausSens << "\nmaus_invertiert=" << c.mausInvert << "\nmaus_zielmodus_dauer=" << c.mausZielmodus << "\nsprache=" << c.lang << "\neingabeanzeige=" << c.showInput << "\nmaus_mit_pad=" << (c.mausMitPad ? 1 : 0) << "\nbelegung_version=" << c.belVersion << "\nzoom_empfindlichkeit=" << c.zoomSens << "\nfadenkreuz=" << c.fadenkreuz << "\nzielfernrohr=" << c.scope << "\nonline_plus_effekte=" << c.impact << "\nschaden_stoss=" << c.impactKick << "\ntreffermarker=" << c.impactMarker << "\ntreffer_klang=" << c.impactSound << "\nrueckstoss=" << c.impactRecoil << "\nansager=" << c.impactAnsage << "\nschaden_rand=" << c.impactRand << "\nblickwinkel_max=" << c.nickMax << "\nmenue_taste=" << c.menuTaste << "\nalles_frei=" << c.unlockAll << "\nleicht_plus=" << c.leichtPlus << "\nfruehere_stimmen=" << c.fruehStimmen << "\nmapmaker_gegner=" << c.mmGegner << "\npad_modern=" << c.padModern << "\npad_tempo=" << c.padSens << "\nauto_ziel=" << c.autoAim << "\nruhiges_fadenkreuz=" << c.ruhigZiel << "\nleben_unendlich=" << c.cheatHealth << "\nruestung_unendlich=" << c.cheatArmor << "\nmunition_unendlich=" << c.cheatAmmo << "\nsichtfeld=" << c.fov << ccZeilen(c) << "\ntexturpakete=" << c.packs << "\nonline_server=" << c.onlineServer << "\nonline_name=" << c.onlineName << "\nonline_passwort=" << c.onlinePw << "\nonline_favoriten=" << c.onlineFavs << "\n";
+		  << "\nvibration_staerke=" << c.rumblePct << "\nvsync=" << c.vsync << "\nbildrate=" << c.hz << "\nlautstaerke=" << c.volume << "\nkamera_unschaerfe=" << c.camBlur << "\nnachzieheffekt=" << c.nachzieh << "\ntreffer_toenung=" << c.reizarm << "\nlebensbogen=" << c.lebensbogen << "\nweiche_schnitte=" << c.weichSchnitt << "\nmapmaker_tastenhilfe=" << c.mmHilfe << "\nstartmenue=" << c.startMenu << "\neffekte=" << (c.fx == 1 ? "original-plus" : c.fx == 2 ? "klar" : c.fx == 3 ? "filmisch" : "aus") << "\ntrilinear=" << c.tri << "\nhd_text=" << c.hdText << "\nmaus_zielen=" << c.maus << "\nmaus_empfindlichkeit=" << c.mausSens << "\nmaus_invertiert=" << c.mausInvert << "\nmaus_zielmodus_dauer=" << c.mausZielmodus << "\nsprache=" << c.lang << "\neingabeanzeige=" << c.showInput << "\nmaus_mit_pad=" << (c.mausMitPad ? 1 : 0) << "\nbelegung_version=" << c.belVersion << "\nzoom_empfindlichkeit=" << c.zoomSens << "\nfadenkreuz=" << c.fadenkreuz << "\nzielfernrohr=" << c.scope << "\nonline_plus_effekte=" << c.impact << "\nschaden_stoss=" << c.impactKick << "\ntreffermarker=" << c.impactMarker << "\ntreffer_klang=" << c.impactSound << "\nrueckstoss=" << c.impactRecoil << "\nansager=" << c.impactAnsage << "\nschaden_rand=" << c.impactRand << "\nblickwinkel_max=" << c.nickMax << "\nmenue_taste=" << c.menuTaste << "\nalles_frei=" << c.unlockAll << "\nleicht_plus=" << c.leichtPlus << "\nfruehere_stimmen=" << c.fruehStimmen << "\nmapmaker_gegner=" << c.mmGegner << "\npad_modern=" << c.padModern << "\npad_tempo=" << c.padSens << "\nauto_ziel=" << c.autoAim << "\nruhiges_fadenkreuz=" << c.ruhigZiel << "\nleben_unendlich=" << c.cheatHealth << "\nruestung_unendlich=" << c.cheatArmor << "\nmunition_unendlich=" << c.cheatAmmo << "\nsichtfeld=" << c.fov << ccZeilen(c) << "\ntexturpakete=" << c.packs << "\nonline_server=" << c.onlineServer << "\nonline_name=" << c.onlineName << "\nonline_passwort=" << c.onlinePw << "\nonline_favoriten=" << c.onlineFavs << "\n";
 		for (int i = 0; i < kAnzAktionen; ++i)
 			f << "taste_" << i << "=" << c.bel[i][0] << "," << c.bel[i][1] << "   # " << kAktionen[i].name << "\n";
 		std::ofstream aus(iniPath(), std::ios::trunc);
@@ -1979,7 +1986,7 @@ namespace ps2xmenu
 	{
 		return a.upscale == b.upscale && a.autoMax == b.autoMax && a.aspect == b.aspect && a.cas == b.cas && a.casSharp == b.casSharp && a.tv == b.tv && a.filter == b.filter &&
 		       a.aniso == b.aniso && a.dither == b.dither && a.sbB == b.sbB && a.sbC == b.sbC && a.sbS == b.sbS && a.rumblePct == b.rumblePct &&
-		       a.hz == b.hz && a.volume == b.volume && a.camBlur == b.camBlur && a.nachzieh == b.nachzieh && a.reizarm == b.reizarm && a.lebensbogen == b.lebensbogen && a.weichSchnitt == b.weichSchnitt && a.fxaa == b.fxaa && a.shadeboost == b.shadeboost &&
+		       a.hz == b.hz && a.volume == b.volume && a.camBlur == b.camBlur && a.nachzieh == b.nachzieh && a.reizarm == b.reizarm && a.lebensbogen == b.lebensbogen && a.weichSchnitt == b.weichSchnitt && a.mmHilfe == b.mmHilfe && a.fxaa == b.fxaa && a.shadeboost == b.shadeboost &&
 		       a.fullscreen == b.fullscreen && a.showFps == b.showFps && a.rumble == b.rumble && a.vsync == b.vsync && a.startMenu == b.startMenu &&
 		       a.hdText == b.hdText && a.unlockAll == b.unlockAll && a.leichtPlus == b.leichtPlus && a.mmGross == b.mmGross && a.fruehStimmen == b.fruehStimmen && a.mmGegner == b.mmGegner && std::memcmp(a.cc, b.cc, sizeof(a.cc)) == 0 && a.padModern == b.padModern && a.padSens == b.padSens && a.autoAim == b.autoAim && a.ruhigZiel == b.ruhigZiel && a.cheatHealth == b.cheatHealth && a.cheatArmor == b.cheatArmor && a.cheatAmmo == b.cheatAmmo && a.fov == b.fov && a.maus == b.maus && a.mausSens == b.mausSens && a.mausInvert == b.mausInvert && a.mausZielmodus == b.mausZielmodus && a.fadenkreuz == b.fadenkreuz && a.scope == b.scope && a.impact == b.impact && a.impactKick == b.impactKick && a.impactMarker == b.impactMarker && a.impactSound == b.impactSound && a.impactRecoil == b.impactRecoil && a.impactAnsage == b.impactAnsage && a.impactRand == b.impactRand && a.nickMax == b.nickMax && a.menuTaste == b.menuTaste && a.lang == b.lang && a.showInput == b.showInput && a.mausMitPad == b.mausMitPad &&
 		       a.zoomSens == b.zoomSens && std::memcmp(a.bel, b.bel, sizeof(a.bel)) == 0 && a.packs == b.packs && a.fx == b.fx && a.tri == b.tri &&
@@ -3080,7 +3087,7 @@ static const int kBotSetsN = 9;
 		{
 			std::string adresse, name, motd;
 			int spieler = -1, max = 0, ping = -1, proto = 0;
-			bool pw = false, fav = false, antwort = false;
+			bool pw = false, fav = false, antwort = false, lan = false;
 		};
 		std::mutex om;
 		std::vector<Eintrag> liste;
@@ -3196,6 +3203,89 @@ static const int kBotSetsN = 9;
 #endif
 		}
 
+		// Issue #44: gateways in the own network are found without typing an address. One broadcast "T2IN"+nonce to
+		// 255.255.255.255 on the default gateway port 27713 (the gateway answers this query like a unicast one); every
+		// answer becomes an entry "ip:27713" marked LAN. PS2XGS_LAN_PORT changes the port (tests).
+		void lanSuchen(std::vector<Eintrag>& v)
+		{
+#ifdef _WIN32
+			static bool wsa = [] { WSADATA d; return WSAStartup(MAKEWORD(2, 2), &d) == 0; }();
+			(void)wsa;
+#endif
+			const int port = std::atoi(envOr("PS2XGS_LAN_PORT", "27713"));
+			const int fd = static_cast<int>(socket(AF_INET, SOCK_DGRAM, 0));
+			if (fd < 0) return;
+			int ja = 1; setsockopt(fd, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&ja), sizeof ja);
+			sockaddr_in ziel{}; ziel.sin_family = AF_INET; ziel.sin_port = htons(static_cast<u16>(port)); ziel.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+			if (const char* z = std::getenv("PS2XGS_LAN_ZIEL"); z && *z) inet_pton(AF_INET, z, &ziel.sin_addr);   // tests without a network: e.g. 127.0.0.1
+			const uint32_t nonce = 0x4C414E00u ^ static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+			char q[8] = {'T', '2', 'I', 'N'}; std::memcpy(q + 4, &nonce, 4);
+			const auto t0 = std::chrono::steady_clock::now();
+			// 255.255.255.255 is not delivered back to this PC on Linux (j2775): a gateway started on the player's own PC
+			// ("Host your own gateway") is asked at 127.0.0.1, and each network's own broadcast address is asked too
+			std::vector<sockaddr_in> ziele{ziel};
+			if (!std::getenv("PS2XGS_LAN_ZIEL"))
+			{
+				sockaddr_in lo = ziel; lo.sin_addr.s_addr = htonl(INADDR_LOOPBACK); ziele.push_back(lo);
+#ifndef _WIN32
+				ifaddrs* ifs = nullptr;
+				if (getifaddrs(&ifs) == 0)
+				{
+					for (ifaddrs* i = ifs; i; i = i->ifa_next)
+						if (i->ifa_addr && i->ifa_addr->sa_family == AF_INET && (i->ifa_flags & IFF_BROADCAST) && i->ifa_broadaddr)
+						{ sockaddr_in b2 = ziel; b2.sin_addr = reinterpret_cast<sockaddr_in*>(i->ifa_broadaddr)->sin_addr; ziele.push_back(b2); }
+					freeifaddrs(ifs);
+				}
+#endif
+			}
+			int gesendet = 0;
+			for (const auto& z : ziele) gesendet += sendto(fd, q, 8, 0, reinterpret_cast<const sockaddr*>(&z), sizeof z) == 8 ? 1 : 0;
+			if (std::getenv("PS2XGS_LAN_TEST")) std::fprintf(stderr, "[serverliste] LAN query sent to %d of %zu addresses\n", gesendet, ziele.size());
+			const auto ende = t0 + std::chrono::milliseconds(900);
+			while (std::chrono::steady_clock::now() < ende)
+			{
+				pollfd pf{static_cast<decltype(pollfd::fd)>(fd), POLLIN, 0};
+				const int ms = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(ende - std::chrono::steady_clock::now()).count());
+#ifdef _WIN32
+				if (WSAPoll(&pf, 1, std::max(ms, 1)) <= 0) break;
+#else
+				if (poll(&pf, 1, std::max(ms, 1)) <= 0) break;
+#endif
+				char b[512]; sockaddr_in von{}; socklen_t vl = sizeof von;
+				const int n = static_cast<int>(recvfrom(fd, b, sizeof b, 0, reinterpret_cast<sockaddr*>(&von), &vl));
+				if (n < 15 || std::memcmp(b, "T2IN", 4) != 0 || std::memcmp(b + 4, &nonce, 4) != 0) continue;
+				char ip[64] = {}; inet_ntop(AF_INET, &von.sin_addr, ip, sizeof ip);
+				const std::string adr = std::string(ip) + ":" + std::to_string(ntohs(von.sin_port));
+				Eintrag* e = nullptr;
+				for (auto& x : v) if (x.adresse == adr) e = &x;
+				if (!e) { v.emplace_back(); e = &v.back(); e->adresse = adr; }
+				auto u16 = [&](int p) { return static_cast<int>(static_cast<unsigned char>(b[p]) | (static_cast<unsigned char>(b[p + 1]) << 8)); };
+				e->proto = u16(8); e->spieler = u16(10); e->max = u16(12); e->pw = b[14] != 0;
+				const std::string rest(b + 15, static_cast<size_t>(n - 15));
+				e->name = rest.substr(0, rest.find('\0')) + " (LAN)";
+				e->motd = rest.find('\0') != std::string::npos ? rest.substr(rest.find('\0') + 1) : "";
+				e->ping = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+				e->antwort = true; e->lan = true;
+			}
+#ifdef _WIN32
+			closesocket(fd);
+#else
+			close(fd);
+#endif
+			// the own gateway answers on 127.0.0.1 and on its LAN address: keep the LAN address (the one friends use too)
+			auto portVon = [](const std::string& a) { return a.substr(a.rfind(':') + 1); };
+			std::vector<Eintrag> rest;
+			for (size_t i = 0; i < v.size(); ++i)
+			{
+				const Eintrag& e = v[i]; bool doppelt = false;
+				if (e.lan && e.adresse.rfind("127.", 0) == 0)
+					for (size_t j = 0; j < v.size(); ++j)
+						if (j != i && v[j].lan && v[j].adresse.rfind("127.", 0) != 0 && v[j].name == e.name && portVon(v[j].adresse) == portVon(e.adresse)) doppelt = true;
+				if (!doppelt) rest.push_back(e);
+			}
+			v.swap(rest);
+		}
+
 		void aktualisieren(const std::string& favoriten, const std::string& aktuell)
 		{
 			if (laeuft.exchange(true)) return;
@@ -3204,7 +3294,8 @@ static const int kBotSetsN = 9;
 				std::vector<std::string> adressen;
 				std::string fehler;
 				// Community-Liste laden (Zeilen "host[:port]   # Kommentar")
-				if (auto dl = HTTPDownloader::Create())
+				if (std::string_view(listenUrl()) == "none") {}   // PS2XGS_SERVERLISTE=none: no community list (tests, offline)
+				else if (auto dl = HTTPDownloader::Create())
 				{
 					dl->CreateRequest(listenUrl(), [&](s32 code, const std::string&, HTTPDownloader::Request::Data data) {
 						if (code != 200) { fehler = "Server list not reachable (" + std::to_string(code) + ")"; return; }
@@ -3222,6 +3313,7 @@ static const int kBotSetsN = 9;
 					});
 					dl->WaitForAllRequests();
 				}
+				if (std::getenv("PS2XGS_LAN_TEST")) std::fprintf(stderr, "[serverliste] list download done: %zu addresses %s\n", adressen.size(), fehler.c_str());
 				std::vector<Eintrag> v;
 				auto dazu = [&](const std::string& a, bool fav) {
 					for (auto& e : v) if (e.adresse == a) { e.fav = e.fav || fav; return; }
@@ -3231,17 +3323,24 @@ static const int kBotSetsN = 9;
 				for (auto& a : adressen) dazu(a, false);
 				if (!aktuell.empty()) dazu(aktuell, false);
 				abfragen(v);
+				if (std::getenv("PS2XGS_LAN_TEST")) std::fprintf(stderr, "[serverliste] unicast queries done, LAN search\n");
+				lanSuchen(v);
 				int erreichbar = 0;
 				for (auto& e : v) erreichbar += e.antwort ? 1 : 0;
 				std::lock_guard<std::mutex> lk(om);
 				liste = std::move(v);
 				auswahl = -1;
 				meldung = (fehler.empty() ? "" : fehler + " - ") + std::to_string(erreichbar) + " of " + std::to_string(liste.size()) + " servers reachable";
+				if (std::getenv("PS2XGS_LAN_TEST")) for (auto& e : liste) std::fprintf(stderr, "[serverliste] %s | %s | %d/%d | ping %d | lan %d | answer %d\n", e.adresse.c_str(), e.name.c_str(), e.spieler, e.max, e.ping, e.lan ? 1 : 0, e.antwort ? 1 : 0);
 				laeuft.store(false);
 			}).detach();
 		}
 	}
 
+	// Test hook PS2XGS_LAN_TEST=1: refresh the server list once 8 s after the bridge is loaded (no window needed) and log it
+	static const bool s_lanTestStart = [] {
+		if (std::getenv("PS2XGS_LAN_TEST")) { std::fprintf(stderr, "[serverliste] LAN test: refresh in 8 s\n"); std::thread([] { std::this_thread::sleep_for(std::chrono::seconds(8)); std::fprintf(stderr, "[serverliste] refreshing\n"); online::aktualisieren("", ""); }).detach(); }
+		return true; }();
 	// Tab "Online" in the game menu: player name, server list (sortable/filterable), connect, favourites, direct address
 	bool onlineTab(Cfg& c, bool& schliessen)
 	{
@@ -3413,6 +3512,40 @@ static const int kBotSetsN = 9;
 			online::aktualisieren(c0.onlineFavs, c0.onlineServer);
 		}
 		if (!open.load()) online::vonSpielGeoeffnet = false;
+		{
+			// test runs only (PS2XGS_CFG_WATCH=1, switch matrix kb/51): the settings file is read again when it changes and applied
+			// like a change in the menu, so one run can step through every switch, resolution and picture setting
+			static const bool s_watch = [] { const char* e = std::getenv("PS2XGS_CFG_WATCH"); return e && *e == '1'; }();
+			if (s_watch)
+			{
+				static double s_naechste = 0.0, s_shotAt = 0.0; static long long s_mtime = -1; static std::string s_shotName;
+				if (ImGui::GetTime() >= s_naechste)
+				{
+					s_naechste = ImGui::GetTime() + 0.25;
+					struct stat sb {};
+					if (stat(iniPath().c_str(), &sb) == 0)
+					{
+						const long long mt = static_cast<long long>(sb.st_mtime) * 1000000000LL + static_cast<long long>(sb.st_size);
+						if (s_mtime >= 0 && mt != s_mtime)
+						{
+							load(0.0f); applyAt.store(ImGui::GetTime());
+							// "#matrix=<name>" in the file: a picture of the output (same path as F12) 2 s after the change
+							std::ifstream f(iniPath()); std::string z; s_shotName.clear();
+							while (std::getline(f, z)) if (z.rfind("#matrix=", 0) == 0) { s_shotName = z.substr(8); while (!s_shotName.empty() && (s_shotName.back() == '\r' || s_shotName.back() == ' ')) s_shotName.pop_back(); }
+							s_shotAt = s_shotName.empty() ? 0.0 : ImGui::GetTime() + 2.0;
+							Console.WriteLn("[ps2xmenu] settings file changed: applied (test) %s", s_shotName.c_str());
+						}
+						s_mtime = mt;
+					}
+				}
+				if (s_shotAt > 0.0 && ImGui::GetTime() >= s_shotAt)
+				{
+					s_shotAt = 0.0; const std::string p = ps2xhot::shotDir() + "/" + s_shotName + ".png";
+					gsCall([p]() { ps2xShotAspect(); GSQueueSnapshot(p); });
+					Console.WriteLn("[ps2xmenu] matrix shot %s", p.c_str());
+				}
+			}
+		}
 		if (const double at = applyAt.load(); at > 0.0 && (ImGui::GetTime() >= at || !open.load()))
 		{
 			applyAt.store(0.0);
@@ -3453,6 +3586,36 @@ static const int kBotSetsN = 9;
 					const ImVec2 ts = ImGui::CalcTextSize(txt.c_str());
 					dl->AddRectFilled(ImVec2(p0.x - fs * 0.4f, p0.y - fs * 0.3f), ImVec2(p0.x + ts.x + fs * 0.4f, p0.y + ts.y + fs * 0.3f), IM_COL32(0, 0, 0, 150), fs * 0.2f);
 					dl->AddText(p0, IM_COL32(120, 255, 140, 255), txt.c_str());
+				}
+			}
+			{
+				// MapMaker key help (option mapmaker_tastenhilfe, default on): the MapMaker shows PS2 button symbols; while the
+				// player uses keyboard/mouse (last 20 s) a small legend at the right edge names the keys bound to those buttons
+				int mh; ps2xmenu::Cfg kopie; { std::lock_guard<std::mutex> lk(m); mh = cfg.mmHilfe; if (mh) kopie = cfg; }
+				const long long tm = ps2xosd::tastMs.load();
+				static const bool mhTest = std::getenv("PS2XGS_MMHILFE_TEST") != nullptr;   // tests: as if the keyboard had just been used
+				if (mh && ps2xosd::mapmaker.load() && !open.load() && (mhTest || (tm && ps2xosd::jetztMs() - tm < 20000)))
+				{
+					struct Z { const char* sym; unsigned wert; };
+					static const Z kZ[] = {{"X (Cross)", 0x4000}, {"Triangle", 0x1000}, {"Circle", 0x2000}, {"Square", 0x8000}, {"L1", 0x0400}, {"R1", 0x0800},
+						{"L2", 0x0100}, {"R2", 0x0200}, {"D-pad up", 0x0010}, {"D-pad down", 0x0040}, {"D-pad left", 0x0080}, {"D-pad right", 0x0020},
+						{"Start", 0x0008}, {"Select", 0x0001}};
+					std::string txt = tr("MapMaker keys");
+					for (const Z& z : kZ)
+					{
+						std::string k;
+						for (int i = 0; i < kAnzAktionen; ++i)
+							if (kAktionen[i].wirkung == W_TASTE && kAktionen[i].wert == z.wert)
+								for (int j = 0; j < 2; ++j) if (kopie.bel[i][j]) { if (!k.empty()) k += " / "; k += tastenName(kopie.bel[i][j]); }
+						if (!k.empty()) { txt += "\n"; txt += tr(z.sym); txt += "  =  "; txt += k; }
+					}
+					ImDrawList* dl = ImGui::GetForegroundDrawList();
+					const float fs = ImGui::GetFontSize();
+					const ImVec2 ts = ImGui::CalcTextSize(txt.c_str());
+					const ImVec2 ds = ImGui::GetIO().DisplaySize;
+					const ImVec2 p0(ds.x - ts.x - fs * 1.2f, fs * 1.0f);
+					dl->AddRectFilled(ImVec2(p0.x - fs * 0.5f, p0.y - fs * 0.4f), ImVec2(p0.x + ts.x + fs * 0.5f, p0.y + ts.y + fs * 0.4f), IM_COL32(0, 0, 0, 170), fs * 0.3f);
+					dl->AddText(p0, IM_COL32(235, 235, 235, 255), txt.c_str());
 				}
 			}
 			{
@@ -4025,6 +4188,7 @@ static const int kBotSetsN = 9;
 				}
 				ImGui::SameLine(0, ImGui::GetFontSize() * 2);
 				ImGui::Checkbox(tr("Input overlay (debug)"), &c.showInput);
+				{ bool mh = c.mmHilfe != 0; if (ImGui::Checkbox(tr("MapMaker key help (keyboard)"), &mh)) c.mmHilfe = mh ? 1 : 0; }
 				ImGui::EndTabItem();
 			}
 			if (ImGui::BeginTabItem(tr("Picture")))
@@ -4499,6 +4663,7 @@ namespace ps2xin
 				if (ak.wirkung == ps2xmenu::W_TASTE) b |= ak.wert; else if (ak.wirkung == ps2xmenu::W_STICK) st |= ak.wert;
 			}
 		keyBtns.store(b); keyStick.store(st);
+		if (b || st) ps2xosd::tastMs.store(ps2xosd::jetztMs());
 	}
 	// code (KeySym or kMaus+button) pressed/released; wheel codes create an impulse
 	void code(int c, bool down)
@@ -6535,6 +6700,7 @@ PS2XGS_API void ps2xgs_text(int id, const char* text)
 {
 	if (!text) return;
 	if (id == 5) { ps2xmenu::koop::stand(text); return; }   // online co-op lobby state from the game side
+	if (id == 8) { ps2xosd::mapmaker.store(text[0] == '1'); return; }   // the game is in the MapMaker (level 102)
 	if (id == 7)   // the game shows a frontend screen: on an ultrawide window ("fill the window") menus are shown at 16:9 with bars
 	{
 		const bool fe = text[0] == '1';
