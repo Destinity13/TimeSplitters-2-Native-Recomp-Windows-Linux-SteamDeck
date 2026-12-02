@@ -1494,7 +1494,7 @@ namespace ps2xmenu
 			{"Gamepad", "Gamepad"}, {"Rumble", "Vibration"}, {"Rumble strength", "Vibrationsstaerke"},
 			{"Any modern gamepad is detected automatically (Xbox, PlayStation, Switch, Deck).", "Jedes moderne Gamepad wird automatisch erkannt (Xbox, PlayStation, Switch, Deck)."},
 			{"Mouse", "Maus"}, {"Mouse aiming", "Maus-Zielen"}, {"Mouse and gamepad together", "Maus und Gamepad zusammen"}, {"The gamepad (right stick, gyro) no longer releases the mouse. Both can aim at the same time.", "Das Gamepad (rechter Stick, Gyro) gibt die Maus nicht mehr frei. Beide können gleichzeitig zielen."}, {"Sensitivity", "Empfindlichkeit"}, {"Zoom sensitivity", "Zoom-Empfindlichkeit"},
-			{"Invert vertical", "Oben/unten vertauscht"}, {"Weak PC", "Schwacher PC"}, {"Original resolution without extra filters: for older PCs, laptops and onboard graphics.", "Originalauflösung ohne Zusatzfilter: für ältere PCs, Laptops und Onboard-Grafik."}, {"Steady crosshair (no aim sway)", "Ruhiges Fadenkreuz (kein Wackeln beim Zielen)"}, {"Off = the original sway while aiming. On: the crosshair stays in the centre and shots go there.", "Aus = das originale Wackeln beim Zielen. An: das Fadenkreuz bleibt in der Mitte und die Schüsse gehen dorthin."}, {"Field of view", "Sichtfeld"}, {"60 = original. Aiming and scopes keep the zoom of the weapon.", "60 = Original. Zielen und Zielfernrohr behalten den Zoom der Waffe."}, {"Field of view: 60 (original). The slider comes back in a later update.", "Sichtfeld: 60 (Original). Der Regler kommt in einem spaeteren Update zurueck."}, {"Infinite health", "Unendlich Leben"}, {"Infinite armor", "Unendlich Ruestung"}, {"Infinite ammo", "Unendlich Munition"}, {"Cheats for single player and split screen. Off in Online+ and in online matches.", "Cheats fuer Einzelspieler und Splitscreen. Aus in Online+ und in Online-Partien."}, {"Auto-aim (pulls the aim to enemies, like on the PS2)", "Zielhilfe (zieht das Ziel zu Gegnern, wie auf der PS2)"}, {"Always hold aim mode (original crosshair, slower walking)", "Zielmodus immer halten (Original-Fadenkreuz, langsameres Laufen)"}, {"Crosshair", "Fadenkreuz"}, {"Sniper scope", "Zielfernrohr"}, {"Impact effects (Online+)", "Treffer-Effekte (Online+)"}, {"Extra feedback on top of the original game. Off = the game exactly as on the PS2.", "Zusaetzliches Feedback zum Originalspiel. Aus = das Spiel genau wie auf der PS2."}, {"Hit and kill markers", "Treffer- und Kill-Marker"}, {"Play online", "Online spielen"}, {"Open server browser", "Serverbrowser oeffnen"}, {"Join a server, then pick Network Game in the game.", "Server beitreten, dann im Spiel Netzwerkspiel waehlen."}, {"Online play is not available in this start mode.", "Online-Spiel ist in diesem Startmodus nicht verfuegbar."}, {"Effects", "Effekte"}, {"BOT MATCH", "BOT-MATCH"}, {"* = has to be unlocked in the game first (Arcade League / Challenge).", "* = muss erst im Spiel freigeschaltet werden (Arcade-Liga / Challenge)."}, {"Mode", "Modus"}, {"Map", "Karte"}, {"START BOT MATCH", "BOT-MATCH STARTEN"}, {"Jump straight into a match against bots. Pick a mode and a map, the game sets everything up for you.", "Direkt in ein Match gegen Bots. Modus und Karte waehlen, das Spiel stellt alles fuer dich ein."}, {"Don't touch the controller for a few seconds while the menus run.", "Ein paar Sekunden nichts druecken, waehrend die Menues durchlaufen."}, {"Opponents", "Gegner"}, {"Next rank:", "Naechster Rang:"}, {"Recoil punch when firing", "Rueckstoss beim Schiessen"}, {"Multi-kill and streak announcer", "Ansager fuer Multikills und Serien"}, {"Red screen edge when hit", "Roter Bildschirmrand bei Treffern"}, {"PLAY ONLINE", "ONLINE SPIELEN"}, {"PROFILE & STATS", "PROFIL & STATS"}, {"SETTINGS", "EINSTELLUNGEN"}, {"Total XP", "XP gesamt"}, {"XP to next level", "XP bis zum naechsten Level"}, {"  Back to main menu  ", "  Zurueck zum Hauptmenue  "}, {"All other settings: F1 during the game.", "Alle weiteren Einstellungen: F1 im Spiel."}, {"TimeSplitters 2 Online+ - online play, progression and extra impact.", "TimeSplitters 2 Online+ - Online-Spiel, Fortschritt und mehr Wucht."}, {"Hit and kill sounds", "Treffer- und Kill-Sound"}, {"Progress", "Fortschritt"}, {"Kills", "Abschuesse"}, {"Hits", "Treffer"}, {"Hit +10 XP, kill +100 XP. Saved locally; online servers will track it later.", "Treffer +10 XP, Abschuss +100 XP. Lokal gespeichert; Online-Server zaehlen spaeter mit."}, {"Camera kick when hit", "Kamerastoss bei Treffern"}, {"Look up/down limit", "Blick hoch/runter bis"},
+			{"Invert vertical", "Oben/unten vertauscht"}, {"Big MapMaker memory", "Großer MapMaker-Speicher"}, {"Four times the MapMaker budget and the extra arcade maps that need it. Off = original memory layout. Restart needed.", "Vierfaches MapMaker-Budget und die zusätzlichen Arcade-Karten, die es brauchen. Aus = originale Speicheraufteilung. Neustart nötig."}, {"Weak PC", "Schwacher PC"}, {"Original resolution without extra filters: for older PCs, laptops and onboard graphics.", "Originalauflösung ohne Zusatzfilter: für ältere PCs, Laptops und Onboard-Grafik."}, {"Steady crosshair (no aim sway)", "Ruhiges Fadenkreuz (kein Wackeln beim Zielen)"}, {"Off = the original sway while aiming. On: the crosshair stays in the centre and shots go there.", "Aus = das originale Wackeln beim Zielen. An: das Fadenkreuz bleibt in der Mitte und die Schüsse gehen dorthin."}, {"Field of view", "Sichtfeld"}, {"60 = original. Aiming and scopes keep the zoom of the weapon.", "60 = Original. Zielen und Zielfernrohr behalten den Zoom der Waffe."}, {"Field of view: 60 (original). The slider comes back in a later update.", "Sichtfeld: 60 (Original). Der Regler kommt in einem spaeteren Update zurueck."}, {"Infinite health", "Unendlich Leben"}, {"Infinite armor", "Unendlich Ruestung"}, {"Infinite ammo", "Unendlich Munition"}, {"Cheats for single player and split screen. Off in Online+ and in online matches.", "Cheats fuer Einzelspieler und Splitscreen. Aus in Online+ und in Online-Partien."}, {"Auto-aim (pulls the aim to enemies, like on the PS2)", "Zielhilfe (zieht das Ziel zu Gegnern, wie auf der PS2)"}, {"Always hold aim mode (original crosshair, slower walking)", "Zielmodus immer halten (Original-Fadenkreuz, langsameres Laufen)"}, {"Crosshair", "Fadenkreuz"}, {"Sniper scope", "Zielfernrohr"}, {"Impact effects (Online+)", "Treffer-Effekte (Online+)"}, {"Extra feedback on top of the original game. Off = the game exactly as on the PS2.", "Zusaetzliches Feedback zum Originalspiel. Aus = das Spiel genau wie auf der PS2."}, {"Hit and kill markers", "Treffer- und Kill-Marker"}, {"Play online", "Online spielen"}, {"Open server browser", "Serverbrowser oeffnen"}, {"Join a server, then pick Network Game in the game.", "Server beitreten, dann im Spiel Netzwerkspiel waehlen."}, {"Online play is not available in this start mode.", "Online-Spiel ist in diesem Startmodus nicht verfuegbar."}, {"Effects", "Effekte"}, {"BOT MATCH", "BOT-MATCH"}, {"* = has to be unlocked in the game first (Arcade League / Challenge).", "* = muss erst im Spiel freigeschaltet werden (Arcade-Liga / Challenge)."}, {"Mode", "Modus"}, {"Map", "Karte"}, {"START BOT MATCH", "BOT-MATCH STARTEN"}, {"Jump straight into a match against bots. Pick a mode and a map, the game sets everything up for you.", "Direkt in ein Match gegen Bots. Modus und Karte waehlen, das Spiel stellt alles fuer dich ein."}, {"Don't touch the controller for a few seconds while the menus run.", "Ein paar Sekunden nichts druecken, waehrend die Menues durchlaufen."}, {"Opponents", "Gegner"}, {"Next rank:", "Naechster Rang:"}, {"Recoil punch when firing", "Rueckstoss beim Schiessen"}, {"Multi-kill and streak announcer", "Ansager fuer Multikills und Serien"}, {"Red screen edge when hit", "Roter Bildschirmrand bei Treffern"}, {"PLAY ONLINE", "ONLINE SPIELEN"}, {"PROFILE & STATS", "PROFIL & STATS"}, {"SETTINGS", "EINSTELLUNGEN"}, {"Total XP", "XP gesamt"}, {"XP to next level", "XP bis zum naechsten Level"}, {"  Back to main menu  ", "  Zurueck zum Hauptmenue  "}, {"All other settings: F1 during the game.", "Alle weiteren Einstellungen: F1 im Spiel."}, {"TimeSplitters 2 Online+ - online play, progression and extra impact.", "TimeSplitters 2 Online+ - Online-Spiel, Fortschritt und mehr Wucht."}, {"Hit and kill sounds", "Treffer- und Kill-Sound"}, {"Progress", "Fortschritt"}, {"Kills", "Abschuesse"}, {"Hits", "Treffer"}, {"Hit +10 XP, kill +100 XP. Saved locally; online servers will track it later.", "Treffer +10 XP, Abschuss +100 XP. Lokal gespeichert; Online-Server zaehlen spaeter mit."}, {"Camera kick when hit", "Kamerastoss bei Treffern"}, {"Look up/down limit", "Blick hoch/runter bis"},
 			{"Click into the game to capture the mouse, F1 (menu) releases it.", "Klick ins Spiel faengt die Maus, F1 (Menue) gibt sie wieder frei."},
 			{"Key bindings", "Tastenbelegung"}, {"Click a field, then press a key or mouse button. Delete clears, ESC cancels.", "Feld anklicken, dann Taste oder Maustaste druecken. Entf leert, ESC bricht ab."},
 			{"Action", "Aktion"}, {"Primary", "Taste 1"}, {"Secondary", "Taste 2"}, {"... press a key ...", "... Taste druecken ..."}, {"Reset to defaults", "Standardbelegung"},
@@ -1612,7 +1612,7 @@ namespace ps2xmenu
 		return fmt::format(fmt::runtime(tr("Key 0x{:x}")), c);
 	}
 
-	// Crystal Cut (TS2): restored content, every piece on by default with its own switch. The keys are the ones the port
+	// Crystal Cut (TS2): restored content, every piece with its own switch, all off by default (1:1 original). The keys are the ones the port
 	// reads (ts2Opt in ts2_override.cpp); same spelling in both settings file languages.
 	struct CcOpt { const char* key; const char* name; const char* info; bool neustart; };
 	static constexpr CcOpt kCc[] = {
@@ -1647,7 +1647,7 @@ namespace ps2xmenu
 		bool mausInvert = false; // Mouse: up/down inverted
 		bool mausZielmodus = false; // Mouse aiming: hold aim mode (L2) permanently - slows walking (~16 %), so off; zooming holds it by itself
 		int zoomSens = 50;       // sensitivity while zooming in % of the normal one
-		int scope = 1;          // sniper/zoom smear: 0 original, 1 clear, 2 extra clear
+		int scope = 0;          // sniper/zoom smear: 0 original (default), 2 extra clear; old 1 is read as 0
 		int impact = 1;         // Online+ impact effects (hit/kill markers, damage kick); only in the Online+ edition
 		int impactKick = 50;    // damage camera kick 0..100
 		int impactMarker = 1;   // hit markers on/off (with impact on)
@@ -1663,9 +1663,10 @@ namespace ps2xmenu
 		int ruhigZiel = 0;       // TS2 mouse / modern pad aiming: steady crosshair, no aim sway (issue #35, port reads it as option 45)
 		int padModern = 0;       // TS2: modern gamepad aiming (right stick turns the view, crosshair fixed in the centre)
 		int unlockAll = 0;       // TS2: everything unlocked while the option is on (levels, characters, cheats)
-		int leichtPlus = 1;      // TS2: Extended Easy Mode (on by default since Crystal Cut), full levels on Easy (port reads it as option 44)
-		int fruehStimmen = 1;    // TS2: earlier voice takes (restored, on by default) found on the disc (Louie Bignose), port reads it as option 43
-		int cc[16] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};   // Crystal Cut options (kCc), 1 = on
+		int leichtPlus = 0;      // TS2: Extended Easy Mode (off by default = 1:1 original), full levels on Easy (port reads it as option 44)
+		int fruehStimmen = 0;    // TS2: earlier voice takes (restored, off by default) found on the disc (Louie Bignose), port reads it as option 43
+		int cc[16] = {};   // Crystal Cut options (kCc), 1 = on; all off by default = 1:1 original
+		int mmGross = 0;         // TS2: big MapMaker memory (key mapmaker_big_budget), off = original heap
 		int mmGegner = 0;        // TS2: MapMaker enemy spawn limit (0 = game value 10), the port reads mapmaker_spawns from the settings file
 		int nickMax = 40;        // Mouse: how far up/down you can look (degrees, original 40)
 		int menuTaste = 0;       // Menu key besides F1 (user 19 Nov: ESC is "back" for most players): 0 F1 only, 1 ESC, 2 F2, 3 F3, 4 F4, 5 ^ / `
@@ -1797,7 +1798,8 @@ namespace ps2xmenu
 			else if (k == "maus_mit_pad") cfg.mausMitPad = v != 0;
 			else if (k == "zoom_empfindlichkeit") cfg.zoomSens = std::clamp(v, 5, 200);
 			else if (k == "fadenkreuz") cfg.fadenkreuz = std::clamp(v, 0, 3);
-			else if (k == "zielfernrohr") cfg.scope = std::clamp(v, 0, 2);
+			else if (k == "zielfernrohr") cfg.scope = v >= 2 ? 2 : 0;
+			else if (k == "mapmaker_big_budget") cfg.mmGross = v != 0 ? 1 : 0;
 			else if (k == "online_plus_effekte") cfg.impact = v != 0 ? 1 : 0;
 			else if (k == "schaden_stoss") cfg.impactKick = std::clamp(v, 0, 100);
 			else if (k == "treffermarker") cfg.impactMarker = v != 0 ? 1 : 0;
@@ -1856,6 +1858,7 @@ namespace ps2xmenu
 	{
 		std::string z;
 		for (int i = 0; i < kAnzCc; ++i) z += std::string("\n") + kCc[i].key + "=" + (c.cc[i] ? "1" : "0");
+		z += std::string("\nmapmaker_big_budget=") + (c.mmGross ? "1" : "0");
 		return z;
 	}
 	// Profiles (Crystal Cut): complete copies of the settings file in <settings dir>/profiles/<name>.ini
@@ -1891,8 +1894,8 @@ namespace ps2xmenu
 		case 2: // Steam Deck 60 fps: 2x internal (1280x800), cheap filters, no post effects, frame limiter by V-Sync
 			c.upscale = 2; c.fxaa = false; c.cas = 1; c.casSharp = 25; c.aniso = 4; c.tv = 0; c.fx = 0; c.dither = 0; c.vsync = true; c.aspect = 4;
 			break;
-		case 3: // Performance: weak PCs
-			c.upscale = 1; c.fxaa = false; c.cas = 0; c.aniso = 0; c.tv = 0; c.fx = 0; c.dither = 0;
+		case 3: // Weak PC: exactly the "Weak PC" button of the Display tab (original resolution, no extra filters)
+			c.upscale = 1; c.autoMax = 0; c.aniso = 0; c.filter = 2; c.cas = 0; c.fxaa = false; c.tv = 0; c.shadeboost = false; c.fx = 0; c.dither = 0;
 			break;
 		case 4: // Low stimulus: no red flash, no camera kick, soft cuts, clear picture
 			c.reizarm = 0; c.lebensbogen = 0; c.weichSchnitt = 1; c.nachzieh = 0; c.camBlur = 0; c.rumblePct = 40; c.impactKick = 0; c.impactRand = 0; c.impactAnsage = 0;
@@ -1978,7 +1981,7 @@ namespace ps2xmenu
 		       a.aniso == b.aniso && a.dither == b.dither && a.sbB == b.sbB && a.sbC == b.sbC && a.sbS == b.sbS && a.rumblePct == b.rumblePct &&
 		       a.hz == b.hz && a.volume == b.volume && a.camBlur == b.camBlur && a.nachzieh == b.nachzieh && a.reizarm == b.reizarm && a.lebensbogen == b.lebensbogen && a.weichSchnitt == b.weichSchnitt && a.fxaa == b.fxaa && a.shadeboost == b.shadeboost &&
 		       a.fullscreen == b.fullscreen && a.showFps == b.showFps && a.rumble == b.rumble && a.vsync == b.vsync && a.startMenu == b.startMenu &&
-		       a.hdText == b.hdText && a.unlockAll == b.unlockAll && a.leichtPlus == b.leichtPlus && a.fruehStimmen == b.fruehStimmen && a.mmGegner == b.mmGegner && std::memcmp(a.cc, b.cc, sizeof(a.cc)) == 0 && a.padModern == b.padModern && a.padSens == b.padSens && a.autoAim == b.autoAim && a.ruhigZiel == b.ruhigZiel && a.cheatHealth == b.cheatHealth && a.cheatArmor == b.cheatArmor && a.cheatAmmo == b.cheatAmmo && a.fov == b.fov && a.maus == b.maus && a.mausSens == b.mausSens && a.mausInvert == b.mausInvert && a.mausZielmodus == b.mausZielmodus && a.fadenkreuz == b.fadenkreuz && a.scope == b.scope && a.impact == b.impact && a.impactKick == b.impactKick && a.impactMarker == b.impactMarker && a.impactSound == b.impactSound && a.impactRecoil == b.impactRecoil && a.impactAnsage == b.impactAnsage && a.impactRand == b.impactRand && a.nickMax == b.nickMax && a.menuTaste == b.menuTaste && a.lang == b.lang && a.showInput == b.showInput && a.mausMitPad == b.mausMitPad &&
+		       a.hdText == b.hdText && a.unlockAll == b.unlockAll && a.leichtPlus == b.leichtPlus && a.mmGross == b.mmGross && a.fruehStimmen == b.fruehStimmen && a.mmGegner == b.mmGegner && std::memcmp(a.cc, b.cc, sizeof(a.cc)) == 0 && a.padModern == b.padModern && a.padSens == b.padSens && a.autoAim == b.autoAim && a.ruhigZiel == b.ruhigZiel && a.cheatHealth == b.cheatHealth && a.cheatArmor == b.cheatArmor && a.cheatAmmo == b.cheatAmmo && a.fov == b.fov && a.maus == b.maus && a.mausSens == b.mausSens && a.mausInvert == b.mausInvert && a.mausZielmodus == b.mausZielmodus && a.fadenkreuz == b.fadenkreuz && a.scope == b.scope && a.impact == b.impact && a.impactKick == b.impactKick && a.impactMarker == b.impactMarker && a.impactSound == b.impactSound && a.impactRecoil == b.impactRecoil && a.impactAnsage == b.impactAnsage && a.impactRand == b.impactRand && a.nickMax == b.nickMax && a.menuTaste == b.menuTaste && a.lang == b.lang && a.showInput == b.showInput && a.mausMitPad == b.mausMitPad &&
 		       a.zoomSens == b.zoomSens && std::memcmp(a.bel, b.bel, sizeof(a.bel)) == 0 && a.packs == b.packs && a.fx == b.fx && a.tri == b.tri &&
 		       a.onlineServer == b.onlineServer && a.onlineName == b.onlineName && a.onlinePw == b.onlinePw && a.onlineFavs == b.onlineFavs;
 	}
@@ -3971,7 +3974,7 @@ static const int kBotSetsN = 9;
 				ImGui::TextDisabled("%s:", tr("Preset"));
 				ImGui::SameLine();
 				if (ImGui::Button(tr("Remaster (sharp)")))
-				{ c.upscale = 4; c.aniso = 16; c.filter = 2; c.cas = 1; c.casSharp = 25; c.fxaa = false; c.tv = 0; c.shadeboost = false; c.dither = 0; c.camBlur = 0; c.nachzieh = 0; c.scope = 1; c.aspect = 4; }
+				{ c.upscale = 9; c.autoMax = 0; c.aniso = 16; c.filter = 2; c.cas = 1; c.casSharp = 25; c.fxaa = false; c.tv = 0; c.shadeboost = false; c.dither = 0; c.camBlur = 0; c.nachzieh = 0; c.scope = 0; c.aspect = 4; }
 				ImGui::SameLine();
 				if (ImGui::Button(tr("Original look")))
 				{ c.upscale = 1; c.aniso = 0; c.filter = 2; c.cas = 0; c.fxaa = false; c.tv = 5; c.shadeboost = false; c.aspect = 2; c.dither = 2; c.camBlur = 1; c.nachzieh = 1; c.scope = 0; c.padModern = 0; c.padSens = 100; c.unlockAll = 0; }
@@ -4047,9 +4050,10 @@ static const int kBotSetsN = 9;
 					ImGui::TextDisabled("%s", tr("Hard camera cuts fade in from dark over a moment instead of jumping in one frame (low stimulus)."));
 				}
 				{
-					const char* kScEn[] = {"Original (smeared)", "Clear", "Extra clear"};
-					const char* kScDe[] = {"Original (verschwommen)", "Klar", "Extra klar"};
-					combo(tr("Sniper scope"), &c.scope, sprache.load() == 1 ? kScDe : kScEn, 3);
+					const char* kScEn[] = {"Original (default)", "Extra clear"};
+					const char* kScDe[] = {"Original (Standard)", "Extra klar"};
+					int sc = c.scope >= 2 ? 1 : 0;
+					if (combo(tr("Sniper scope"), &sc, sprache.load() == 1 ? kScDe : kScEn, 2)) c.scope = sc ? 2 : 0;
 				}
 				ImGui::Checkbox(tr("Anti-aliasing (FXAA)"), &c.fxaa);
 				static const char* kCasEn[] = {"Off", "Sharpen", "Sharpen + upscale"};
@@ -4276,7 +4280,7 @@ static const int kBotSetsN = 9;
 				{ static bool s_gem = false; if (!s_gem) { s_gem = true; Console.WriteLn(fmt::format("[ps2xmenu] Crystal Cut tab: {} restored options, {} profiles", kAnzCc, profile().size())); } }
 				head(tr("Presets"));
 				ImGui::TextDisabled("%s", tr("A preset changes only the settings it is about. Everything can be changed afterwards."));
-				static const char* kPre[] = {"Crystal Cut (everything on)", "Original (PS2)", "Steam Deck 60 fps", "Performance", "Low stimulus"};
+				static const char* kPre[] = {"Crystal Cut (everything on)", "Original (PS2)", "Steam Deck 60 fps", "Weak PC", "Low stimulus"};
 				for (int i = 0; i < 5; ++i) { if (i) ImGui::SameLine(); if (ImGui::Button(tr(kPre[i]))) preset(c, i); }
 				head(tr("Restored content"));
 				ImGui::TextDisabled("%s", tr("Content cut from the game, found on the disc and brought back. (restart) = takes effect after a restart."));
@@ -4299,6 +4303,9 @@ static const int kBotSetsN = 9;
 					ImGui::TableNextRow(); ImGui::TableNextColumn();
 					{ bool fs = c.fruehStimmen != 0; if (ImGui::Checkbox(tr("Earlier voice takes (found on the disc)"), &fs)) c.fruehStimmen = fs ? 1 : 0; }
 					ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr("Louie Bignose uses the voice recorded for him first. Takes effect on the next match."));
+					ImGui::TableNextRow(); ImGui::TableNextColumn();
+					{ bool mg = c.mmGross != 0; if (ImGui::Checkbox(tr("Big MapMaker memory"), &mg)) c.mmGross = mg ? 1 : 0; }
+					ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr("Four times the MapMaker budget and the extra arcade maps that need it. Off = original memory layout. Restart needed."));
 					ImGui::TableNextRow(); ImGui::TableNextColumn();
 					{ int g = c.mmGegner; ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.f); if (ImGui::SliderInt(tr("MapMaker enemy spawns (0 = original 10)"), &g, 0, 1000)) c.mmGegner = g; }
 					ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr("How many enemy spawn points a MapMaker map may hold."));

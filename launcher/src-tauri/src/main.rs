@@ -253,7 +253,7 @@ const KEYS: &[&str] = &[
     "texturpakete", "online_server", "online_name", "online_passwort", "online_favoriten",
     // Crystal Cut (same keys as the game menu and the port): restored content, extended easy, voices, MapMaker spawns
     "more_arcade_maps", "planet_x_arcade", "chicago_spawns", "more_characters", "restored_names", "more_modes", "thief_teams",
-    "skating", "gothic_tileset", "deagle_texture", "story_enemies", "mapmaker_story_coop", "leicht_plus", "fruehere_stimmen", "mapmaker_gegner", "menue_taste",
+    "skating", "gothic_tileset", "deagle_texture", "story_enemies", "mapmaker_story_coop", "leicht_plus", "fruehere_stimmen", "mapmaker_gegner", "menue_taste", "mapmaker_big_budget",
 ];
 
 #[derive(Serialize, serde::Deserialize, Clone)]
