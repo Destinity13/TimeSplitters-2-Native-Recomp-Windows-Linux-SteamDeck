@@ -32,8 +32,8 @@ And light enough for old laptops and handhelds.**
 
 <table>
 <tr>
+<td width="50%" valign="top"><a href="news/2026-12-02-devlog-rework-day-2.md"><img src="news/img/devlog-rework-day-2.jpg" width="100%" alt=""></a><br><sub>2026-12-02 · Devlog</sub><br><b><a href="news/2026-12-02-devlog-rework-day-2.md">Devlog: Rework Day 2</a></b><br><sub>Story co op rebuilt with its own menu entry, PAL medals fixed, LAN gateways found on their own and almost 700 graphics tests.</sub></td>
 <td width="50%" valign="top"><a href="news/2026-12-01-devlog-rework-day-1.md"><img src="news/img/devlog-rework-day-1.jpg" width="100%" alt=""></a><br><sub>2026-12-01 · Devlog</sub><br><b><a href="news/2026-12-01-devlog-rework-day-1.md">Devlog: Rework Day 1</a></b><br><sub>Every function mapped, all story levels compared with PCSX2, the turret bug fixed and every special tested with classic controls, modern aiming and mouse.</sub></td>
-<td width="50%" valign="top"><a href="news/2026-12-01-sorry-and-full-rework.md"><img src="news/img/lights-1-4-5.jpg" width="100%" alt=""></a><br><sub>2026-12-01 · Important</sub><br><b><a href="news/2026-12-01-sorry-and-full-rework.md">Sorry, and what happens next: a full rework of Crystal Cut</a></b><br><sub>No more stacked fixes. Every system rebuilt on a clean base that behaves like the original, every feature kept as a clean option, tested on real setups before anything ships.</sub></td>
 
 </tr>
 </table>

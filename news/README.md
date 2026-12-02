@@ -4,6 +4,7 @@ Patch notes, dev logs and what we're working on next. The same posts also show u
 
 | Date | Post | Type |
 |---|---|---|
+| 2026-12-02 | [Devlog: Rework Day 2](2026-12-02-devlog-rework-day-2.md) | Devlog |
 | 2026-12-01 | [Devlog: Rework Day 1](2026-12-01-devlog-rework-day-1.md) | Devlog |
 | 2026-12-01 | **[Sorry, and what happens next: a full rework of Crystal Cut](2026-12-01-sorry-and-full-rework.md)** | Important |
 | 2026-11-30 | [Crystal Cut 1.4.5.1 Hotfix: steady crosshair now really holds still](2026-11-30-patch-notes-1-4-5-1.md) | Hotfix |

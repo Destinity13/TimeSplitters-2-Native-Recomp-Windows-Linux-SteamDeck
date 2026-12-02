@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-12-02T20:20:00Z",
+    "title": "Devlog: Rework Day 2",
+    "tag": "Devlog",
+    "body": "**Day two of the full rundown.**\n- **Story co op rebuilt:** own menu entry, pick level and difficulty, start. Real names, own settings, every PC its own full screen (2 to 4 players, USA and PAL)\n- **PAL medals fixed** (18 s on Pane in the Neck is gold now)\n- Health arc option, PAL ultrawide, kill feed in story mode (#49) fixed\n- LAN gateways show up on their own (#44), MapMaker key help for keyboard and mouse\n- Almost 700 graphics tests, all 45 Arcade League matches, original LAN mode, regression suite 7 of 7\nNext: ground textures while turning, Steam Deck, Windows.",
+    "url": "https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/blob/main/news/2026-12-02-devlog-rework-day-2.md"
+  },
+  {
     "date": "2026-12-01T22:50:00Z",
     "title": "Devlog: Rework Day 1",
     "tag": "Devlog",
