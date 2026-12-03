@@ -1654,7 +1654,7 @@ namespace ps2xmenu
 		bool mausZielmodus = false; // Mouse aiming: hold aim mode (L2) permanently - slows walking (~16 %), so off; zooming holds it by itself
 		int zoomSens = 50;       // sensitivity while zooming in % of the normal one
 		int scope = 0;          // sniper/zoom smear: 0 original (default), 2 extra clear; old 1 is read as 0
-		int impact = 1;         // Online+ impact effects (hit/kill markers, damage kick); only in the Online+ edition
+		int impact = 0;         // Online+ impact effects (taken out 3 Dec, user decision; kept for TS2_IMPACT=1 tests) (hit/kill markers, damage kick); only in the Online+ edition
 		int impactKick = 50;    // damage camera kick 0..100
 		int impactMarker = 1;   // hit markers on/off (with impact on)
 		int impactSound = 1;    // hit/kill sound on/off
@@ -1809,7 +1809,7 @@ namespace ps2xmenu
 			else if (k == "fadenkreuz_immer") cfg.fadenkreuzImmer = v != 0 ? 1 : 0;
 			else if (k == "zielfernrohr") cfg.scope = v >= 2 ? 2 : 0;
 			else if (k == "mapmaker_big_budget") cfg.mmGross = v != 0 ? 1 : 0;
-			else if (k == "online_plus_effekte") cfg.impact = v != 0 ? 1 : 0;
+			else if (k == "online_plus_effekte") cfg.impact = 0;   // taken out 3 Dec (user decision): an old "1" in the file no longer switches it on
 			else if (k == "schaden_stoss") cfg.impactKick = std::clamp(v, 0, 100);
 			else if (k == "treffermarker") cfg.impactMarker = v != 0 ? 1 : 0;
 			else if (k == "treffer_klang") cfg.impactSound = v != 0 ? 1 : 0;
@@ -4098,22 +4098,6 @@ static const int kBotSetsN = 9;
 			}
 			else
 			{
-				bool an = c.impact != 0;
-				if (ImGui::Checkbox(tr("Impact effects (Online+)"), &an)) c.impact = an ? 1 : 0;
-				ImGui::BeginDisabled(!an);
-				bool mk = c.impactMarker != 0;
-				if (ImGui::Checkbox(tr("Hit and kill markers"), &mk)) c.impactMarker = mk ? 1 : 0;
-				bool sn = c.impactSound != 0;
-				if (ImGui::Checkbox(tr("Hit and kill sounds"), &sn)) c.impactSound = sn ? 1 : 0;
-				ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-				ImGui::SliderInt(tr("Camera kick when hit"), &c.impactKick, 0, 100, "%d %%");
-				ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-				ImGui::SliderInt(tr("Recoil punch when firing"), &c.impactRecoil, 0, 100, "%d %%");
-				bool an2 = c.impactAnsage != 0;
-				if (ImGui::Checkbox(tr("Multi-kill and streak announcer"), &an2)) c.impactAnsage = an2 ? 1 : 0;
-				bool rd = c.impactRand != 0;
-				if (ImGui::Checkbox(tr("Red screen edge when hit"), &rd)) c.impactRand = rd ? 1 : 0;
-				ImGui::EndDisabled();
 				ImGui::Spacing();
 				ImGui::TextDisabled("%s", tr("All other settings: F1 during the game."));
 			}
@@ -4386,24 +4370,6 @@ static const int kBotSetsN = 9;
 					ImGui::SameLine(); ImGui::TextDisabled("%s", tr("Join a server, then pick Network Game in the game."));
 				}
 				else ImGui::TextDisabled("%s", tr("Online play is not available in this start mode."));
-				ImGui::SeparatorText(tr("Effects"));
-				bool an = c.impact != 0;
-				if (ImGui::Checkbox(tr("Impact effects (Online+)"), &an)) c.impact = an ? 1 : 0;
-				ImGui::TextDisabled("%s", tr("Extra feedback on top of the original game. Off = the game exactly as on the PS2."));
-				ImGui::BeginDisabled(!an);
-				bool mk = c.impactMarker != 0;
-				if (ImGui::Checkbox(tr("Hit and kill markers"), &mk)) c.impactMarker = mk ? 1 : 0;
-				bool sn = c.impactSound != 0;
-				if (ImGui::Checkbox(tr("Hit and kill sounds"), &sn)) c.impactSound = sn ? 1 : 0;
-				ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-				ImGui::SliderInt(tr("Camera kick when hit"), &c.impactKick, 0, 100, "%d %%");
-				ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-				ImGui::SliderInt(tr("Recoil punch when firing"), &c.impactRecoil, 0, 100, "%d %%");
-				bool an2 = c.impactAnsage != 0;
-				if (ImGui::Checkbox(tr("Multi-kill and streak announcer"), &an2)) c.impactAnsage = an2 ? 1 : 0;
-				bool rd = c.impactRand != 0;
-				if (ImGui::Checkbox(tr("Red screen edge when hit"), &rd)) c.impactRand = rd ? 1 : 0;
-				ImGui::EndDisabled();
 				head(tr("Progress"));
 				{
 					const int lv = ps2xstats::level(); const long long x = ps2xstats::xp();
@@ -6049,7 +6015,9 @@ PS2XGS_API int ps2xgs_start(const char* live_path, int renderer, float upscale, 
 		}
 	}
 	// Game menu: take over saved settings (windowless test runs: unchanged, as before)
-	const bool cfgTest = std::getenv("PS2XGS_CFG") != nullptr; // test run with fixed menu settings
+	// PS2XGS_CFG alone = test run with fixed menu settings (no sound device). PS2XGS_CFG_SPIEL=1: the game itself chose another
+	// settings file (online co-op restart writes koop_einstellungen.ini): a normal session with sound (3 Dec, no sound after the co-op restart).
+	const bool cfgTest = std::getenv("PS2XGS_CFG") != nullptr && !(std::getenv("PS2XGS_CFG_SPIEL") && *std::getenv("PS2XGS_CFG_SPIEL") == '1');
 	if (cfgTest)
 		s_settings_interface.SetIntValue("EmuCore/GS", "ScreenshotSize", 1); // Screenshot in interner Aufloesung
 	if (!(surfaceless && *surfaceless && *surfaceless != '0') || cfgTest)
