@@ -32,8 +32,8 @@ And light enough for old laptops and handhelds.**
 
 <table>
 <tr>
+<td width="50%" valign="top"><a href="news/2026-12-03-devlog-rework-day-3.md"><img src="news/img/devlog-rework-day-3.jpg" width="100%" alt=""></a><br><sub>2026-12-03 · Devlog</sub><br><b><a href="news/2026-12-03-devlog-rework-day-3.md">Devlog: Rework Day 3</a></b><br><sub>Mounted guns with the mouse, modern gamepad aiming with a mouse plugged in, the field of view slider is back and no stutter in play.</sub></td>
 <td width="50%" valign="top"><a href="news/2026-12-02-devlog-rework-day-2.md"><img src="news/img/devlog-rework-day-2.jpg" width="100%" alt=""></a><br><sub>2026-12-02 · Devlog</sub><br><b><a href="news/2026-12-02-devlog-rework-day-2.md">Devlog: Rework Day 2</a></b><br><sub>Story co op rebuilt with its own menu entry, PAL medals fixed, LAN gateways found on their own and almost 700 graphics tests.</sub></td>
-<td width="50%" valign="top"><a href="news/2026-12-01-devlog-rework-day-1.md"><img src="news/img/devlog-rework-day-1.jpg" width="100%" alt=""></a><br><sub>2026-12-01 · Devlog</sub><br><b><a href="news/2026-12-01-devlog-rework-day-1.md">Devlog: Rework Day 1</a></b><br><sub>Every function mapped, all story levels compared with PCSX2, the turret bug fixed and every special tested with classic controls, modern aiming and mouse.</sub></td>
 
 </tr>
 </table>

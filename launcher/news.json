@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-12-03T06:10:00Z",
+    "title": "Devlog: Rework Day 3",
+    "tag": "Devlog",
+    "body": "**Day three of the full rundown, mostly overnight.**\n- **Mounted guns with the mouse** fixed (#48), tested on Siberia (USA and PAL), Planet X and the Space Station\n- **Modern gamepad aiming with a mouse plugged in** no longer falls back to classic aiming (#32, #50)\n- Dead right stick on guns and camera terminals with mouse and gamepad together: fixed\n- **Field of view slider is back**, PAL challenge timer exact (#33)\n- No frame over 25 ms in play, up to 10 percent faster than 1.4.5, regression suite 7 of 7\nNext: ground textures while turning (clip welcome), Steam Deck, Windows.",
+    "url": "https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/blob/main/news/2026-12-03-devlog-rework-day-3.md"
+  },
+  {
     "date": "2026-12-02T20:20:00Z",
     "title": "Devlog: Rework Day 2",
     "tag": "Devlog",
