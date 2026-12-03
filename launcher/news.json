@@ -1,12 +1,5 @@
 [
   {
-    "date": "2026-12-03T19:45:00Z",
-    "title": "Crystal Cut 1.5: The Rework",
-    "tag": "Release",
-    "body": "**The full rework is here.** Press Update to get it.\n- **The base game checked 1:1 against PCSX2**: graphics, timing, sound, controls, all 10 levels\n- **Co-op Story in one click**: own menu entry, 2 to 4 PCs, everyone in full screen\n- **Multiplayer straight into the match** in about 11 seconds\n- **Widescreen everywhere**: minigames, menus, HUD and mission texts up to 32:9\n- **No more screen judder on stairs** with the mouse, new option crosshair always on\n- **About 7 % less CPU** and a new launcher look\nThanks to everyone who reported bugs. And Lukas: the big orange button. You got this.",
-    "url": "https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/blob/main/news/2026-12-03-patch-notes-1-5-0.md"
-  },
-  {
     "date": "2026-12-03T06:10:00Z",
     "title": "Devlog: Rework Day 3",
     "tag": "Devlog",

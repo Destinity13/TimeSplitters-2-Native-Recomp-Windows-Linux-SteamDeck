@@ -5,20 +5,6 @@
 Every runtime build gets a number (`pcNNN`). Only builds that changed something visible are listed; the bug details
 are in [FINDINGS](FINDINGS.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md).
 
-## 3 December 2026: 1.5.0 The Rework
-
-| Area | What changed | Checked |
-|---|---|---|
-| **Rundown** | every system checked against PCSX2 (graphics, timing, CPU, sound, input, game content); features as switchable layers | 10 story levels vs PCSX2, 45 Arcade League matches, 19 of 19 specials |
-| **Co-op Story** | own main menu entry, host picks level and difficulty, direct start on every PC | 2 PCs online, 3 players local, PAL |
-| **Multiplayer** | direct start into the match (about 11 s) | 2 PCs, slow guest |
-| **Widescreen** | minigames (#43), skull icon (#51), mission text rows, PAL ultrawide | HUD 4:3 to 32:9, 30 of 30 stability runs |
-| **Input** | stairs judder with mouse (#53, `TS2_BLICK_HALTEN`), crosshair always on (#54), mouse turrets (#48), modern pad with mouse (#32, #50) | 290 of 290 frames steady |
-| **Graphics** | trilinear Forced only with texture packs, PCSX2 dithering default, health arc option only fades the arc | PCSX2 comparison |
-| **PAL** | challenge limits at 60 Hz, online co-op full screen per PC | PAL regression 7 of 7 |
-| **Performance** | IOP idle stepping, IOP fetch from RAM, RAM fast path, pacing yield on 4 cores or fewer, HUD/clear picture fast path | gameplay CPU 0.377 to 0.357 cores (Siberia, 2 cores) |
-| **Launcher** | crystal logo and icon, Chicago and Planet X backgrounds in turn, saves in `savedata` (#52) | package check, setup from USA and PAL disc |
-
 ## 30 November 2026: 1.4.5.1 Hotfix: steady crosshair holds still
 
 | Area | What changed | Checked |
