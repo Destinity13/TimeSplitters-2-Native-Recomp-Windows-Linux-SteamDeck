@@ -24,6 +24,8 @@ extern "C" { bool (*g_ps2xCdOverlay)(unsigned lsn, unsigned sectors, unsigned ch
 #include <utility>
 #include <vector>
 
+namespace ps2x::iop { extern uint64_t g_spuIopCycle; }
+
 namespace ps2x::iop::detail
 {
     namespace
@@ -234,7 +236,7 @@ namespace ps2x::iop::detail
                 return true;
 
             case 6: // sceCdRead
-                if (std::getenv("PS2X_STREAMLOG")) { static int n = 0; if (n++ < 20000) std::fprintf(stderr, "[STREAM] IOP sceCdRead lsn=%u n=%u buf=%08x\n", a0, a1, a2); }
+                if (std::getenv("PS2X_STREAMLOG")) { static int n = 0; if (n++ < 20000) std::fprintf(stderr, "[STREAM] IOP sceCdRead lsn=%u n=%u buf=%08x iopcyc=%llu\n", a0, a1, a2, static_cast<unsigned long long>(ps2x::iop::g_spuIopCycle)); }
                 if (!readSectors(a0, a1, a2))
                 {
                     static int nf = 0;

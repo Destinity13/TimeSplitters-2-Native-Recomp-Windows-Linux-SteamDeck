@@ -1,3 +1,7 @@
+#ifdef __linux__
+#include <sched.h>
+#endif
+#include <thread>
 #include "ps2_callring.h"
 #include <cstdlib>
 #include <cstdlib>
@@ -2016,7 +2020,24 @@ void EeScheduler::processDueDeadlines()
                 if (spin)
                 {
                     lock.unlock();
-                    while (std::chrono::steady_clock::now() < pacingDeadline && !m_stopRequested.load(std::memory_order_acquire)) {}
+                    // Few cores (weak PCs, Steam Deck under load): the spin must not take the core away from the GS/VU1
+                    // threads that still have work for this frame (profile pc838: ~3 % of all CPU time was this loop's
+                    // clock reads). Yield in the loop then: the deadline is still hit to a few microseconds.
+                    // PS2X_TAKT_YIELD=1 always, =0 never.
+                    static const bool nachgeben = [] {
+                        const char *e = std::getenv("PS2X_TAKT_YIELD");
+                        if (e && *e) return *e == '1';
+                        unsigned kerne = std::thread::hardware_concurrency();
+#ifdef __linux__
+                        cpu_set_t set; CPU_ZERO(&set);
+                        if (sched_getaffinity(0, sizeof(set), &set) == 0) kerne = static_cast<unsigned>(CPU_COUNT(&set));
+#endif
+                        return kerne != 0u && kerne <= 4u;
+                    }();
+                    while (std::chrono::steady_clock::now() < pacingDeadline && !m_stopRequested.load(std::memory_order_acquire))
+                    {
+                        if (nachgeben) std::this_thread::yield();
+                    }
                     lock.lock();
                     if (!m_events.empty() || m_stopRequested.load(std::memory_order_acquire))
                     {

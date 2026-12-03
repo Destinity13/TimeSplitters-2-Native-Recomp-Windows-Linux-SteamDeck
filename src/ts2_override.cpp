@@ -2,6 +2,7 @@
 // Comments are stripped in the release package; the documented source is in the project repository:
 // https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck (src/ts2_override.cpp)
 
+#include <array>
 #if defined(__linux__)
 #include <unistd.h>
 #include <dlfcn.h>
@@ -77,7 +78,8 @@ static uint32_t g_onlinePlusItem = 0;
 static std::atomic<bool> g_hauptmenue{false};
 static std::atomic<uint64_t> g_lobbyOffenAb{0};
 static std::atomic<uint64_t> g_lobbyScreenTick{0};
-namespace ts2lobby { void start(); std::vector<std::string> zeilen(); std::vector<std::string> vorschau(); bool aktion(int i); void zeigen();
+namespace ts2lobby { inline std::atomic<int> art{1};
+ void start(); std::vector<std::string> zeilen(); std::vector<std::string> vorschau(); bool aktion(int i); void zeigen();
     struct LZ { std::string text; int typ = 0; int idx = 0; };
     struct SP { std::string name, status, figurName, zweite; int team = 0; bool da = false, bereit = false, offen = false; int figur = 0; };
     std::vector<SP> spieler(); std::string kopfRechts();
@@ -104,6 +106,22 @@ namespace ts2fig
     inline std::atomic<uint64_t> ladeAb{0};
     inline std::string name(int i) { std::lock_guard<std::mutex> l(m); return (i >= 0 && i < kN && !namen[i].empty()) ? namen[i] : std::string(); }
     inline int id(int i) { std::lock_guard<std::mutex> l(m); return (i >= 0 && i < kN) ? ids[i] : -1; }
+}
+
+namespace ts2direkt
+{
+    inline std::atomic<int> auftrag{0};
+    inline std::atomic<int> phase{0};
+    inline std::atomic<bool> laeuft{false};
+    inline std::atomic<int> fehler{0};
+    inline std::mutex m; inline std::string modusName, hostName; inline int karte = 0, figur = 0; inline int dxStand = 0;
+    inline uint64_t seit = 0;
+    inline bool (*lauf)(uint8_t *, R5900Context *, PS2Runtime *) = nullptr;
+    inline bool gast = false;
+    inline std::atomic<int> erwartet{0};
+    inline bool gastBeigetreten = false;
+    inline std::vector<std::array<uint32_t, 3>> kette;
+    inline const bool aus = std::getenv("TS2_MENUWEG") != nullptr;
 }
 static void ts2SetEnv(const char *k, const char *v)
 {
@@ -133,11 +151,70 @@ static constexpr uint32_t ts2A(uint32_t usa)
          : (usa >= 0x00560000u && usa < 0x00570000u) ? usa + 0x9E0u : usa;
 }
 
+struct Ts2GpSeg { uint32_t von, bis; int32_t d; };
+static constexpr Ts2GpSeg kTs2GpSeg[] = {
+    {0x1080u, 0x10ECu, -916},
+    {0x10F0u, 0x1660u, -912},
+    {0x1664u, 0x16C0u, -904},
+    {0x16C4u, 0x16F0u, -900},
+    {0x16FCu, 0x17F0u, -896},
+    {0x1850u, 0x1930u, -928},
+    {0x1994u, 0x1C05u, -928},
+    {0x1CACu, 0x238Cu, -928},
+    {0x23F0u, 0x2620u, -928},
+    {0x2668u, 0x297Cu, -928},
+    {0x2998u, 0x2A68u, -920},
+    {0x2A70u, 0x2A9Cu, -924},
+    {0x2AA0u, 0x2B40u, -896},
+    {0x2C28u, 0x2CF0u, -896},
+    {0x2D54u, 0x3090u, -896},
+    {0x30E8u, 0x31D8u, -896},
+    {0x321Cu, 0x32F0u, -896},
+    {0x3364u, 0x3534u, -960},
+    {0x3544u, 0x3590u, -956},
+    {0x3594u, 0x3600u, -932},
+    {0x3604u, 0x3634u, -920},
+    {0x3638u, 0x364Cu, -912},
+    {0x3650u, 0x3650u, -896},
+    {0x365Cu, 0x3670u, -900},
+    {0x3674u, 0x367Cu, -892},
+    {0x3688u, 0x3688u, -884},
+    {0x368Cu, 0x369Cu, -868},
+    {0x36A0u, 0x36A4u, -864},
+    {0x36A8u, 0x36A8u, -860},
+    {0x36ACu, 0x36B0u, -856},
+    {0x36B8u, 0x36E0u, -844},
+    {0x36E8u, 0x36F0u, -840},
+    {0x36F4u, 0x3700u, -836},
+    {0x3704u, 0x3708u, -816},
+    {0x370Cu, 0x3728u, -792},
+    {0x372Cu, 0x3750u, -780},
+    {0x3754u, 0x3754u, -776},
+    {0x3758u, 0x3758u, -764},
+    {0x375Cu, 0x3760u, -760},
+    {0x3764u, 0x3764u, -756},
+    {0x3768u, 0x3768u, -740},
+    {0x376Cu, 0x3770u, -732},
+    {0x3774u, 0x3778u, -728},
+    {0x377Cu, 0x3780u, -716},
+    {0x3784u, 0x37A4u, -712},
+    {0x37C8u, 0x380Cu, -716},
+    {0x3814u, 0x3818u, -696},
+    {0x3820u, 0x3820u, -668},
+    {0x3824u, 0x383Cu, -664},
+    {0x3840u, 0x38C0u, -660},
+    {0x38C4u, 0x3D84u, -652},
+    {0x3D88u, 0x3DE0u, -648},
+    {0x3DE4u, 0x3DF4u, -644},
+    {0x3DF8u, 0x3E14u, -640},
+    {0x3E18u, 0x41F0u, -636}
+};
 static constexpr uint32_t ts2G(uint32_t usaOff)
 {
     if (!kTs2PalBuild) return 0x005A01F0u - usaOff;
-    const uint32_t d = usaOff >= 0x2A00u ? 0x380u : 0x3A0u;
-    return 0x005A0CF0u - (usaOff - d);
+    int32_t d = usaOff >= 0x2A00u ? -0x380 : -0x3A0;
+    for (const auto &s : kTs2GpSeg) { if (usaOff >= s.von) d = s.d; if (usaOff >= s.von && usaOff <= s.bis) break; }
+    return 0x005A0CF0u - static_cast<uint32_t>(static_cast<int32_t>(usaOff) + d);
 }
 static std::atomic<int> g_ts2MmSpawns{0};
 
@@ -178,6 +255,9 @@ static int ts2Opt(const char *key, const char *env, int def)
     return it == g_ts2Opts.end() || it->second.empty() ? def : std::atoi(it->second.c_str());
 }
 
+extern "C" int ts2MehrModi(void) { static const int m = ts2Opt("more_modes", "TS2_MEHR_MODI", 0) != 0 ? 1 : 0; return m; }
+static bool ts2GrossHeap() { static const bool g = PS2_RAM_SIZE > 0x2000000u && ts2Opt("mapmaker_big_budget", "TS2_MM_GROSS", 0) == 1; return g; }
+
 static int ts2StoryLimitStufe() { int v = ts2Opt("story_enemy_limit", "TS2_STORY_LIMIT", 0); return v < 0 ? 0 : v > 3 ? 3 : v; }
 int ts2StorySoftLimit(int orig, int count)
 {
@@ -198,7 +278,7 @@ static bool ts2KoopStory34(const uint8_t *r, int idx)
 }
 static bool ts2KoopStartFall(const uint8_t *r, int idx)
 {
-    static const bool an = [] { return ts2Opt("mapmaker_story_coop", "TS2_KOOP_START", 1) == 1; }();
+    static const bool an = [] { return ts2Opt("mapmaker_story_coop", "TS2_KOOP_START", 0) == 1; }();
     if (!an || idx < 1 || idx > 3) return false;
     if (!r) return false;
     uint32_t lv = 0, mode = 0, starts = 0; std::memcpy(&lv, r + ts2A(0x004A9030u) + 0x48u, 4); std::memcpy(&mode, r + ts2A(0x004A9030u) + 0x4Cu, 4);
@@ -268,7 +348,7 @@ int ts2KoopSpieler(int level, int original)
         return 2;
     }
 
-    if (level != 100 || ts2Opt("mapmaker_story_coop", "TS2_KOOP_START", 1) != 1) return original;
+    if (level != 100 || ts2Opt("mapmaker_story_coop", "TS2_KOOP_START", 0) != 1) return original;
     int pads = 0; uint16_t p = 0; uint8_t ax[4];
     for (int k = 0; k < 4; ++k) if (::ps2xGsBridgePadN(k, p, ax)) pads = k + 1;
     if (ts2netplay::aktiv()) pads = 2;
@@ -369,6 +449,7 @@ static void ts2SchnittTick(uint8_t *rdram, uint64_t t)
     if (an) ::ps2xGsBridgeOption(42, 1);
 }
 
+namespace { extern uint64_t g_ts2Anker; }
 static void ts2Teleport(uint8_t *rdram, uint64_t t)
 {
     struct T { uint64_t t; float v[5]; };
@@ -377,7 +458,8 @@ static void ts2Teleport(uint8_t *rdram, uint64_t t)
         if (const char *e = std::getenv("TS2_TP"); e && *e)
         { std::string q(e); size_t p = 0;
           while (p < q.size()) { T x{}; unsigned long long tt;
-              if (std::sscanf(q.c_str() + p, "%llu:%f:%f:%f:%f:%f", &tt, &x.v[0], &x.v[1], &x.v[2], &x.v[3], &x.v[4]) == 6) { x.t = tt; r.push_back(x); }
+              const bool rel = q[p] == '+';
+              if (std::sscanf(q.c_str() + p + (rel ? 1 : 0), "%llu:%f:%f:%f:%f:%f", &tt, &x.v[0], &x.v[1], &x.v[2], &x.v[3], &x.v[4]) == 6) { x.t = rel ? (1ull << 62) + tt : tt; r.push_back(x); }
               p = q.find(',', p); if (p == std::string::npos) break; ++p; } }
         if (const char *e = std::getenv("TS2_TP_REC"); e && *e)
         { std::string q(e); const size_t c = q.rfind(".rec:");
@@ -395,12 +477,63 @@ static void ts2Teleport(uint8_t *rdram, uint64_t t)
     for (T &x : v)
     {
         if (x.t == 0) { float yaw; std::memcpy(&yaw, rdram + pl + 0x148, 4); if (yaw >= 0.f && yaw < 360.f) x.t = t + 120; else continue; }
-        if (x.t != t) continue;
+        if (x.t >= (1ull << 62)) { if (g_ts2Anker == ~0ull || g_ts2Anker + (x.t - (1ull << 62)) != t) continue; }
+        else if (x.t != t) continue;
         std::memcpy(rdram + pl + 0xF0, x.v, 12); std::memcpy(rdram + pl + 0x1A0, x.v, 12); std::memcpy(rdram + pl + 0x148, &x.v[3], 8);
+        { uint32_t prop = 0; std::memcpy(&prop, rdram + pl + 0x1BC, 4); prop &= PS2_RAM_MASK;
+          if (prop >= 0x100000u && prop + 0x70u < PS2_RAM_SIZE) std::memcpy(rdram + prop + 0x58, x.v, 12); }
+
+        if (const char *rm = std::getenv("TS2_TP_RAUM"); rm && *rm)
+        {
+            const uint16_t raum = static_cast<uint16_t>(std::strtoul(rm, nullptr, 0));
+            uint32_t cam = 0; std::memcpy(&cam, rdram + 0x59DB7Cu, 4); cam &= PS2_RAM_MASK;
+            const char *lst = std::getenv("TS2_TP_RAUMOFF"); std::string q = lst && *lst ? lst : "p8a0,p8a4,c294,c298";
+            size_t p = 0;
+            while (p < q.size()) { const char b = q[p]; const uint32_t o = static_cast<uint32_t>(std::strtoul(q.c_str() + p + 1, nullptr, 16));
+                uint32_t prop = 0; if (pl + 0x1C0u < PS2_RAM_SIZE) { std::memcpy(&prop, rdram + pl + 0x1BC, 4); prop &= PS2_RAM_MASK; }
+                const uint32_t basis = b == 'c' ? cam : b == 'o' ? prop : pl;
+                if (basis && basis + o + 2u < PS2_RAM_SIZE) std::memcpy(rdram + basis + o, &raum, 2);
+                p = q.find(',', p); if (p == std::string::npos) break; ++p; }
+            std::fprintf(stderr, "[jump] room %u written (%s)\n", raum, q.c_str());
+        }
         std::fprintf(stderr, "[jump] teleport t=%llu to %.2f %.2f %.2f yaw %.1f pitch %.1f\n", (unsigned long long)t, x.v[0], x.v[1], x.v[2], x.v[3], x.v[4]);
     }
 }
 
+namespace ts2rufz {
+constexpr int N = 12;
+PS2Runtime::RecompiledFunction orig[N] = {};
+uint32_t adr[N] = {}, cnt[N] = {}, altRa[N] = {};
+template <int I> void w(uint8_t *r, R5900Context *c, PS2Runtime *rt)
+{
+    const uint32_t ra = GPR_U32(c, 31); ++cnt[I];
+    static const bool alle = [] { const char *e = std::getenv("TS2_RUFZAEHL_ALLE"); return e && *e == '1'; }();
+    if (alle || ra != altRa[I] || (cnt[I] & (cnt[I] - 1u)) == 0u)
+    { altRa[I] = ra; std::fprintf(stderr, "[ruf] t=%llu %08X #%u ra=%08X a0=%08X a1=%08X\n", (unsigned long long)g_ps2xInputTick.load(std::memory_order_relaxed), adr[I], cnt[I], ra, GPR_U32(c, 4), GPR_U32(c, 5)); }
+    orig[I](r, c, rt);
+}
+template <int I> void reg(PS2Runtime &runtime, uint32_t a)
+{ adr[I] = a; orig[I] = runtime.lookupFunction(a); if (orig[I]) runtime.registerFunction(a, &w<I>); }
+inline void alle(PS2Runtime &runtime)
+{
+    const char *e = std::getenv("TS2_RUFZAEHL"); if (!e || !*e) return;
+    using F = void (*)(PS2Runtime &, uint32_t);
+    static const F t[N] = {reg<0>, reg<1>, reg<2>, reg<3>, reg<4>, reg<5>, reg<6>, reg<7>, reg<8>, reg<9>, reg<10>, reg<11>};
+    int k = 0; for (const char *q = e; *q && k < N;) { char *end; const unsigned long v = std::strtoul(q, &end, 16); if (end == q) break; t[k++](runtime, (uint32_t)v); q = *end == ',' ? end + 1 : end; }
+    std::fprintf(stderr, "[ruf] %d functions counted\n", k);
+}
+}
+
+static void ts2Schreib32(uint8_t *rdram)
+{
+    struct S { uint32_t a, v; };
+    static const std::vector<S> v = [] { std::vector<S> r; const char *e = std::getenv("TS2_SCHREIB32"); if (!e || !*e) return r;
+        std::string q(e); size_t p = 0;
+        while (p < q.size()) { unsigned a = 0, val = 0; if (std::sscanf(q.c_str() + p, "%x=%x", &a, &val) == 2) r.push_back({a, val});
+            p = q.find(',', p); if (p == std::string::npos) break; ++p; }
+        return r; }();
+    for (const S &x : v) if (x.a + 4u <= PS2_RAM_SIZE) std::memcpy(rdram + x.a, &x.v, 4);
+}
 static void ts2Poke(uint8_t *rdram, uint64_t t)
 {
     static const char *e = std::getenv("TS2_POKE");
@@ -471,6 +604,7 @@ extern std::atomic<unsigned> g_ps2xPadMaske;
 extern std::atomic<unsigned> g_ps2xPadRoh;
 extern std::atomic<unsigned> g_ps2xPadRStickAus;
 extern std::atomic<unsigned> g_ps2xPadRStickSetzen;
+extern std::atomic<void (*)(uint8_t *)> g_ps2xPadLeseHaken;
 extern std::atomic<unsigned> g_ps2xPadAchsenRoh;
 extern std::atomic<bool> g_ps2xUplink;
 extern std::atomic<long long> g_ps2xScopeMs;
@@ -652,7 +786,8 @@ namespace ts2impact {
             kette = (letzterKill && t - letzterKill <= 240) ? kette + 1 : 1; letzterKill = t; ++g_ts2Serie;
             static const char *kKette[] = {"", "", "DOUBLE KILL", "TRIPLE KILL", "MULTI KILL", "MEGA KILL", "MONSTER KILL"};
             static const char *kSerie[] = {"KILLING SPREE", "RAMPAGE", "UNSTOPPABLE", "GODLIKE"};
-            if (::ps2xGsBridgeOption(23, 1))
+            uint32_t katA = 0; std::memcpy(&katA, r + ts2A(0x004A9030u) + 0x4Cu, 4);
+            if (katA == 3u && ::ps2xGsBridgeOption(23, 1))
             {
                 if (g_ts2Serie >= 5 && g_ts2Serie % 5 == 0) ts2melde::push(kSerie[std::min(g_ts2Serie / 5 - 1, 3)], 3);
                 else if (kette >= 2) ts2melde::push(kKette[std::min(kette, 6)], 4);
@@ -668,6 +803,9 @@ namespace ts2impact {
         if (t >= naechsteOpt2) { rueckstoss = envRs >= 0 ? envRs : ::ps2xGsBridgeOption(21, 40); naechsteOpt2 = t + 30; }
 
         const bool spielerOk = sp && istFigur(r, sp);
+
+        static const bool testGott = [] { const char *e = std::getenv("TS2_TEST_GOTT"); return e && *e == '1'; }();
+        if (testGott && spielerOk) wf(r, sp + 0x19C, rf(r, sp + 0x1A0));
         if (spielerOk)
         {
             const float h = rf(r, sp + 0x19C), m = rf(r, sp + 0x1A0);
@@ -779,6 +917,7 @@ void ps2xGlowPunktDazu(float x, float y);
 extern std::atomic<uint32_t> g_ps2xVblankUs;
 extern std::atomic<float> g_ps2xHudFaktor;
 extern std::atomic<uint64_t> g_ps2xImLevelTick;
+extern std::atomic<uint64_t> g_ps2xMinispielTick;
 extern std::atomic<uint64_t> g_ps2xMapEditorTick;
 extern std::atomic<bool> g_ps2xZoomZiel;
 void ps2xKreuzPunkt(float x, float y);
@@ -1457,7 +1596,8 @@ namespace
                 if (const char *vd = std::getenv("SOTC_VU1_DUMP"); vd && *vd)
                     g_ps2xVu1DumpArm.store(std::atoi(vd));
             }
-            else if (tick == histTick + 1u && g_ps2xStateHist.load())
+
+            else if (tick == histTick + [] { const char *e = std::getenv("SOTC_STATE_HIST_SPAN"); const unsigned long long n = e ? std::strtoull(e, nullptr, 10) : 1ull; return n ? n : 1ull; }() && g_ps2xStateHist.load())
             {
                 g_ps2xStateHist.store(false);
                 std::lock_guard<std::mutex> hl(g_ps2xStateHistMutex);
@@ -1542,12 +1682,13 @@ namespace
             for (const char *p = shots; *p;)
             {
                 char *end = nullptr;
-                ticks.push_back(std::strtoull(p, &end, 10));
+                const bool rel = *p == '+';
+                ticks.push_back((rel ? (1ull << 62) : 0ull) + std::strtoull(p + (rel ? 1 : 0), &end, 10));
                 p = (*end == ',') ? end + 1 : end;
                 if (end == p && *p) break;
             }
         std::sort(ticks.begin(), ticks.end());
-        const uint64_t stopAt = exitTick ? std::strtoull(exitTick, nullptr, 10) : 0u;
+        const uint64_t stopAt = exitTick ? (*exitTick == '+' ? (1ull << 62) + std::strtoull(exitTick + 1, nullptr, 10) : std::strtoull(exitTick, nullptr, 10)) : 0u;
         const std::string dir = std::getenv("SOTC_SHOT_DIR") ? std::getenv("SOTC_SHOT_DIR") : "/tmp";
         g_shotTicks = ticks;
         g_shotDir = dir;
@@ -1557,7 +1698,8 @@ namespace
             for (;;)
             {
                 const uint64_t tick = rt->memory().gs().vsyncTick.load();
-                if (stopAt && tick >= stopAt)
+                const uint64_t stopEff = stopAt >= (1ull << 62) ? (g_ts2Anker == ~0ull ? ~0ull : g_ts2Anker + (stopAt - (1ull << 62))) : stopAt;
+                if (stopAt && tick >= stopEff)
                 {
                     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
                     std::fprintf(stderr, "[TS2 test] done tick=%llu seconds=%.1f fps=%.2f aborts=%u asserts=%u\n",
@@ -2419,11 +2561,13 @@ namespace
     void sotcRamDumpCheck(const uint8_t *r, uint64_t vs)
     {
         static std::vector<uint64_t> todo = [] { std::vector<uint64_t> v; if (const char *e = std::getenv("SOTC_RAMDUMP"))
-            { std::string s(e); size_t p = 0; while (p < s.size()) { v.push_back(std::strtoull(s.c_str() + p, nullptr, 10));
+            { std::string s(e); size_t p = 0; while (p < s.size()) { const bool rel = s[p] == '+';
+                v.push_back((rel ? (1ull << 62) : 0ull) + std::strtoull(s.c_str() + p + (rel ? 1 : 0), nullptr, 10));
               p = s.find(',', p); if (p == std::string::npos) break; ++p; } std::sort(v.rbegin(), v.rend()); } return v; }();
         static std::mutex m; if (todo.empty()) return;
         std::lock_guard<std::mutex> lk(m);
-        if (!todo.empty() && vs >= todo.back()) { todo.pop_back(); sotcRamDump(r, vs, ""); }
+        const uint64_t t0 = todo.back() >= (1ull << 62) ? (g_ts2Anker == ~0ull ? ~0ull : g_ts2Anker + (todo.back() - (1ull << 62))) : todo.back();
+        if (!todo.empty() && vs >= t0) { todo.pop_back(); sotcRamDump(r, vs, ""); }
     }
 }
 
@@ -2543,7 +2687,7 @@ namespace ts2_nachliefern
 
     void pruefen(const std::string &name, uint32_t &lsn, uint32_t &size)
     {
-        static const bool an = [] { return ts2Opt("deagle_texture", "TS2_NACHLIEFERN", 1) != 0; }();
+        static const bool an = [] { return ts2Opt("deagle_texture", "TS2_NACHLIEFERN", 0) != 0; }();
         if (!an || name.find("\\L_") == std::string::npos || (name.find("_AR.PAK") == std::string::npos && name.find("_ST.PAK") == std::string::npos)) return;
         {
             std::lock_guard<std::mutex> lk(g_m);
@@ -2772,13 +2916,21 @@ namespace
     static uint16_t g_skriptPad = 0; static uint8_t g_skriptAx[4] = {0x80, 0x80, 0x80, 0x80}; static bool g_skriptPadDa = false; static uint16_t g_skriptPadRoh = 0; static uint8_t g_skriptRStickRoh[2] = {0x80, 0x80};
     std::atomic<bool> g_ts2EigenesZiel{false};
 static std::atomic<bool> g_ts2EgoAktiv{false};
-static std::atomic<bool> g_ts2KameraGeschuetz{false};
+static int g_ts2UseRuhe = 0;
+static std::atomic<bool> g_ts2KameraGeschuetz{false}; static std::atomic<bool> g_ts2KameraTerminal{false};
 static std::atomic<bool> g_ts2RuhigZiel{false};
 static std::atomic<bool> g_ts2ZoomAktiv{false};
 static std::atomic<int> g_ts2FovWunsch{60};
     std::atomic<bool> g_ts2MausZielt{false};
     static uint64_t g_ts2WechselTick = ~0ull >> 1;
     std::atomic<bool> g_ts2Geschuetz{false};
+
+    std::atomic<uint64_t> g_ts2PadLeseTick{0};
+    static unsigned g_ts2MausKorrektur = 0;
+
+    static bool g_ts2NickHalten = false; static float g_ts2NickSoll = 0.f; static uint64_t g_ts2NickTick = 0; static unsigned g_ts2NickGehalten = 0;
+    std::mutex g_ts2MausMx;
+    inline bool ts2MausAmPad() { static const bool alt = [] { const char *e = std::getenv("TS2_MAUS_VBLANK"); return e && *e == '1'; }(); return !alt; }
     namespace maus
     {
         constexpr uint32_t kSpielerZeiger = 0x0059DC0Cu;
@@ -2794,17 +2946,30 @@ static std::atomic<int> g_ts2FovWunsch{60};
             static std::vector<T> v = [] { std::vector<T> r; std::string s(e); size_t p = 0;
                 while (p < s.size()) { T x{0, 1, 0, 0}; unsigned long long t = 0, n = 1; int a = 0, b = 0;
                     const size_t c = s.find(',', p); const std::string it = s.substr(p, c == std::string::npos ? std::string::npos : c - p);
-                    if (std::sscanf(it.c_str(), "%llu:%d:%d*%llu", &t, &a, &b, &n) >= 3) { x.t = t; x.dx = a; x.dy = b; x.n = n; r.push_back(x); }
+                    const bool rel = !it.empty() && it[0] == '+';
+                    if (std::sscanf(it.c_str() + (rel ? 1 : 0), "%llu:%d:%d*%llu", &t, &a, &b, &n) >= 3) { x.t = (rel ? (1ull << 62) : 0ull) + t; x.dx = a; x.dy = b; x.n = n; r.push_back(x); }
                     if (c == std::string::npos) break; p = c + 1; }
                 return r; }();
             dx = dy = 0;
-            for (const auto &x : v) if (tick >= x.t && tick < x.t + x.n) { dx += x.dx; dy += x.dy; }
+            for (const auto &x : v)
+            {
+                const uint64_t t0 = x.t >= (1ull << 62) ? (g_ts2Anker == ~0ull ? ~0ull - x.n : g_ts2Anker + (x.t - (1ull << 62))) : x.t;
+                if (tick >= t0 && tick < t0 + x.n) { dx += x.dx; dy += x.dy; }
+            }
             return true;
         }
+
+        static uint64_t s_letzterTick = 0; static int s_schritte = 1;
         void tick(uint8_t *r, uint64_t tick)
         {
+            s_schritte = (s_letzterTick == 0 || tick <= s_letzterTick) ? 1 : static_cast<int>(std::min<uint64_t>(tick - s_letzterTick, 4u));
             int dx = 0, dy = 0;
-            const bool test = testDelta(tick, dx, dy);
+            bool test = false;
+            {
+                const uint64_t von = (s_letzterTick == 0 || tick <= s_letzterTick) ? tick : s_letzterTick + 1;
+                for (uint64_t t2 = von; t2 <= tick; ++t2) { int a = 0, b = 0; if (testDelta(t2, a, b)) { test = true; dx += a; dy += b; } }
+            }
+            s_letzterTick = tick;
             bool gefangen = test || ::ps2xGsBridgeMouse(dx, dy) != 0;
 
             static const int envModern = [] { const char *e = std::getenv("TS2_PAD_MODERN"); return (e && *e == '1') ? 1 : 0; }();
@@ -2825,7 +2990,9 @@ static std::atomic<int> g_ts2FovWunsch{60};
                     const int sx = static_cast<int>((a >> 16) & 0xFFu) - 128, sy = static_cast<int>((a >> 24) & 0xFFu) - 128;
                     if (sx * sx + sy * sy > 40 * 40) padStick = tick;
                 }
-                if (vorrangAn && modern != 0 && gefangen && padStick > mausEcht && tick - padStick < 3u && tick - mausEcht > 30u)
+
+                static const bool haltenAn = [] { const char *e = std::getenv("TS2_PAD_HALTEN"); return !(e && *e == '0'); }();
+                if (vorrangAn && modern != 0 && gefangen && padStick > mausEcht && (haltenAn || tick - padStick < 3u) && tick - mausEcht > 30u)
                 {
                     static uint64_t logAb = 0; if (tick >= logAb) { logAb = tick + 600u; std::fprintf(stderr, "[maus] modern pad: right stick in use, mouse only jitters - pad aims\n"); }
                     gefangen = false; dx = dy = 0;
@@ -2969,7 +3136,12 @@ static std::atomic<int> g_ts2FovWunsch{60};
                             alt = std::move(neu);
                         }
                     }
-                    if (seq && !nah && !g_ts2Geschuetz.load(std::memory_order_relaxed)) ego = false;
+
+                    { static const bool ktAn = [] { const char *e = std::getenv("TS2_KAMERA_TERMINAL"); return !(e && *e == '0'); }();
+                      const bool kt = ktAn && ts2impact::ru(r, q + 0x158u) == 8u;
+                      static bool altKt = false; if (kt != altKt) { altKt = kt; std::fprintf(stderr, "[maus] %s\n", kt ? "camera terminal: mouse pans the camera (right stick)" : "camera terminal left"); }
+                      g_ts2KameraTerminal.store(kt, std::memory_order_relaxed); }
+                    if (seq && !nah && !g_ts2Geschuetz.load(std::memory_order_relaxed) && !g_ts2KameraTerminal.load(std::memory_order_relaxed)) ego = false;
                 }
             }
             float gier = 0.f, nick = 0.f, grenze = 0.f;
@@ -3030,6 +3202,37 @@ static std::atomic<int> g_ts2FovWunsch{60};
             const bool zoomTest = [&] { static const std::vector<std::pair<uint64_t, uint64_t>> v = [] { std::vector<std::pair<uint64_t, uint64_t>> r2; if (const char *e = std::getenv("TS2_ZOOM_TEST")) { std::string q(e); size_t p2 = 0;
                     while (p2 < q.size()) { unsigned long long a = 0, n = 1; if (std::sscanf(q.c_str() + p2, "%llu*%llu", &a, &n) >= 1) r2.push_back({a, n}); p2 = q.find(',', p2); if (p2 == std::string::npos) break; ++p2; } } return r2; }();
                 for (const auto &x : v) if (tick >= x.first && tick < x.first + x.second) return true; return false; }();
+
+            { static const std::pair<uint64_t, uint32_t> gk = [] { std::pair<uint64_t, uint32_t> v{0, 0}; if (const char *e = std::getenv("TS2_GIB_KOMBI")) { unsigned long long a2 = 0; unsigned b2 = 0; if (std::sscanf(e, "%llu:%u", &a2, &b2) == 2) v = {a2, b2}; } return v; }();
+              static bool gkFertig = false;
+              if (gk.first && !gkFertig && tick >= gk.first && pb && gk.second > 0u && gk.second < 42u && (gkFertig = true))
+              {
+                  uint32_t gs = ts2impact::ru(r, (pb & PS2_RAM_MASK) + 0x124u) & PS2_RAM_MASK;
+
+                  {
+                      int n = 0; uint32_t erst = 0;
+                      for (uint32_t x = 0x600000u; x + 0xB00u < PS2_RAM_SIZE; x += 4u)
+                      {
+                          const uint32_t cur = ts2impact::ru(r, x + 0xC8u);
+                          if (cur == 0u || cur > 41u) continue;
+                          if (ts2impact::ru(r, x + 0x994u + 4u * cur) != 1u || ts2impact::ru(r, x + 0x994u + 4u * 36u) != 1u) continue;
+                          if (ts2impact::ru(r, x + 0x994u) > 1u) continue;
+                          if (const char *ck = std::getenv("TS2_GIB_AKTUELL"); ck && cur != static_cast<uint32_t>(std::atoi(ck))) continue;
+                          if (n++ < 6) std::fprintf(stderr, "[gibkombi] candidate gun state %07X (current combo %u)\n", x, cur);
+                          if (!erst) erst = x;
+                      }
+                      if (erst) gs = erst;
+                  }
+                  if (gs >= 0x100000u && gs + 0xB00u < PS2_RAM_SIZE)
+                  {
+                      uint8_t *w = const_cast<uint8_t *>(r);
+                      const uint32_t eins = 1u, fuenfzig = 50u, k = gk.second;
+                      std::memcpy(w + gs + 0x994u + 4u * k, &eins, 4);
+                      for (uint32_t m = 1; m < 28u; ++m) std::memcpy(w + gs + 0xA3Cu + 4u * m, &fuenfzig, 4);
+                      const uint32_t alt = ts2impact::ru(r, gs + 0xC8u); std::memcpy(w + gs + 0xC8u, &k, 4);
+                      std::fprintf(stderr, "[gibkombi] t=%llu gun state %06X: combo %u owned, current %u -> %u\n", (unsigned long long)tick, gs, k, alt, k);
+                  }
+              } }
 
             { static std::vector<std::pair<uint64_t, uint32_t>> wt = [] { std::vector<std::pair<uint64_t, uint32_t>> r2; if (const char *e = std::getenv("TS2_WAFFE_TEST")) { std::string q(e); size_t p2 = 0;
                     while (p2 < q.size()) { unsigned long long a2 = 0; unsigned v2 = 0; if (std::sscanf(q.c_str() + p2, "%llu:%u", &a2, &v2) == 2) r2.push_back({a2, v2}); p2 = q.find(',', p2); if (p2 == std::string::npos) break; ++p2; } } return r2; }();
@@ -3105,6 +3308,12 @@ static std::atomic<int> g_ts2FovWunsch{60};
                       { static int ohne = 0; const uint32_t g0 = (ego && pb) ? (ts2impact::ru(r, pb + 0x584) & PS2_RAM_MASK) : 1u;
                         ohne = (ego && pb && g0 == 0u) ? std::min(ohne + 1, 100000) : 0;
                         if (ohne >= 3) sonder = true; }
+                      if (g_ts2KameraTerminal.load(std::memory_order_relaxed)) sonder = true;
+
+                      { static const bool p8An = [] { const char *e = std::getenv("TS2_GESCHUETZ_8E4"); return !(e && *e == '0'); }();
+
+                        if (p8An && ego && pb) { const uint32_t m = ts2impact::ru(r, pb + 0x8E4) & PS2_RAM_MASK; float e0 = 0.f; { const uint32_t w = ts2impact::ru(r, pb + 0xE0); std::memcpy(&e0, &w, 4); }
+                          if (m >= 0x100000u && m < (PS2_RAM_SIZE - 0x100u) && std::fabs(e0) > 0.05f && std::fabs(e0) < 10.f) sonder = true; } }
                       if (sonder != altSonder && ego) { altSonder = sonder; std::fprintf(stderr, "[maus] %s\n", sonder ? "mounted gun: no permanent aim mode" : "mounted gun left"); }
                       if (gAn && sonder) dauer = false;
                       g_ts2Geschuetz.store(gAn && sonder, std::memory_order_relaxed); }
@@ -3197,7 +3406,31 @@ static std::atomic<int> g_ts2FovWunsch{60};
             }
 
             ::ps2xGsBridgeOption(9, (gefangen && ego && !padL2 && !scopeOffen) ? 1 : 0);
-            g_ps2xPadZusatz.store(zielmodus ? 0x0100u : 0u, std::memory_order_relaxed);
+
+            {
+                uint32_t st = 0; const uint32_t pq = pb & PS2_RAM_MASK;
+                if (pq >= 0x100000u && pq < (PS2_RAM_SIZE - 0x1000u)) std::memcpy(&st, r + pq + 0x0Cu, 4);
+                const bool klassisch = !gefangen && ego && !padL2 && !scopeOffen && (st & 0x2u) == 0 &&
+                                       !g_ts2Geschuetz.load(std::memory_order_relaxed) && !g_ts2KameraTerminal.load(std::memory_order_relaxed);
+                ::ps2xGsBridgeOption(61, klassisch ? 1 : 0);
+            }
+
+            {
+                static const bool aus = [] { const char *e = std::getenv("TS2_USE_FREI"); return e && *e == '0'; }();
+                static bool altX = false; static int phase = 0;
+                const bool rohX = ((g_skriptPadDa ? g_skriptPadRoh : static_cast<uint16_t>(g_ps2xPadRoh.load(std::memory_order_relaxed))) & 0x4000u) != 0;
+                if (!aus && zielmodus && rohX && !altX && phase == 0) { phase = 10; std::fprintf(stderr, "[maus] use button: aim mode let go for the press\n"); }
+                if (!aus && rohX && !altX) g_ts2UseRuhe = 90;
+                altX = rohX;
+                if (phase > 0)
+                {
+                    const unsigned m = g_ps2xPadMaske.load(std::memory_order_relaxed) | 0x0100u | (phase > 7 ? 0x4000u : 0u);
+                    g_ps2xPadMaske.store(m, std::memory_order_relaxed);
+                    g_ps2xPadZusatz.store(phase <= 7 ? 0x4000u : 0u, std::memory_order_relaxed);
+                    --phase;
+                }
+                else g_ps2xPadZusatz.store(zielmodus ? 0x0100u : 0u, std::memory_order_relaxed);
+            }
             g_ts2EigenesZiel.store(dauer && !zoomt, std::memory_order_relaxed);
             g_ts2ZoomAktiv.store(zoomt, std::memory_order_relaxed);
             g_ts2MausZielt.store(gefangen && ego, std::memory_order_relaxed);
@@ -3207,12 +3440,12 @@ static std::atomic<int> g_ts2FovWunsch{60};
               static int alt = -1; const int menu = (menueMaus && !ego) ? 1 : 0; if (menu != alt || (tick & 63u) == 0u) { alt = menu; ::ps2xGsBridgeMenuMode(menu != 0); } }
 
             if (tick % 600u == 0u)
-                std::fprintf(stderr, "[maus] gefangen=%d ego=%d dauer=%d zoom=%d (opt10=%d opt7=%d) hudAus=%d\n", gefangen ? 1 : 0, ego ? 1 : 0, dauer ? 1 : 0, zoomt ? 1 : 0,
-                             ::ps2xGsBridgeOption(10, 0), ::ps2xGsBridgeOption(7, 0), (dauer && !zoomt) ? 1 : 0);
+                std::fprintf(stderr, "[maus] gefangen=%d ego=%d dauer=%d zoom=%d (opt10=%d opt7=%d) hudAus=%d korr=%u halt=%u\n", gefangen ? 1 : 0, ego ? 1 : 0, dauer ? 1 : 0, zoomt ? 1 : 0,
+                             ::ps2xGsBridgeOption(10, 0), ::ps2xGsBridgeOption(7, 0), (dauer && !zoomt) ? 1 : 0, g_ts2MausKorrektur, g_ts2NickGehalten);
 
             static const bool poslog = std::getenv("TS2_POSLOG") != nullptr;
             if (poslog && ego && pb && tick % 10u == 0u)
-                std::fprintf(stderr, "[pos] t=%llu x=%.3f z=%.3f l2=%d\n", (unsigned long long)tick, rf(r, pb + 0x1A0), rf(r, pb + 0x1A8), (dauer || zoomt) ? 1 : 0);
+                std::fprintf(stderr, "[pos] t=%llu x=%.3f z=%.3f yaw=%.1f l2=%d mask=%x zus=%x\n", (unsigned long long)tick, rf(r, pb + 0x1A0), rf(r, pb + 0x1A8), rf(r, pb + 0x148), (dauer || zoomt) ? 1 : 0, g_ps2xPadMaske.load(std::memory_order_relaxed), g_ps2xPadZusatz.load(std::memory_order_relaxed));
 
             {
                 static const bool alt = [] { const char *e = std::getenv("TS2_ZIEL_ZOOM"); return e && *e == '1'; }();
@@ -3288,16 +3521,25 @@ static std::atomic<int> g_ts2FovWunsch{60};
             static bool s_aktiv = false; static float s_gier = 0.f, s_nick = 0.f;
             if (!gefangen || !ego) { s_aktiv = false; g_ts2PunchDP = g_ts2PunchDY = 0.f; g_ps2xPadRStickSetzen.store(0u, std::memory_order_relaxed); return; }
 
+            if (padZiel && g_ts2Geschuetz.load(std::memory_order_relaxed))
+            { s_aktiv = false; g_ps2xPadRStickSetzen.store(0u, std::memory_order_relaxed); return; }
+            const bool useRuhe = g_ts2UseRuhe > 0; if (useRuhe) g_ts2UseRuhe = std::max(0, g_ts2UseRuhe - s_schritte);
+
             {
                 static float stX = 0.f, stY = 0.f;
                 if (g_ts2Geschuetz.load(std::memory_order_relaxed) && gefangen && !padZiel)
                 {
                     const float sens = static_cast<float>(::ps2xGsBridgeOption(3, 30)) / 10.f;
                     const bool invert = ::ps2xGsBridgeOption(4, 0) != 0;
-                    stX = std::clamp(stX * 0.55f + static_cast<float>(dx) * sens * 1.2f, -127.f, 127.f);
-                    stY = std::clamp(stY * 0.55f + static_cast<float>(invert ? -dy : dy) * sens * 1.2f, -127.f, 127.f);
+
+                    const float nV = static_cast<float>(s_schritte), abkl = std::pow(0.55f, nV);
+                    stX = std::clamp(stX * abkl + static_cast<float>(dx) / nV * sens * 1.2f, -127.f, 127.f);
+                    stY = std::clamp(stY * abkl + static_cast<float>(invert ? -dy : dy) / nV * sens * 1.2f, -127.f, 127.f);
                     const unsigned rx = static_cast<unsigned>(128.f + stX) & 0xFFu, ry = static_cast<unsigned>(128.f + stY) & 0xFFu;
-                    g_ps2xPadRStickSetzen.store(0x10000u | rx | (ry << 8), std::memory_order_relaxed);
+
+                    static const bool freiAn = [] { const char *e = std::getenv("TS2_STICK_FREI"); return !(e && *e == '0'); }();
+                    if (freiAn && std::fabs(stX) < 1.f && std::fabs(stY) < 1.f) g_ps2xPadRStickSetzen.store(0u, std::memory_order_relaxed);
+                    else g_ps2xPadRStickSetzen.store(0x10000u | rx | (ry << 8), std::memory_order_relaxed);
                     s_aktiv = false;
                     return;
                 }
@@ -3306,13 +3548,17 @@ static std::atomic<int> g_ts2FovWunsch{60};
             wf(r, pb + 0x8B8, 0.f);
             wf(r, pb + 0x8BC, 0.f);
 
-            if (s_aktiv)
+            if (s_aktiv && !useRuhe)
             {
 
                 s_nick += g_ts2PunchDP; s_gier += g_ts2PunchDY; g_ts2PunchDP = g_ts2PunchDY = 0.f;
                 const float dn = nick - s_nick;
                 float dg = gier - s_gier; while (dg > 180.f) dg -= 360.f; while (dg < -180.f) dg += 360.f;
-                if (std::fabs(dn) < 20.f && std::fabs(dg) < 30.f) { nick = std::clamp(s_nick, -grenze, grenze); gier = s_gier; while (gier < 0.f) gier += 360.f; while (gier >= 360.f) gier -= 360.f; }
+                if (std::fabs(dn) < 20.f && std::fabs(dg) < 30.f)
+                {
+                    if (std::fabs(dg) > 0.0005f || std::fabs(dn) > 0.0005f) ++g_ts2MausKorrektur;
+                    nick = std::clamp(s_nick, -grenze, grenze); gier = s_gier; while (gier < 0.f) gier += 360.f; while (gier >= 360.f) gier -= 360.f;
+                }
             }
             s_aktiv = true;
             if (dx != 0 || dy != 0)
@@ -3355,14 +3601,20 @@ static std::atomic<int> g_ts2FovWunsch{60};
                     if (zlog && (tick % 30u) == 0u) std::fprintf(stderr, "[padzoom] t=%llu fov %.1f L2 %d zf %.3f\n", (unsigned long long)tick, fov, padL2 ? 1 : 0, zf);
                 }
                 const bool invert = ::ps2xGsBridgeOption(4, 0) != 0;
-                gier -= padX * (200.f / 60.f) * padSens * zf;
-                nick += (invert ? padY : -padY) * (130.f / 60.f) * padSens * zf;
+                gier -= padX * (200.f / 60.f) * padSens * zf * static_cast<float>(s_schritte);
+                nick += (invert ? padY : -padY) * (130.f / 60.f) * padSens * zf * static_cast<float>(s_schritte);
                 while (gier < 0.f) gier += 360.f;
                 while (gier >= 360.f) gier -= 360.f;
                 nick = std::clamp(nick, -grenze, grenze);
             }
             wf(r, pb + 0x148, gier);
             wf(r, pb + 0x14C, nick);
+            g_ts2NickHalten = !useRuhe; g_ts2NickSoll = nick; g_ts2NickTick = tick;
+            {
+                static const bool tl = std::getenv("TS2_MAUS_TAKTLOG") != nullptr;
+                if (tl) { float d = gier - s_gier; while (d > 180.f) d -= 360.f; while (d < -180.f) d += 360.f;
+                    std::fprintf(stderr, "[mtakt] t=%llu n=%d gier=%.3f d=%.3f korr=%u\n", (unsigned long long)tick, s_schritte, gier, d, g_ts2MausKorrektur); }
+            }
             s_gier = gier; s_nick = nick;
         }
 
@@ -3484,7 +3736,8 @@ static std::atomic<int> g_ts2FovWunsch{60};
             static const int envFov = [] { const char *e = std::getenv("TS2_FOV"); return e && *e ? std::clamp(std::atoi(e), 60, 110) : 60; }();
             static uint32_t zf = 0; static int wunsch = 60; static float geschrieben = 0.f;
 
-            if ((zf++ & 31u) == 0) wunsch = envFov;
+            if ((zf++ & 31u) == 0) wunsch = std::clamp(::ps2xGsBridgeOption(38, envFov), 60, 110);
+            if (ts2netplay::aktiv()) wunsch = 60;
             g_ts2FovWunsch.store(wunsch, std::memory_order_relaxed);
             uint32_t cam = 0; std::memcpy(&cam, rdram + 0x0059DB7Cu, 4); cam &= PS2_RAM_MASK;
             if (cam >= 0x100000u && cam < (PS2_RAM_SIZE - 0x1000u))
@@ -3528,7 +3781,7 @@ static std::atomic<int> g_ts2FovWunsch{60};
         if (an) { const int m = ::ps2xGsBridgeAspectMilli(); if (m > 1250 && m < 6000) breit = static_cast<float>(m) / 1000.f; }
 
         {
-            uint32_t scr = 0; std::memcpy(&scr, rdram + 0x0059D788u, 4);
+            uint32_t scr = 0; std::memcpy(&scr, rdram + ts2G(0x2A68u), 4);
 
             const bool fe = ts2netplay::aktiv() || (scr != 0u && (scr & PS2_RAM_MASK) < (PS2_RAM_SIZE - 0x1000u));
             static int altFe = -1; static uint32_t feZ = 0;
@@ -3537,10 +3790,17 @@ static std::atomic<int> g_ts2FovWunsch{60};
                 if (static_cast<int>(fe) != altFe) std::fprintf(stderr, "[TS2] frontend screen %s (%08x)\n", fe ? "on" : "off", scr);
                 altFe = fe ? 1 : 0; ::ps2xGsBridgeText(7, fe ? "1" : "0");
             }
+
+            {
+                uint32_t lv = 0; std::memcpy(&lv, rdram + ts2A(0x004A9030u) + 0x48u, 4);
+                static int altMm = -1; const int mm = lv == 102u ? 1 : 0;
+                if (mm != altMm || (feZ & 63u) == 0u) { if (mm != altMm) std::fprintf(stderr, "[TS2] MapMaker %s\n", mm ? "on" : "off"); altMm = mm; ::ps2xGsBridgeText(8, mm ? "1" : "0"); }
+            }
             if (fe && breit > 16.f / 9.f + 0.05f) breit = 16.f / 9.f;
             if (an && ts2netplay::aktiv()) breit = 16.f / 9.f;
         }
         g_ps2xHudFaktor.store(breit > 0.f ? (4.f / 3.f) / breit : 0.75f, std::memory_order_relaxed);
+        { static float altBreit = -1.f; if (std::fabs(breit - altBreit) > 0.01f) { altBreit = breit; std::fprintf(stderr, "[TS2] projection aspect %.3f (0 = 16:9 or 4:3 patch)\n", breit); } }
 
         if (breit > 0.f) { const float d = 4.f / breit; std::memcpy(rdram + 0x0059e9f0u, &d, 4); }
         else { const uint32_t v = an ? 0x40100000u : 0x40400000u; std::memcpy(rdram + 0x0059e9f0u, &v, 4); }
@@ -3835,7 +4095,7 @@ static std::atomic<int> g_ts2FovWunsch{60};
                 {0x00554ad4U, "00", "01"}
             };
             static bool erledigt = false;
-            static const bool an = [] { return ts2Opt("restored_names", "TS2_RESTORED", 1) != 0; }();
+            static const bool an = [] { return ts2Opt("restored_names", "TS2_RESTORED", 0) != 0; }();
             if (an && !erledigt)
             {
                 erledigt = true; int ok = 0, anders = 0;
@@ -3855,7 +4115,7 @@ static std::atomic<int> g_ts2FovWunsch{60};
 
         if (true)
         {
-            static const bool mehr = [] { return ts2Opt("more_arcade_maps", "TS2_MEHR_KARTEN", 1) != 0; }();
+            static const bool mehr = [] { return ts2Opt("more_arcade_maps", "TS2_MEHR_KARTEN", 0) != 0; }();
             std::memcpy(rdram + 0x6800u, rdram + ts2A(0x004A8B00u), 20u * 0x30u);
 
             struct Karte { uint32_t name, level; bool gross; };
@@ -3865,23 +4125,23 @@ static std::atomic<int> g_ts2FovWunsch{60};
             {
                 uint8_t *e = rdram + 0x6800u + (20u + k) * 0x30u;
                 std::memcpy(e, rdram + ts2A(0x004A8B00u) + 17u * 0x30u, 0x30u);
-                const uint32_t vis = (mehr && (!kNeu[k].gross || PS2_RAM_SIZE > 0x2000000u)) ? 1u : 0u, bild = 0xFFFFFFFFu;
+                const uint32_t vis = (mehr && (!kNeu[k].gross || ts2GrossHeap())) ? 1u : 0u, bild = 0xFFFFFFFFu;
                 std::memcpy(e + 0, &kNeu[k].name, 4); std::memcpy(e + 4, &kNeu[k].level, 4); std::memcpy(e + 8, &bild, 4); std::memcpy(e + 0x1C, &vis, 4);
             }
             static bool gemeldet = false;
-            if (!gemeldet) { gemeldet = true; std::fprintf(stderr, "[restored] arcade map list at 0x6800 with %d more maps (%s)\n", PS2_RAM_SIZE > 0x2000000u ? 7 : 5, mehr ? "shown" : "hidden"); }
+            if (!gemeldet) { gemeldet = true; std::fprintf(stderr, "[restored] arcade map list at 0x6800 with %d more maps (%s)\n", ts2GrossHeap() ? 7 : 5, mehr ? "shown" : "hidden"); }
         }
 
         if (true)
         {
-            static const bool skating = [] { return ts2Opt("skating", "TS2_SKATING", 1) != 0; }();
+            static const bool skating = [] { return ts2Opt("skating", "TS2_SKATING", 0) != 0; }();
             uint32_t name = 0, w1 = 0; std::memcpy(&name, rdram + ts2A(0x004AB7ECu), 4); std::memcpy(&w1, rdram + ts2A(0x004AB7F0u), 4);
             if (skating && name == 0x59Cu && w1 == 0u) { std::memcpy(rdram + ts2A(0x004AB7F0u), rdram + ts2A(0x004AB80Cu), 24); std::fprintf(stderr, "[restored] cheat Skating enabled\n"); }
         }
 
         if (true)
         {
-            static const bool mehrFig = [] { return ts2Opt("more_characters", "TS2_MEHR_FIGUREN", 1) != 0; }();
+            static const bool mehrFig = [] { return ts2Opt("more_characters", "TS2_MEHR_FIGUREN", 0) != 0; }();
             { uint32_t nm = 0; std::memcpy(&nm, rdram + ts2A(0x004BB7A8u), 4); if (nm == 0x53u) { nm = 0x65Au; std::memcpy(rdram + ts2A(0x004BB7A8u), &nm, 4); } }
             { uint32_t nm = 0; std::memcpy(&nm, rdram + ts2A(0x004BCEC4u), 4); if (nm == 0xA4u) { nm = 0x34Au; std::memcpy(rdram + ts2A(0x004BCEC4u), &nm, 4); } }
             static const uint32_t kNeu[25] = {94, 63, 58, 16, 103, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89};
@@ -3898,8 +4158,8 @@ static std::atomic<int> g_ts2FovWunsch{60};
 
         if (true)
         {
-            static const bool thief = [] { return ts2Opt("thief_teams", "TS2_THIEF_TEAMS", 1) != 0; }();
-            static const bool modi = [] { return ts2Opt("more_modes", "TS2_MEHR_MODI", 1) != 0; }();
+            static const bool thief = [] { return ts2Opt("thief_teams", "TS2_THIEF_TEAMS", 0) != 0; }();
+            static const bool modi = [] { return ts2Opt("more_modes", "TS2_MEHR_MODI", 0) != 0; }();
             static bool gemeldet = false;
             uint32_t v = 0;
             std::memcpy(&v, rdram + ts2A(0x004A8888u), 4);
@@ -3912,7 +4172,7 @@ static std::atomic<int> g_ts2FovWunsch{60};
             }
 
             {
-                static const bool cs = [] { return ts2Opt("chicago_spawns", "TS2_CHICAGO_SPAWNS", 1) != 0; }();
+                static const bool cs = [] { return ts2Opt("chicago_spawns", "TS2_CHICAGO_SPAWNS", 0) != 0; }();
                 const uint32_t zeile = ts2A(0x00540B14u) + 3u * 0x20u;
                 uint32_t lv = 0, st = 0, ar = 0; std::memcpy(&lv, rdram + zeile, 4); std::memcpy(&st, rdram + zeile + 0xC, 4); std::memcpy(&ar, rdram + zeile + 0x10, 4);
                 st &= PS2_RAM_MASK; ar &= PS2_RAM_MASK;
@@ -3932,7 +4192,7 @@ static std::atomic<int> g_ts2FovWunsch{60};
             }
 
             {
-                static const bool as = [] { return ts2Opt("arcade_starts", "TS2_ARCADE_STARTS", 1) != 0; }();
+                static const bool as = [] { return ts2Opt("arcade_starts", "TS2_ARCADE_STARTS", 0) != 0; }();
                 static const uint32_t kLv[5] = {31u, 38u, 39u, 40u, 41u};
                 static bool gemeldetAs[5] = {false, false, false, false, false};
                 for (uint32_t zeileNr = 0; as && zeileNr < 31u; ++zeileNr)
@@ -3976,7 +4236,7 @@ static std::atomic<int> g_ts2FovWunsch{60};
             }
 
             {
-                static const bool sg = [] { return ts2Opt("story_enemies", "TS2_STORY_GEGNER", 1) != 0; }();
+                static const bool sg = [] { return ts2Opt("story_enemies", "TS2_STORY_GEGNER", 0) != 0; }();
                 struct Tausch { uint32_t level, von, nach, teiler, rest; const char *name; };
                 static const Tausch kTausch[] = {
                     {32u, 0u, 2u, 3u, 0u, "Wild West: Lean Molly"}, {32u, 7u, 1u, 3u, 1u, "Wild West: Ample Sally"},
@@ -4003,7 +4263,7 @@ static std::atomic<int> g_ts2FovWunsch{60};
             }
 
             {
-                static const bool px = [] { return ts2Opt("planet_x_arcade", "TS2_PLANETX", 1) != 0; }();
+                static const bool px = [] { return ts2Opt("planet_x_arcade", "TS2_PLANETX", 0) != 0; }();
                 std::memcpy(&v, rdram + ts2A(0x00518CF0u), 4);
                 if (px && v == 0x80u) { v = 0x84u; std::memcpy(rdram + ts2A(0x00518CF0u), &v, 4); if (!gemeldet) std::fprintf(stderr, "[restored] Planet X arcade setup also in Deathmatch\n"); }
             }
@@ -4020,7 +4280,7 @@ static std::atomic<int> g_ts2FovWunsch{60};
 
             static const bool envAn = [] { const char *e = std::getenv("TS2_BIGNOSE"); return e && *e == '1'; }();
             static uint16_t orig[28]; static bool gesichert = false, aktiv = false;
-            const bool an = envAn || ::ps2xGsBridgeOption(43, 1) != 0;
+            const bool an = envAn || ::ps2xGsBridgeOption(43, 0) != 0;
             uint16_t erst = 0; std::memcpy(&erst, rdram + ts2A(0x004BFB10u), 2);
             if (!gesichert && erst == 851u) { std::memcpy(orig, rdram + ts2A(0x004BFB10u), sizeof orig); gesichert = true; }
             if (gesichert && an && !aktiv)
@@ -4083,7 +4343,7 @@ static std::atomic<int> g_ts2FovWunsch{60};
         }
 
         {
-            static const bool gothic = [] { return ts2Opt("gothic_tileset", "TS2_GOTHIC", 1) != 0; }();
+            static const bool gothic = [] { return ts2Opt("gothic_tileset", "TS2_GOTHIC", 0) != 0; }();
             if (gothic) { uint32_t v = 0; std::memcpy(&v, rdram + 0x0055EE18u, 4); if (v == 3u) { v = 4u; std::memcpy(rdram + 0x0055EE18u, &v, 4); } }
 
             static const bool gothicName = [] { return ts2Opt("gothic_name", "TS2_GOTHIC_NAME", 1) != 0; }();
@@ -4102,7 +4362,7 @@ static std::atomic<int> g_ts2FovWunsch{60};
             if ((zaehler++ % 120u) == 0u)
             {
                 ts2OptLaden();
-                int v = 1;
+                int v = 0;
                 if (const char *e = std::getenv("TS2_EASY_PLUS")) v = (*e == '1');
                 std::string pfad;
                 if (const char *c = std::getenv("PS2XGS_CFG"); c && *c) pfad = c;
@@ -4135,14 +4395,15 @@ static std::atomic<int> g_ts2FovWunsch{60};
             if (aktiv && !gesetzt)
             {
                 std::memcpy(&alt1, rdram + aD1, 4); std::memcpy(&alt2, rdram + aD2, 4);
-                if (alt1 == 0x80u && alt2 == 0x4080u) { const uint32_t z = 0; std::memcpy(rdram + aD1, &z, 4); std::memcpy(rdram + aD2, &z, 4); gesetzt = true; }
+                if (alt1 == 0x80u && alt2 == 0x4080u) { const uint32_t z = 0; std::memcpy(rdram + aD1, &z, 4); std::memcpy(rdram + aD2, &z, 4); gesetzt = true; std::fprintf(stderr, "[easyplus] active on Easy: mirror 1, data words cleared\n"); }
+                else { static int n = 0; if (n++ < 3) std::fprintf(stderr, "[easyplus] active on Easy, data words not as expected (%08x %08x): left alone\n", alt1, alt2); }
             }
             else if (!aktiv && gesetzt)
             {
                 uint32_t n1 = 0, n2 = 0; std::memcpy(&n1, rdram + aD1, 4); std::memcpy(&n2, rdram + aD2, 4);
                 if (n1 == 0u) std::memcpy(rdram + aD1, &alt1, 4);
                 if (n2 == 0u) std::memcpy(rdram + aD2, &alt2, 4);
-                gesetzt = false;
+                gesetzt = false; std::fprintf(stderr, "[easyplus] inactive (difficulty %u): data words restored\n", diff);
             }
         }
 
@@ -4176,7 +4437,7 @@ static std::atomic<int> g_ts2FovWunsch{60};
         teleportFertig:;
 
         {
-            static const bool namen = [] { return ts2Opt("restored_names", "TS2_RESTORED", 1) != 0; }();
+            static const bool namen = [] { return ts2Opt("restored_names", "TS2_RESTORED", 0) != 0; }();
             static uint32_t scheibe = 0x00400000u;
             if (namen)
             {
@@ -4257,6 +4518,54 @@ static std::atomic<int> g_ts2FovWunsch{60};
         if (extraAb == 0ull || g_ps2xInputTick.load(std::memory_order_relaxed) >= extraAb)
             for (const auto &[ad, val] : extra) std::memcpy(rdram + ad, &val, 4);
     }
+
+    uint64_t g_ts2Anker = ~0ull;
+    void ts2AnkerTick(const uint8_t *r, uint64_t tick)
+    {
+        static const char *a = std::getenv("TS2_ANKER");
+        if (!a || !*a || g_ts2Anker != ~0ull) return;
+
+        static const uint32_t zAdr = [] { const char *e = std::getenv("TS2_ANKER_ZAEHLER"); return (e && *e) ? (static_cast<uint32_t>(std::strtoul(e, nullptr, 16)) & PS2_RAM_MASK) : 0u; }();
+        static bool zWartet = false; static uint32_t z0 = 0;
+        auto ankerSetzen = [&](uint64_t at) {
+            g_ts2Anker = at; std::fprintf(stderr, "[anker] %s at VSync %llu\n", a, static_cast<unsigned long long>(at));
+            for (uint64_t &st : g_shotTicks) if (st >= (1ull << 62)) st = at + (st - (1ull << 62));
+            std::sort(g_shotTicks.begin() + static_cast<std::ptrdiff_t>(std::min(g_shotNext, g_shotTicks.size())), g_shotTicks.end()); };
+        if (zWartet)
+        {
+            uint32_t c = 0; std::memcpy(&c, r + zAdr, 4);
+            if (c < z0) { std::fprintf(stderr, "[ankerwarten] game counter reset %u -> %u, keep waiting\n", z0, c); z0 = c; return; }
+            if (c != z0) { const uint64_t d = static_cast<uint64_t>(c - z0); std::fprintf(stderr, "[ankerwarten] game counter moved %u -> %u\n", z0, c); ankerSetzen(tick >= d ? tick - d : 0); zWartet = false; }
+            return;
+        }
+        bool ok = true; const char *q = a;
+        while (*q && ok)
+        {
+
+            const bool deref = *q == '*' || *q == '@'; if (deref) ++q;
+            char *e2 = nullptr; uint32_t ad = static_cast<uint32_t>(std::strtoul(q, &e2, 16)) & PS2_RAM_MASK; q = e2;
+            uint32_t v = 0; std::memcpy(&v, r + ad, 4);
+            if (deref)
+            {
+                if (*q != '+') { uint32_t p2 = v & PS2_RAM_MASK; if (p2 < 0x100000u || p2 + 4u > PS2_RAM_SIZE) { ok = false; break; } std::memcpy(&v, r + p2, 4); }
+                while (ok && *q == '+')
+                {
+                    const uint32_t off = static_cast<uint32_t>(std::strtoul(q + 1, &e2, 16)); q = e2;
+                    const uint32_t p2 = v & PS2_RAM_MASK;
+                    if (p2 < 0x100000u || p2 + off + 4u > PS2_RAM_SIZE) { ok = false; break; }
+                    std::memcpy(&v, r + p2 + off, 4);
+                }
+                if (!ok) break;
+            }
+            if (*q == '=') { const long want = std::strtol(q + 1, &e2, 10); q = e2; ok = static_cast<long>(static_cast<int32_t>(v)) == want; }
+            else ok = (v & 0x01FFFFFFu) >= 0x100000u;
+            if (*q == '&') ++q; else if (*q) break;
+        }
+        if (ok) { if (zAdr) { std::memcpy(&z0, r + zAdr, 4); zWartet = true; std::fprintf(stderr, "[ankerwarten] condition at tick %llu, waiting for the game counter (%u)\n", static_cast<unsigned long long>(tick), z0); }
+                  else ankerSetzen(tick);
+
+            if (const char *rs = std::getenv("TS2_ANKER_RNG"); rs && *rs) { const uint64_t v = std::strtoull(rs, nullptr, 16); std::memcpy(const_cast<uint8_t *>(r) + 0x59DED8u, &v, 8); std::fprintf(stderr, "[anker-rng] RNG state set to %llx\n", static_cast<unsigned long long>(v)); } }
+    }
     void ts2InputTickScript(uint64_t tick, const char *envName, int port);
 
     std::vector<std::pair<uint64_t, std::string>> g_skriptExtra; uint64_t g_skriptStummAb = 0, g_skriptStummBis = 0;
@@ -4313,7 +4622,8 @@ static std::atomic<int> g_ts2FovWunsch{60};
                 const std::string item = all.substr(at, comma == std::string::npos ? std::string::npos : comma - at);
                 at = comma == std::string::npos ? all.size() : comma + 1;
                 if (const size_t colon = item.find(':'); colon != std::string::npos)
-                    ev.emplace_back(std::strtoull(item.c_str(), nullptr, 10), item.substr(colon + 1));
+                    ev.emplace_back(item[0] == '+' ? (1ull << 62) + std::strtoull(item.c_str() + 1, nullptr, 10)
+                                                   : std::strtoull(item.c_str(), nullptr, 10), item.substr(colon + 1));
             }
             return ev; }(); }
         std::vector<std::pair<uint64_t, std::string>> events = evPorts[port];
@@ -4323,8 +4633,10 @@ static std::atomic<int> g_ts2FovWunsch{60};
             events.insert(events.end(), g_skriptExtra.begin(), g_skriptExtra.end());
         }
         uint8_t b2 = 0xFF, b3 = 0xFF, rx = 0x80, ry = 0x80, lx = 0x80, ly = 0x80;
-        for (const auto &[t, spec] : events)
+        for (const auto &[t0, spec] : events)
         {
+            if (t0 >= (1ull << 62) && g_ts2Anker == ~0ull) continue;
+            const uint64_t t = t0 >= (1ull << 62) ? g_ts2Anker + (t0 - (1ull << 62)) : t0;
             std::string key = spec; uint64_t hold = 8u;
             if (const size_t star = key.find('*'); star != std::string::npos) { hold = std::strtoull(key.c_str() + star + 1, nullptr, 10); key = key.substr(0, star); }
             if (tick < t || tick >= t + hold) continue;
@@ -4484,6 +4796,8 @@ namespace ts2feed {
         if (t >= naechsteOpt) { an = ::ps2xGsBridgeOption(22, envAn); naechsteOpt = t + 60; }
         static const bool log = std::getenv("TS2_IMPACT_LOG") != nullptr;
         if (!an) { plaetze.clear(); return; }
+
+        { uint32_t kat = 0; std::memcpy(&kat, r + ts2A(0x004A9030u) + 0x4Cu, 4); if (kat != 3u) { if (!plaetze.empty()) { plaetze.clear(); ::ps2xGsBridgeText(2, ""); } return; } }
 
         const uint32_t spObj = ru(r, ts2impact::kSpielerZeiger) & PS2_RAM_MASK;
         if (!spObj) { if (!plaetze.empty()) { plaetze.clear(); ::ps2xGsBridgeText(2, ""); } return; }
@@ -4655,10 +4969,22 @@ namespace ts2botmatch
 
                                     const uint32_t n = m && m < PS2_RAM_SIZE - 0x400u ? q(m + 0x390) : 0u;
                                     int wahl = -1; uint32_t wit = 0;
+                                    if (ziel[0] == '?')
+                                    {
+                                        uint32_t it = q(m + 0x38C) & PS2_RAM_MASK;
+                                        for (uint32_t k = 0; k < n && k < 64 && it && it < PS2_RAM_SIZE - 0x100u; ++k, it = q(it + 0x4) & PS2_RAM_MASK)
+                                        { const uint32_t tx = q(it + 0x20) & PS2_RAM_MASK;
+                                          if (tx && tx < PS2_RAM_SIZE - 0x40u && std::strncmp(reinterpret_cast<const char *>(r + tx), ziel.c_str() + 1, 40) == 0)
+                                          { { std::lock_guard<std::mutex> l(ts2botmatch::g_dxM); ts2botmatch::g_dxZiel.clear(); } ts2botmatch::g_dxFertig.fetch_add(1); return false; } }
+                                        return false;
+                                    }
                                     if (ziel.rfind("=w", 0) == 0)
                                     {
-                                        if (n > 0 && n < 256 && q(m + 0x10) == uint32_t(std::atoi(ziel.c_str() + 2)))
-                                        { const uint32_t cur = q(m + 0x398); uint32_t it = q(m + 0x38C) & PS2_RAM_MASK; for (uint32_t k = 0; k < cur && it; ++k) it = q(it + 0x4) & PS2_RAM_MASK; if (it) { wahl = int(cur); wit = it; } }
+
+                                        const size_t pr = ziel.find('#'), pm = ziel.find('>');
+                                        const int zeile = pr != std::string::npos ? std::atoi(ziel.c_str() + pr + 1) : -1; const uint32_t mind = pm != std::string::npos ? uint32_t(std::atoi(ziel.c_str() + pm + 1)) : 0u;
+                                        if (n > 0 && n < 256 && n > mind && q(m + 0x10) == uint32_t(std::atoi(ziel.c_str() + 2)) && (zeile < 0 || uint32_t(zeile) < n))
+                                        { const uint32_t cur = zeile >= 0 ? uint32_t(zeile) : q(m + 0x398); uint32_t it = q(m + 0x38C) & PS2_RAM_MASK; for (uint32_t k = 0; k < cur && it; ++k) it = q(it + 0x4) & PS2_RAM_MASK; if (it) { wahl = int(cur); wit = it; } }
                                     }
                                     else if (n > 0 && n < 64)
                                     {
@@ -4681,7 +5007,7 @@ namespace ts2botmatch
                                         {
                                             std::string z; uint32_t it = q(m + 0x38C) & PS2_RAM_MASK;
                                             for (uint32_t k = 0; k < n && k < 20 && it && it < PS2_RAM_SIZE - 0x100u; ++k, it = q(it + 0x4) & PS2_RAM_MASK)
-                                            { const uint32_t tx = q(it + 0x20) & PS2_RAM_MASK; z += "'"; if (tx && tx < PS2_RAM_SIZE - 0x40u) z.append(reinterpret_cast<const char *>(r + tx), strnlen(reinterpret_cast<const char *>(r + tx), 24)); z += "' "; }
+                                            { const uint32_t tx = q(it + 0x20) & PS2_RAM_MASK; z += "'"; if (tx && tx < PS2_RAM_SIZE - 0x40u) z.append(reinterpret_cast<const char *>(r + tx), strnlen(reinterpret_cast<const char *>(r + tx), 24)); { char hb[16]; std::snprintf(hb, sizeof hb, "'/%x ", q(it + 0x30)); z += hb; } }
                                             std::fprintf(stderr, "[Online+] direct: '%s' not in menu %06x (cursor %u): %s\n", ziel.c_str(), m, q(m + 0x398), z.c_str());
                                         }
                                     }
@@ -4708,8 +5034,8 @@ namespace ts2botmatch
                                             ts2botmatch::g_dxFertig.fetch_add(1);
                                             const R5900Context save = *c;
                                             SET_GPR_U32(c, 4, obj); SET_GPR_U32(c, 31, 0x00252318u); c->pc = h; hf(r, c, rt);
-                                            { const uint32_t gp = GPR_U32(c, 28) & PS2_RAM_MASK; const uint32_t so = q(gp - 0x2A68u) & PS2_RAM_MASK; g_dxGp.store(gp);
-  std::fprintf(stderr, "[Online+] direct: handler %06x returned (pc %x, net %u, screen obj %x desc %x, stack %u)\n", h, c->pc, q(0x01FB4EDCu), so, so ? q(so + 4) : 0u, q(gp - 0x1200u)); }
+                                            { const uint32_t gp = GPR_U32(c, 28) & PS2_RAM_MASK; const uint32_t so = q(ts2G(0x2A68u)) & PS2_RAM_MASK; g_dxGp.store(gp);
+  std::fprintf(stderr, "[Online+] direct: handler %06x returned (pc %x, net %u, screen obj %x desc %x, stack %u)\n", h, c->pc, q(0x01FB4EDCu), so, so ? q(so + 4) : 0u, q(ts2G(0x1200u))); }
                                             *c = save;
                                             return true;
                                         }
@@ -4739,10 +5065,10 @@ namespace ts2botmatch
     int zustandRing(const uint8_t *r, const std::string &text, unsigned neueste = 40)
     {
         int z = -1;
-        if (text == "Online+" && g_onlinePlusItem && g_onlinePlusItem < PS2_RAM_SIZE - 0x40u)
+        if (text == "Multiplayer" && g_onlinePlusItem && g_onlinePlusItem < PS2_RAM_SIZE - 0x40u)
         {
             uint32_t tp, fl; std::memcpy(&tp, r + g_onlinePlusItem + 0x20, 4); std::memcpy(&fl, r + g_onlinePlusItem + 0x28, 4); tp &= PS2_RAM_MASK;
-            if (tp < PS2_RAM_SIZE - 16u && std::strncmp(reinterpret_cast<const char *>(r + tp), "Online+", 8) == 0 && (fl & 0x100u)) return (fl & 0x10u) ? 1 : 0;
+            if (tp < PS2_RAM_SIZE - 16u && std::strncmp(reinterpret_cast<const char *>(r + tp), "Multiplayer", 12) == 0 && (fl & 0x100u)) return (fl & 0x10u) ? 1 : 0;
         }
         const unsigned n = std::min({g_menuItemN.load(), 256u, neueste}), ende = g_menuItemN.load();
         for (unsigned i = 0; i < n; ++i)
@@ -4864,7 +5190,7 @@ namespace ts2botmatch
             if (nl) { uint32_t v; std::memcpy(&v, r + 0x01FB4EDCu, 4); uint32_t g; std::memcpy(&g, r + 0x01FB4EE0u, 4);
                 if (v != alt) { alt = v; std::fprintf(stderr, "[netzlog] tick %llu state %u (+4 %u) screen %x plan %d/%zu\n", (unsigned long long)t, v, g, ts2fig::screen.load(), aktiv ? 1 : 0, pos); }
                 static uint32_t altDesc = 0; const uint32_t gp = g_dxGp.load();
-                if (gp) { uint32_t so; std::memcpy(&so, r + ((gp - 0x2A68u) & PS2_RAM_MASK), 4); so &= PS2_RAM_MASK; uint32_t d = 0; if (so && so < PS2_RAM_SIZE - 8u) std::memcpy(&d, r + so + 4, 4);
+                if (gp) { uint32_t so; std::memcpy(&so, r + ((ts2G(0x2A68u)) & PS2_RAM_MASK), 4); so &= PS2_RAM_MASK; uint32_t d = 0; if (so && so < PS2_RAM_SIZE - 8u) std::memcpy(&d, r + so + 4, 4);
                     if (d != altDesc) { altDesc = d; std::fprintf(stderr, "[netzlog] tick %llu current screen obj %x desc %x\n", (unsigned long long)t, so, d); } } } }
         if (!aktiv || !r) return;
         if (t >= naechster)
@@ -4912,6 +5238,15 @@ namespace ts2botmatch
                 else if (t - schrittStart > 600)
                 { { std::lock_guard<std::mutex> l(g_dxM); g_dxZiel.clear(); } std::fprintf(stderr, "[Online+] direct: '%s' not found - stopped\n", s.text.c_str()); aktiv = false; ps2_stubs::clearPadOverrideState(); return; }
                 else naechster = t + 2;
+            }
+            else if (std::string(s.taste) == "da")
+            {
+                if (schrittStart == 0) schrittStart = t;
+                static int s_daStand = 0;
+                if (t == schrittStart) { s_daStand = g_dxFertig.load(); std::lock_guard<std::mutex> l(g_dxM); g_dxZiel = "?" + s.text; }
+                if (g_dxFertig.load() != s_daStand) { std::fprintf(stderr, "[Online+] lobby plan: '%s' on screen (%llu ticks)\n", s.text.c_str(), (unsigned long long)(t - schrittStart)); ++pos; schrittStart = 0; naechster = t + 2; }
+                else if (t - schrittStart > 1800) { std::fprintf(stderr, "[Online+] lobby plan: '%s' never came - stopped\n", s.text.c_str()); aktiv = false; ps2_stubs::clearPadOverrideState(); return; }
+                else naechster = t + 4;
             }
             else if (std::string(s.taste) == "sel")
             {
@@ -5034,7 +5369,7 @@ void ts2PadZoomTick(uint8_t *rdram, uint64_t t)
 static bool s_eeTakt = false; static PS2Runtime *s_eeRt = nullptr;
 static void ts2VblankBuendel(PS2Runtime *rt, uint64_t t)
 {
-    g_ps2xInputTick.store(t, std::memory_order_relaxed); ts2PosLog(rt->memory().getRDRAM(), t); ts2Anchor(rt->memory().getRDRAM(), t); ts2Teleport(rt->memory().getRDRAM(), t); ts2Poke(rt->memory().getRDRAM(), t); ts2PauseTick(rt->memory().getRDRAM(), t);  (void)&ts2WaffenTasten; ts2SchnittTick(rt->memory().getRDRAM(), t); ts2WidescreenTick(rt->memory().getRDRAM()); ts2InputTick(t); const bool np = ts2netplay::aktiv();  if (!np) { maus::tick(rt->memory().getRDRAM(), t); maus::flug(rt->memory().getRDRAM(), t); ts2PadZoomTick(rt->memory().getRDRAM(), t); } harnessOnVBlank(rt); { static const bool vt = std::getenv("SOTC_TRACE_VIF") != nullptr; if (vt && t % 100u == 0u) { std::fprintf(stderr, "[VIF-Statistik] tick=%llu\n", (unsigned long long)t); sotc_vif_trace::dump(); } } sotcRamDumpCheck(rt->memory().getRDRAM(), t); ts2Probe(rt->memory().getRDRAM(), t); { uint16_t pt = 0; uint8_t ax[4]; bool f = false; if (g_skriptPadDa) f = (g_skriptPad & 0x0A00u) != 0; else f = ::ps2xGsBridgePad(pt, ax) && (pt & 0x0A00u) != 0; if (!np) ts2impact::tick(rt->memory().getRDRAM(), t, f); } ts2botmatch::tick(rt->memory().getRDRAM(), t); ts2feed::tick(rt->memory().getRDRAM(), t); ts2cheat::tick(rt->memory().getRDRAM(), t);
+    g_ps2xInputTick.store(t, std::memory_order_relaxed); ts2PosLog(rt->memory().getRDRAM(), t); ts2Anchor(rt->memory().getRDRAM(), t); ts2Teleport(rt->memory().getRDRAM(), t); ts2Poke(rt->memory().getRDRAM(), t); ts2Schreib32(rt->memory().getRDRAM()); ts2PauseTick(rt->memory().getRDRAM(), t);  (void)&ts2WaffenTasten; ts2SchnittTick(rt->memory().getRDRAM(), t); ts2WidescreenTick(rt->memory().getRDRAM()); ts2AnkerTick(rt->memory().getRDRAM(), t); ts2InputTick(t); const bool np = ts2netplay::aktiv();  if (!np) { if (!ts2MausAmPad() || t > g_ts2PadLeseTick.load(std::memory_order_relaxed) + 10u) { std::unique_lock<std::mutex> ml(g_ts2MausMx, std::try_to_lock); if (ml.owns_lock()) maus::tick(rt->memory().getRDRAM(), t); } maus::flug(rt->memory().getRDRAM(), t); ts2PadZoomTick(rt->memory().getRDRAM(), t); } harnessOnVBlank(rt); { static const bool vt = std::getenv("SOTC_TRACE_VIF") != nullptr; if (vt && t % 100u == 0u) { std::fprintf(stderr, "[VIF-Statistik] tick=%llu\n", (unsigned long long)t); sotc_vif_trace::dump(); } } sotcRamDumpCheck(rt->memory().getRDRAM(), t); ts2Probe(rt->memory().getRDRAM(), t); { uint16_t pt = 0; uint8_t ax[4]; bool f = false; if (g_skriptPadDa) f = (g_skriptPad & 0x0A00u) != 0; else f = ::ps2xGsBridgePad(pt, ax) && (pt & 0x0A00u) != 0; if (!np) ts2impact::tick(rt->memory().getRDRAM(), t, f); } ts2botmatch::tick(rt->memory().getRDRAM(), t); ts2feed::tick(rt->memory().getRDRAM(), t); ts2cheat::tick(rt->memory().getRDRAM(), t);
 }
 
 namespace
@@ -5133,7 +5468,8 @@ namespace
         if (const char *e = std::getenv("TS2_FOV60_IN"); e && *e) fov60::einbauen(runtime, e);
         if (const char *e = std::getenv("TS2_MAT60_IN"); e && *e) mat60::einbauen(runtime, e);
 
-        if (PS2_RAM_SIZE > 0x2000000u)
+        static const bool s_grossHeap = ts2GrossHeap();
+        if (s_grossHeap)
         {
             static PS2Runtime::RecompiledFunction s_heapInit = runtime.lookupFunction(0x00202E48u);
             if (s_heapInit)
@@ -5148,7 +5484,7 @@ namespace
         }
 
         {
-            static const int faktor = [] { const char *e = std::getenv("TS2_MM_FAKTOR"); const int f = e && *e ? std::atoi(e) : (PS2_RAM_SIZE > 0x2000000u ? 4 : 2); return std::clamp(f, 1, 8); }();
+            static const int faktor = [] { const char *e = std::getenv("TS2_MM_FAKTOR"); const int f = e && *e ? std::atoi(e) : (s_grossHeap ? 4 : 1); return std::clamp(f, 1, 8); }();
             static PS2Runtime::RecompiledFunction s_mmKosten = runtime.lookupFunction(0x004009E8u);
             if (s_mmKosten && faktor > 1)
                 runtime.registerFunction(0x004009E8u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
@@ -5168,7 +5504,7 @@ namespace
                     auto rw = [r](uint32_t a) { uint32_t v = 0; std::memcpy(&v, r + (a & PS2_RAM_MASK), 4); return v; };
                     const uint32_t s2 = GPR_U32(c, 4), gp = GPR_U32(c, 28);
                     const uint32_t v0 = s2 + 0xC, v1 = (rw(s2 + 0x10) << 2) + v0, s6 = rw(v1 + 0x20) & PS2_RAM_MASK;
-                    const uint32_t seite = rw(gp - 0x1B4C) - rw(v0);
+                    const uint32_t seite = rw(ts2G(0x1B4Cu)) - rw(v0);
                     static std::set<uint64_t> gesehen;
                     if (s6 && gesehen.insert((uint64_t(s6) << 32) | seite).second && gesehen.size() < 200)
                     {
@@ -5276,7 +5612,23 @@ namespace
                     static const bool nohalo = std::getenv("TS2_GLOW_NOHALO") != nullptr;
                     uint32_t halo = 0; if (nohalo) { std::memcpy(&halo, r + 0x0059ECB4u, 4); const uint32_t z = 0; std::memcpy(r + 0x0059ECB4u, &z, 4); }
                     if (!aus && ws) ps2xGlowPunkte(pts.data(), static_cast<uint32_t>(pts.size() / 2u));
+
+                    static const bool flareAn = [] { const char *e = std::getenv("TS2_FOV_FLARE"); return !(e && *e == '0'); }();
+                    int32_t hwAlt = 0, hhAlt = 0; bool fovSkal = false;
+                    {
+                        uint32_t cam = 0; std::memcpy(&cam, r + ts2G(0x2674u), 4); cam &= PS2_RAM_MASK; float fv = 60.f;
+                        if (cam >= 0x100000u && cam < PS2_RAM_SIZE - 0x400u) std::memcpy(&fv, r + cam + 0x324u, 4);
+                        if (flareAn && std::isfinite(fv) && fv > 60.5f && fv < 140.f)
+                        {
+                            const float kf = std::tan(30.f * 3.14159265f / 180.f) / std::tan(fv * 0.5f * 3.14159265f / 180.f);
+                            std::memcpy(&hwAlt, r + vp + 0x10, 4); std::memcpy(&hhAlt, r + vp + 0x1C, 4);
+                            const int32_t hw = static_cast<int32_t>(std::lround(hwAlt * kf)), hh = static_cast<int32_t>(std::lround(hhAlt * kf));
+                            std::memcpy(r + vp + 0x10, &hw, 4); std::memcpy(r + vp + 0x1C, &hh, 4); fovSkal = true;
+                            static int lgN = 0; if (lgN++ < 3) { int32_t si[12]; std::memcpy(si, r + vp, sizeof si); std::fprintf(stderr, "[fovflare] fov %.1f k %.3f screen info %d %d %d %d %d %d %d %d %d %d (half %d/%d -> %d/%d)\n", fv, kf, si[0], si[1], si[2], si[3], si[4], si[5], si[6], si[7], si[8], si[9], hwAlt, hhAlt, hw, hh); }
+                        }
+                    }
                     ++s_ts2ImGlow; s_glow(r, c, rt); --s_ts2ImGlow;
+                    if (fovSkal) { std::memcpy(r + vp + 0x10, &hwAlt, 4); std::memcpy(r + vp + 0x1C, &hhAlt, 4); }
                     if (nohalo) std::memcpy(r + 0x0059ECB4u, &halo, 4);
                     if (!keep) for (const auto &[e, x] : alt) std::memcpy(r + e + 0x10, &x, 4);
                 });
@@ -5318,6 +5670,16 @@ namespace
                     const uint64_t t = g_ps2xInputTick.load(std::memory_order_relaxed);
                     g_ps2xImLevelTick.store(t ? t : 1u, std::memory_order_relaxed);
                     s_level(r, c, rt);
+                });
+        }
+
+        {
+            static PS2Runtime::RecompiledFunction s_mini = runtime.lookupFunction(kTs2PalBuild ? 0x0032A490u : 0x00329E98u);
+            if (s_mini)
+                runtime.registerFunction(kTs2PalBuild ? 0x0032A490u : 0x00329E98u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
+                    const uint64_t t = g_ps2xInputTick.load(std::memory_order_relaxed);
+                    g_ps2xMinispielTick.store(t ? t : 1u, std::memory_order_relaxed);
+                    s_mini(r, c, rt);
                 });
         }
 
@@ -5413,6 +5775,29 @@ namespace
         }
 
         {
+            static PS2Runtime::RecompiledFunction s_blick = runtime.lookupFunction(0x003CD7D0u);
+            static const bool an = [] { const char *e = std::getenv("TS2_BLICK_HALTEN"); return !(e && *e == '0'); }();
+            if (s_blick && an)
+                runtime.registerFunction(0x003CD7D0u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
+                    s_blick(r, c, rt);
+                    if (!g_ts2NickHalten || g_ts2Geschuetz.load(std::memory_order_relaxed)) return;
+                    const uint64_t jetzt = g_ps2xInputTick.load(std::memory_order_relaxed);
+                    if (jetzt < g_ts2NickTick || jetzt - g_ts2NickTick > 4u) return;
+                    uint32_t pb = 0; std::memcpy(&pb, r + 0x0059DC0Cu, 4); pb &= PS2_RAM_MASK;
+                    if (pb < 0x100000u || pb >= (PS2_RAM_SIZE - 0x1000u)) return;
+                    float n = 0.f, g = 0.f; std::memcpy(&n, r + pb + 0x14Cu, 4); std::memcpy(&g, r + 0x0059DC1Cu, 4);
+                    if (!std::isfinite(n) || !(g > 1.f && g <= 90.f)) return;
+                    const float soll = std::clamp(g_ts2NickSoll, -g, g), d = n - soll;
+                    if (std::fabs(d) > 0.0005f && std::fabs(d) < 20.f)
+                    {
+                        std::memcpy(r + pb + 0x14Cu, &soll, 4); ++g_ts2NickGehalten;
+                        static const bool lg = std::getenv("TS2_BLICK_LOG") != nullptr;
+                        if (lg) std::fprintf(stderr, "[blick] t=%llu game pitch %.3f -> held %.3f\n", (unsigned long long)jetzt, n, soll);
+                    }
+                });
+        }
+
+        {
             static PS2Runtime::RecompiledFunction s_autoAim = runtime.lookupFunction(0x002BBBC8u);
             static const bool autoAimEnv = [] { const char *e = std::getenv("TS2_AUTOAIM"); return e && *e == '1'; }();
             if (s_autoAim && !autoAimEnv)
@@ -5439,7 +5824,7 @@ namespace
                     s_zone[z] = runtime.lookupFunction(kZone[z]);
                     if (!s_zone[z]) continue;
 #define TS2_ZONE_GUARD(IDX) [](uint8_t *r, R5900Context *c, PS2Runtime *rt) { \
-                            const uint32_t gp = GPR_U32(c, 28) & PS2_RAM_MASK; int32_t n = 0; uint32_t arr = 0; std::memcpy(&n, r + gp - 0x291Cu, 4); std::memcpy(&arr, r + gp - 0x2944u, 4); arr &= PS2_RAM_MASK; \
+                            const uint32_t gp = GPR_U32(c, 28) & PS2_RAM_MASK; int32_t n = 0; uint32_t arr = 0; std::memcpy(&n, r + ts2G(0x291Cu), 4); std::memcpy(&arr, r + ts2G(0x2944u), 4); arr &= PS2_RAM_MASK; \
                             { static int lz = 0; static const bool zl = std::getenv("TS2_ZONEN_LOG") != nullptr; if (zl && lz++ < 8) std::fprintf(stderr, "[zonen] test %08X gp %08X count %d array %06X ra=%08X\n", kZone[IDX], gp, n, arr, GPR_U32(c, 31)); } \
                             if (!zAn) { s_zone[IDX](r, c, rt); return; } \
                             if (n < 0 || n > 4096 || (n > 0 && (arr < 0x1000u || arr + static_cast<uint32_t>(n + 1) * 0xB0u > PS2_RAM_SIZE))) \
@@ -5464,7 +5849,7 @@ namespace
                 const uint32_t gp = GPR_U32(c, 28) & PS2_RAM_MASK, a0 = GPR_U32(c, 4) & PS2_RAM_MASK, a2 = GPR_U32(c, 6);
                 uint32_t a1 = GPR_U32(c, 5) & PS2_RAM_MASK;
                 auto f = [&](uint32_t ad) { float v; std::memcpy(&v, r + (ad & PS2_RAM_MASK), 4); return v; };
-                int32_t n = 0; uint32_t arr = 0; std::memcpy(&n, r + gp - 0x291Cu, 4); std::memcpy(&arr, r + gp - 0x2944u, 4);
+                int32_t n = 0; uint32_t arr = 0; std::memcpy(&n, r + ts2G(0x291Cu), 4); std::memcpy(&arr, r + ts2G(0x2944u), 4);
                 uint32_t treffer = 0;
                 if (n > 0 && n < 100000)
                 {
@@ -5505,6 +5890,104 @@ namespace
                         if (v >= 0 && v < 120) SET_GPR_U32(c, reg, static_cast<uint32_t>(v * 5 / 6));
                     }
                     s_sprintf(r, c, rt);
+                });
+        }
+
+        if (!std::getenv("TS2_BOGEN_GIF"))
+        {
+            static PS2Runtime::RecompiledFunction s_bogen = runtime.lookupFunction(0x00338B68u);
+            if (s_bogen)
+                runtime.registerFunction(0x00338B68u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
+                    static const int envProz = [] { const char *e = std::getenv("TS2_LEBENSBOGEN"); return e && *e ? std::clamp(std::atoi(e), 0, 100) : 100; }();
+                    static uint64_t naechste = 0; static int proz = 100;
+                    const uint64_t t = g_ps2xInputTick.load(std::memory_order_relaxed);
+                    if (t >= naechste || t + 120 < naechste) { proz = std::clamp(::ps2xGsBridgeOption(41, envProz), 0, 100); naechste = t + 30; }
+                    if (proz < 100 && GPR_U32(c, 31) == 0x003389C4u)
+                    {
+                        const uint32_t a1 = GPR_U32(c, 5), a2 = GPR_U32(c, 6);
+                        const uint32_t n1 = (a1 & 0xFFu) * static_cast<uint32_t>(proz) / 100u, n2 = (a2 & 0xFFu) * static_cast<uint32_t>(proz) / 100u;
+                        SET_GPR_U32(c, 5, (a1 & 0xFFFFFF00u) | n1); SET_GPR_U32(c, 6, (a2 & 0xFFFFFF00u) | n2);
+                        static int logN = std::getenv("TS2_BOGENLOG") ? 12 : 0;
+                        if (logN > 0) { --logN; std::fprintf(stderr, "[bogen] arc fade %08x/%08x -> %02x/%02x (%d %%)\n", a1, a2, n1, n2, proz); }
+                    }
+                    s_bogen(r, c, rt);
+                });
+        }
+
+        if (std::getenv("TS2_KIT_LOG") || std::getenv("TS2_KIT_TEST"))
+        {
+            static PS2Runtime::RecompiledFunction s_kit = runtime.lookupFunction(0x00240A60u);
+            if (s_kit)
+                runtime.registerFunction(0x00240A60u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
+                    s_kit(r, c, rt);
+                    const uint32_t k = GPR_U32(c, 2) & PS2_RAM_MASK;
+                    if (k < 0x100000u || k + 0x40u >= PS2_RAM_SIZE) return;
+                    uint32_t w[10]; std::memcpy(w, r + k, sizeof w);
+                    if (const char *e = std::getenv("TS2_KIT_TEST"); e && *e)
+                    {
+                        std::vector<uint32_t> neu; std::string t = e; size_t p0 = 0;
+                        while (p0 < t.size() && neu.size() < 8u) { neu.push_back(static_cast<uint32_t>(std::strtoul(t.c_str() + p0, nullptr, 10))); const size_t q = t.find(',', p0); if (q == std::string::npos) break; p0 = q + 1; }
+                        const uint32_t n = static_cast<uint32_t>(neu.size()); std::memcpy(r + k + 4, &n, 4);
+                        for (uint32_t i = 0; i < n; ++i) std::memcpy(r + k + 8 + 4 * i, &neu[i], 4);
+                    }
+                    static int logN = 0;
+                    if (logN++ < 12) std::fprintf(stderr, "[kit] list %06X: %u %u | %u %u %u %u %u %u %u %u%s\n", k, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], std::getenv("TS2_KIT_TEST") ? " (replaced)" : "");
+                });
+        }
+
+        if (const char *pf = std::getenv("TS2_PAIN_FARBE"))
+        {
+            static const uint32_t farbe = static_cast<uint32_t>(std::strtoul(pf, nullptr, 16));
+            static PS2Runtime::RecompiledFunction s_pain = runtime.lookupFunction(0x00331690u);
+            if (s_pain)
+                runtime.registerFunction(0x00331690u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) { SET_GPR_U32(c, 4, farbe); s_pain(r, c, rt); });
+        }
+
+        if (const char *e = std::getenv("TS2_TEXLOG"))
+        {
+            static const uint64_t ab = std::strtoull(e, nullptr, 10);
+            static PS2Runtime::RecompiledFunction s_tex = runtime.lookupFunction(0x00253FD8u);
+            if (s_tex)
+                runtime.registerFunction(0x00253FD8u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
+                    static std::mutex m; static std::set<uint64_t> vorher, danach;
+                    const uint64_t t = g_ps2xInputTick.load(std::memory_order_relaxed);
+                    const uint64_t k = (uint64_t(GPR_U32(c, 31)) << 20) ^ (GPR_U32(c, 4) & 0xFFFFFu);
+
+                    static const std::array<uint64_t, 4> fw = [] { std::array<uint64_t, 4> f{0, 0, 0, 0}; if (const char *q = std::getenv("TS2_TEXFENSTER")) std::sscanf(q, "%llu,%llu,%llu,%llu", (unsigned long long *)&f[0], (unsigned long long *)&f[1], (unsigned long long *)&f[2], (unsigned long long *)&f[3]); return f; }();
+                    static std::map<uint64_t, std::pair<uint32_t, uint32_t>> zahl; static bool fertig = false;
+                    if (fw[3])
+                    {
+                        std::lock_guard<std::mutex> l(m);
+                        if (t >= fw[0] && t < fw[1]) ++zahl[k].first; else if (t >= fw[2] && t < fw[3]) ++zahl[k].second;
+                        else if (t >= fw[3] && !fertig) { fertig = true;
+                            for (const auto &z : zahl) std::fprintf(stderr, "[texfenster] ra %08X id %llu: %u -> %u%s\n", uint32_t(z.first >> 20), (unsigned long long)(z.first & 0xFFFFFu), z.second.first, z.second.second, z.second.first == 0 && z.second.second ? "  ONLY AFTER" : ""); }
+                    }
+                    { std::lock_guard<std::mutex> l(m);
+                      if (t < ab) vorher.insert(k);
+                      else if (!vorher.count(k) && danach.insert(k).second && danach.size() < 200)
+                          std::fprintf(stderr, "[texlog] t=%llu new: ra %08X id %u\n", (unsigned long long)t, GPR_U32(c, 31), GPR_U32(c, 4)); }
+                    s_tex(r, c, rt);
+                });
+        }
+
+        if (std::getenv("TS2_CHALLOG"))
+        {
+            static PS2Runtime::RecompiledFunction s_chs = runtime.lookupFunction(0x003B5E80u);
+            if (s_chs)
+                runtime.registerFunction(0x003B5E80u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
+                    s_chs(r, c, rt);
+                    const uint32_t v = GPR_U32(c, 2) & PS2_RAM_MASK; static std::set<uint32_t> gesehen;
+                    if (v >= 0x100000u && v + 0x40u < PS2_RAM_SIZE && gesehen.insert(v).second && gesehen.size() < 40)
+                    {
+                        uint32_t e = 0, n = 0; std::memcpy(&e, r + v + 0x1C, 4); std::memcpy(&n, r + v + 0x20, 4); e &= PS2_RAM_MASK;
+                        std::fprintf(stderr, "[chal] setup %06X entries %u at %06X:", v, n, e);
+                        for (uint32_t k = 0; k < n && k < 12u && e + k * 0x14u + 0x14u < PS2_RAM_SIZE; ++k)
+                        {
+                            uint32_t w[5]; std::memcpy(w, r + e + k * 0x14u, 20);
+                            std::fprintf(stderr, " [%08X %d %d %d %d]", w[0], (int)w[1], (int)w[2], (int)w[3], (int)w[4]);
+                        }
+                        std::fprintf(stderr, "\n");
+                    }
                 });
         }
 
@@ -5564,11 +6047,11 @@ namespace
             static PS2Runtime::RecompiledFunction s_starts = runtime.lookupFunction(0x00241E60u);
             if (s_starts)
                 runtime.registerFunction(0x00241E60u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
-                    uint32_t lv = 0, mode = 0, anz = 0; std::memcpy(&lv, r + 0x004A9030u + 0x48u, 4); std::memcpy(&mode, r + 0x004A9030u + 0x4Cu, 4);
+                    uint32_t lv = 0, mode = 0, anz = 0; std::memcpy(&lv, r + ts2A(0x004A9030u) + 0x48u, 4); std::memcpy(&mode, r + ts2A(0x004A9030u) + 0x4Cu, 4);
                     std::memcpy(&anz, r + ts2G(0x2ABCu), 4);
                     if (lv == 100u)
                     {
-                        uint32_t sp = 0, sn = 0; std::memcpy(&sp, r + 0x00540FF0u + 0x14u, 4); std::memcpy(&sn, r + 0x00540FF0u + 0x18u, 4); sp &= PS2_RAM_MASK;
+                        uint32_t sp = 0, sn = 0; std::memcpy(&sp, r + ts2A(0x00540FF0u) + 0x14u, 4); std::memcpy(&sn, r + ts2A(0x00540FF0u) + 0x18u, 4); sp &= PS2_RAM_MASK;
                         std::fprintf(stderr, "[koop] MapMaker starts: %u at %08X (mode %u, players %u)\n", sn, sp, mode, anz);
                         for (uint32_t k = 0; k < sn && k < 8u && sp >= 0x10000u; ++k)
                         { uint32_t e[8]; std::memcpy(e, r + sp + k * 0x20u, 32); std::fprintf(stderr, "[koop]  start %u: %08X %08X %08X %08X %08X %08X %08X %08X\n", k, e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7]); }
@@ -5579,11 +6062,44 @@ namespace
                             std::memmove(r + 0xB000u, r + sp, sn * 0x20u);
                             uint32_t neuN = sn;
                             for (uint32_t extra = 1; extra < anz; ++extra) for (uint32_t k = 0; k < sn; ++k) { std::memcpy(r + 0xB000u + neuN * 0x20u, r + sp + k * 0x20u, 0x20u); ++neuN; }
-                            const uint32_t np = 0xB000u; std::memcpy(r + 0x00540FF0u + 0x14u, &np, 4); std::memcpy(r + 0x00540FF0u + 0x18u, &neuN, 4);
+                            const uint32_t np = 0xB000u; std::memcpy(r + ts2A(0x00540FF0u) + 0x14u, &np, 4); std::memcpy(r + ts2A(0x00540FF0u) + 0x18u, &neuN, 4);
                             std::fprintf(stderr, "[koop] MapMaker starts doubled: %u -> %u\n", sn, neuN);
                         }
                     }
                     s_starts(r, c, rt);
+                });
+        }
+        ts2rufz::alle(runtime);
+
+        if (const char *e = std::getenv("TS2_START_PAD"); e && *e)
+        {
+
+            static PS2Runtime::RecompiledFunction s_padHol = runtime.lookupFunction(kTs2PalBuild ? 0x273E58u : 0x00273838u);
+            static const int32_t s_startPad = (int32_t)std::strtol(e, nullptr, 0);
+            if (s_padHol)
+                runtime.registerFunction(kTs2PalBuild ? 0x273E58u : 0x00273838u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
+                    uint32_t feld = 0; std::memcpy(&feld, r + 0x0059DC0Cu, 4); feld &= PS2_RAM_MASK;
+                    if (GPR_U32(c, 31) == (kTs2PalBuild ? 0x2B95ACu : 0x002B8F14u) && (GPR_U32(c, 16) & PS2_RAM_MASK) == feld)
+                    {
+                        std::fprintf(stderr, "[start] player 1 start pad %d -> %d (TS2_START_PAD)\n", (int)GPR_U32(c, 4), s_startPad);
+                        SET_GPR_U32(c, 4, (uint32_t)s_startPad);
+                        s_padHol(r, c, rt);
+
+                        if (const char *o = std::getenv("TS2_START_OFS"); o && *o)
+                        {
+                            const uint32_t pad = GPR_U32(c, 2) & PS2_RAM_MASK; float d[4] = {0, 0, 0, 0}; bool dreh = false;
+                            { char *q = const_cast<char *>(o); for (int k = 0; k < 4 && *q; ++k) { d[k] = std::strtof(q, &q); if (k == 3) dreh = true; if (*q == ':') ++q; else break; } }
+                            if (pad >= 0x100000u && pad + 0x20u < PS2_RAM_SIZE)
+                            {
+                                std::memcpy(r + 0xBC00u, r + pad, 0x20u); float f[4]; std::memcpy(f, r + 0xBC00u + 0xCu, 16);
+                                f[0] += d[0]; f[1] += d[1]; f[2] += d[2]; if (dreh) f[3] = d[3]; std::memcpy(r + 0xBC00u + 0xCu, f, 16);
+                                SET_GPR_U32(c, 2, 0xBC00u);
+                                std::fprintf(stderr, "[start] pad moved to %.2f %.2f %.2f facing %.2f (TS2_START_OFS)\n", f[0], f[1], f[2], f[3]);
+                            }
+                        }
+                        return;
+                    }
+                    s_padHol(r, c, rt);
                 });
         }
 
@@ -5594,7 +6110,7 @@ namespace
                 runtime.registerFunction(0x002B9D20u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
                     static const bool an = [] { const char *e = std::getenv("TS2_KOOP_START"); return e && *e == '1'; }();
                     uint32_t lv = 0, mode = 0, anz = 0, feld = 0;
-                    std::memcpy(&lv, r + 0x004A9030u + 0x48u, 4); std::memcpy(&mode, r + 0x004A9030u + 0x4Cu, 4);
+                    std::memcpy(&lv, r + ts2A(0x004A9030u) + 0x48u, 4); std::memcpy(&mode, r + ts2A(0x004A9030u) + 0x4Cu, 4);
                     std::memcpy(&anz, r + ts2G(0x2ABCu), 4); std::memcpy(&feld, r + 0x0059DC0Cu, 4); feld &= PS2_RAM_MASK;
                     const uint32_t info = GPR_U32(c, 4) & PS2_RAM_MASK;
                     {
@@ -5612,6 +6128,12 @@ namespace
                             erst[0] += 1.0f * (float)k; std::memcpy(r + info + 0xF0u, erst, 24);
                             std::fprintf(stderr, "[koop] player %u gets player 1's start (%.1f %.1f %.1f)\n", k + 1, erst[0], erst[1], erst[2]);
                         }
+                    }
+
+                    if (const char *sp = std::getenv("TS2_START_POS"); sp && *sp && info == feld && info >= 0x100000u && info + 0x110u < PS2_RAM_SIZE)
+                    {
+                        float pz[3]; if (std::sscanf(sp, "%f:%f:%f", &pz[0], &pz[1], &pz[2]) == 3) { std::memcpy(r + info + 0xF0u, pz, 12);
+                            std::fprintf(stderr, "[start] player 1 put in at %.2f %.2f %.2f (TS2_START_POS)\n", pz[0], pz[1], pz[2]); }
                     }
                     s_spawnSpieler(r, c, rt);
                 });
@@ -5727,6 +6249,13 @@ namespace
                     s_knochen(r, c, rt);
                 });
         }
+
+        if (ts2MausAmPad())
+            g_ps2xPadLeseHaken.store([](uint8_t *r) {
+                if (ts2netplay::aktiv()) return;
+                const uint64_t t = g_ps2xInputTick.load(std::memory_order_relaxed);
+                std::lock_guard<std::mutex> ml(g_ts2MausMx); maus::tick(r, t); g_ts2PadLeseTick.store(t, std::memory_order_relaxed);
+            });
 
         {
             static PS2Runtime::RecompiledFunction s_menuAnim = runtime.lookupFunction(0x0024FFF8u);
@@ -5886,7 +6415,8 @@ namespace
             }
         }).detach();
 
-        if (const char *ed = std::getenv("PS2XGS_EDITION"); ed && std::string(ed) == "onlineplus")
+        static const bool s_plus = [] { const char *ed = std::getenv("PS2XGS_EDITION"); return ed && std::string(ed) == "onlineplus"; }();
+        if (const char *on = std::getenv("PS2XGS_ONLINE"); s_plus || (on && *on == '1'))
         {
             static PS2Runtime::RecompiledFunction s_origMenu = runtime.lookupFunction(0x003F35F0u);
             static PS2Runtime::RecompiledFunction s_origLayout = runtime.lookupFunction(0x00253498u);
@@ -5951,7 +6481,7 @@ namespace
                 while (z.size() < static_cast<size_t>(kBrowserServer)) z.push_back(" ");
                 z.push_back("Refresh"); z.push_back("Back");
                 return z; };
-            constexpr uint32_t kText = 0x000F0000u, kHandler = 0x003F392Cu;
+            constexpr uint32_t kText = 0x000F0000u, kHandler = 0x003F392Cu, kKoopHandler = 0x003E6D4Cu;
             if (s_origMenu && s_origLayout && s_neuItem && s_breite)
             {
                 runtime.registerFunction(0x003F35F0u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) { s_baue = true; s_origMenu(r, c, rt); s_baue = false; });
@@ -6014,6 +6544,7 @@ namespace
                         const int anzahl = browser ? kBrowserN : kLobbyN;
                         for (int i = 0; i < anzahl; ++i)
                         {
+                            if (!browser && i == 4 && !s_plus) continue;
                             uint32_t it = i < 3 ? s_lobbyItems[static_cast<size_t>(i)] : rufe(s_neuItem, 0x0024C8E0u, menu, 0x23u, 0x100u) & PS2_RAM_MASK;
                             if (!it || it >= (PS2_RAM_SIZE - 0x1000u)) continue;
                             { const unsigned k = g_menuItemN.fetch_add(1); g_menuItemRing[k % 256u] = it; }
@@ -6049,8 +6580,9 @@ namespace
                     if (s_baue.exchange(false))
                     {
                         const uint32_t menu = GPR_U32(c, 4);
-                        static const char txt[] = "Online+";
-                        std::memcpy(r + kText, txt, sizeof txt);
+
+                        static const char txt[] = "Multiplayer", txt2[] = "Co-op Story";
+                        std::memcpy(r + kText, txt, sizeof txt); std::memcpy(r + kText + 0x20u, txt2, sizeof txt2);
                         const R5900Context save = *c;
                         auto rufe = [&](PS2Runtime::RecompiledFunction f, uint32_t adr, uint32_t a0, uint32_t a1, uint32_t a2) -> uint32_t {
                             SET_GPR_U32(c, 4, a0); SET_GPR_U32(c, 5, a1); SET_GPR_U32(c, 6, a2); SET_GPR_U32(c, 31, 0x003F3854u);
@@ -6063,6 +6595,13 @@ namespace
                             w32(item + 0x20, kText); w32(item + 0x1C, 0x15u); w32(item + 0x24, 3u);
                             const uint32_t w = rufe(s_breite, 0x002533F8u, item, 0u, 0u);
                             w32(item + 0x34, w); w32(item + 0x38, 5u); w32(item + 0x30, kHandler);
+                            const uint32_t item2 = rufe(s_neuItem, 0x0024C8E0u, menu, 0x23u, 0x100u) & PS2_RAM_MASK;
+                            if (item2 && item2 < (PS2_RAM_SIZE - 0x1000u))
+                            {
+                                w32(item2 + 0x20, kText + 0x20u); w32(item2 + 0x1C, 0x15u); w32(item2 + 0x24, 3u);
+                                const uint32_t w2 = rufe(s_breite, 0x002533F8u, item2, 0u, 0u);
+                                w32(item2 + 0x34, w2); w32(item2 + 0x38, 5u); w32(item2 + 0x30, kKoopHandler);
+                            }
 
                             uint32_t hoehe; std::memcpy(&hoehe, r + ((menu + 0x14) & (PS2_RAM_SIZE - 4u)), 4);
                             w32(menu + 0x20, hoehe); w32(menu + 0x28, hoehe);
@@ -6125,9 +6664,9 @@ namespace
                         static PS2Runtime::RecompiledFunction s_sch = runtime.lookupFunction(0x00343C48u);
                         runtime.registerFunction(0x00343C48u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
                             static std::set<std::string> gesehen; char k[160];
-                            const uint32_t gp = GPR_U32(c, 28) & PS2_RAM_MASK; uint32_t cur = 0; std::memcpy(&cur, r + ((gp - 11896u) & (PS2_RAM_SIZE - 4u)), 4);
+                            const uint32_t gp = GPR_U32(c, 28) & PS2_RAM_MASK; uint32_t cur = 0; std::memcpy(&cur, r + ((ts2G(11896u)) & (PS2_RAM_SIZE - 4u)), 4);
                             std::snprintf(k, sizeof k, "ra %06x rect %d %d %d %d curvp %06x", GPR_U32(c, 31), static_cast<int32_t>(GPR_U32(c, 4)), static_cast<int32_t>(GPR_U32(c, 5)), static_cast<int32_t>(GPR_U32(c, 6)), static_cast<int32_t>(GPR_U32(c, 7)), cur & PS2_RAM_MASK);
-                            uint32_t nsp = 0; std::memcpy(&nsp, r + ((gp - 10940u) & (PS2_RAM_SIZE - 4u)), 4);
+                            uint32_t nsp = 0; std::memcpy(&nsp, r + ((ts2G(10940u)) & (PS2_RAM_SIZE - 4u)), 4);
                             const uint32_t sra = GPR_U32(c, 31);
                             if (nsp >= 3u && nsp <= 4u && sra != 0x00280764u && (sra & 0xFFF000u) != 0x00252000u && gesehen.size() < 400 && gesehen.insert(k).second) std::fprintf(stderr, "[schere] %s tick %u\n", k, static_cast<unsigned>(g_ps2xInputTick.load(std::memory_order_relaxed)));
                             c->pc = 0x00343C48u; s_sch(r, c, rt);
@@ -6161,13 +6700,13 @@ namespace
                             static const bool an = [] { const char *e = std::getenv("TS2_KOOP_ORDER"); return e && *e == '1'; }();
                             const uint32_t gp = GPR_U32(c, 28) & PS2_RAM_MASK; const uint32_t ra = GPR_U32(c, 31);
                             auto q = [&](uint32_t a) { uint32_t v; std::memcpy(&v, r + (a & (PS2_RAM_SIZE - 4u)), 4); return v; };
-                            const uint32_t anz = q(gp - 10940u);
+                            const uint32_t anz = q(ts2G(10940u));
                             const int ich = ts2netplay::ich();
-                            { static std::set<uint64_t> gs; const uint64_t key = (uint64_t(ra) << 32) | (q(gp - 0x2674u) & PS2_RAM_MASK);
-                              if (an && gs.size() < 16 && ts2netplay::aktiv() && anz >= 3u && gs.insert(key).second) std::fprintf(stderr, "[koop] view draw ra %06x cam %06x anz %u ich %d tick %u\n", ra, q(gp - 0x2674u) & PS2_RAM_MASK, anz, ich, static_cast<unsigned>(g_ps2xInputTick.load(std::memory_order_relaxed))); }
+                            { static std::set<uint64_t> gs; const uint64_t key = (uint64_t(ra) << 32) | (q(ts2G(0x2674u)) & PS2_RAM_MASK);
+                              if (an && gs.size() < 16 && ts2netplay::aktiv() && anz >= 3u && gs.insert(key).second) std::fprintf(stderr, "[koop] view draw ra %06x cam %06x anz %u ich %d tick %u\n", ra, q(ts2G(0x2674u)) & PS2_RAM_MASK, anz, ich, static_cast<unsigned>(g_ps2xInputTick.load(std::memory_order_relaxed))); }
                             if (!an || !ts2netplay::aktiv() || anz < 3u || anz > 4u || ich < 0 || ich >= int(anz) - 1 || ra != 0x00200808u)
                             { c->pc = 0x002B61B0u; s_kamZeichnen(r, c, rt); return; }
-                            const uint32_t pl = q(gp - 9700u) & PS2_RAM_MASK; const uint32_t cam = q(gp - 0x2674u);
+                            const uint32_t pl = q(ts2G(9700u)) & PS2_RAM_MASK; const uint32_t cam = q(ts2G(0x2674u));
                             const uint32_t eigen = pl ? q(pl + uint32_t(ich) * 3424u + 8u) : 0u, letzte = pl ? q(pl + (anz - 1u) * 3424u + 8u) : 0u;
                             if (!eigen || !letzte) { c->pc = 0x002B61B0u; s_kamZeichnen(r, c, rt); return; }
                             if (cam == eigen) return;
@@ -6177,12 +6716,12 @@ namespace
                             {
                                 const R5900Context nach = *c; *c = save;
 
-                                const uint32_t infoAlt = q(gp - 0x25E0u), infoEigen = pl + uint32_t(ich) * 3424u;
-                                std::memcpy(r + ((gp - 0x2674u) & (PS2_RAM_SIZE - 4u)), &eigen, 4);
-                                std::memcpy(r + ((gp - 0x25E0u) & (PS2_RAM_SIZE - 4u)), &infoEigen, 4);
+                                const uint32_t infoAlt = q(ts2G(0x25E0u)), infoEigen = pl + uint32_t(ich) * 3424u;
+                                std::memcpy(r + ((ts2G(0x2674u)) & (PS2_RAM_SIZE - 4u)), &eigen, 4);
+                                std::memcpy(r + ((ts2G(0x25E0u)) & (PS2_RAM_SIZE - 4u)), &infoEigen, 4);
                                 c->pc = 0x002B61B0u; s_kamZeichnen(r, c, rt);
-                                std::memcpy(r + ((gp - 0x2674u) & (PS2_RAM_SIZE - 4u)), &letzte, 4);
-                                std::memcpy(r + ((gp - 0x25E0u) & (PS2_RAM_SIZE - 4u)), &infoAlt, 4);
+                                std::memcpy(r + ((ts2G(0x2674u)) & (PS2_RAM_SIZE - 4u)), &letzte, 4);
+                                std::memcpy(r + ((ts2G(0x25E0u)) & (PS2_RAM_SIZE - 4u)), &infoAlt, 4);
                                 *c = nach;
                                 static int n = 0; if (n++ < 2) std::fprintf(stderr, "[koop] own camera drawn last (player %d of %u)\n", ich + 1, anz);
                             }
@@ -6205,10 +6744,10 @@ namespace
                         if (kamera && kooplog)
                         {
                             auto q = [&](uint32_t a) { uint32_t v; std::memcpy(&v, r + (a & (PS2_RAM_SIZE - 4u)), 4); return v; };
-                            const uint32_t gp = GPR_U32(c, 28) & PS2_RAM_MASK; const uint32_t anzSp = q(gp - 10940u);
+                            const uint32_t gp = GPR_U32(c, 28) & PS2_RAM_MASK; const uint32_t anzSp = q(ts2G(10940u));
                             {
-                                static std::set<uint64_t> gs; const uint64_t key = (uint64_t(ra) << 40) ^ (uint64_t(GPR_U32(c, 4) & PS2_RAM_MASK) << 8) ^ anzSp; if (gs.size() < 40 && gs.insert(key).second) { const uint32_t pl = q(gp - 9700u) & PS2_RAM_MASK;
-                                    std::fprintf(stderr, "[koop] cam set-up ra %06x vp %06x count %u (gp-0x2ABC %u) cams", ra, GPR_U32(c, 4) & PS2_RAM_MASK, anzSp, q(gp - 0x2ABCu));
+                                static std::set<uint64_t> gs; const uint64_t key = (uint64_t(ra) << 40) ^ (uint64_t(GPR_U32(c, 4) & PS2_RAM_MASK) << 8) ^ anzSp; if (gs.size() < 40 && gs.insert(key).second) { const uint32_t pl = q(ts2G(9700u)) & PS2_RAM_MASK;
+                                    std::fprintf(stderr, "[koop] cam set-up ra %06x vp %06x count %u (gp-0x2ABC %u) cams", ra, GPR_U32(c, 4) & PS2_RAM_MASK, anzSp, q(ts2G(0x2ABCu)));
                                     for (uint32_t k = 0; pl && k < 4u; ++k) std::fprintf(stderr, " %06x", (q(pl + k * 3424u + 8u) & PS2_RAM_MASK) + 548u);
                                     std::fprintf(stderr, "\n"); }
                             }
@@ -6221,12 +6760,12 @@ namespace
                         {
                             auto q = [&](uint32_t a) { uint32_t v; std::memcpy(&v, r + (a & (PS2_RAM_SIZE - 4u)), 4); return v; };
                             const uint32_t gp = GPR_U32(c, 28) & PS2_RAM_MASK;
-                            const uint32_t fx0 = q(gp - 11936u), fy0 = q(gp - 11916u), fx1 = q(gp - 11932u), fy1 = q(gp - 11912u);
+                            const uint32_t fx0 = q(ts2G(11936u)), fy0 = q(ts2G(11916u)), fx1 = q(ts2G(11932u)), fy1 = q(ts2G(11912u));
                             const bool erst = !endeGetauscht;
                             if (!endeGetauscht)
                             {
                                 endeGetauscht = true;
-                                const uint32_t pl = q(gp - 9700u) & PS2_RAM_MASK; const uint32_t anz = std::clamp<uint32_t>(q(gp - 10940u), 2u, 4u);
+                                const uint32_t pl = q(ts2G(9700u)) & PS2_RAM_MASK; const uint32_t anz = std::clamp<uint32_t>(q(ts2G(10940u)), 2u, 4u);
                                 uint32_t ziele[8] = {}; for (uint32_t k = 0; k < anz; ++k) { ziele[2 * k] = pl ? (q(pl + k * 3424u + 8u) & PS2_RAM_MASK) + 548u : 0u; ziele[2 * k + 1] = ts2A(0x004AF12Cu + k * 0x7C0u); }
                                 for (uint32_t k = 0; k < 2u * anz; ++k)
                                 {
@@ -6250,17 +6789,17 @@ namespace
                         {
                             auto q = [&](uint32_t a) { uint32_t v; std::memcpy(&v, r + (a & (PS2_RAM_SIZE - 4u)), 4); return v; };
                             const uint32_t gp = GPR_U32(c, 28) & PS2_RAM_MASK;
-                            const uint32_t anzSp = q(gp - 10940u);
+                            const uint32_t anzSp = q(ts2G(10940u));
                             if (anzSp >= 2u && anzSp <= 4u)
                             {
 
-                                const uint32_t pl = q(gp - 9700u) & PS2_RAM_MASK, a0 = GPR_U32(c, 4) & PS2_RAM_MASK;
+                                const uint32_t pl = q(ts2G(9700u)) & PS2_RAM_MASK, a0 = GPR_U32(c, 4) & PS2_RAM_MASK;
                                 int wer = -1; for (uint32_t k = 0; pl && a0 && k < anzSp; ++k) if (a0 == (q(pl + k * 3424u + 8u) & PS2_RAM_MASK) + 548u) { wer = int(k); break; }
                                 if (wer >= 0)
                                 {
                                     ts2koopbild::vp[wer].store(a0);
                                     { if (wer != ts2netplay::ich()) g_ps2xKoopVersteckTick.store(g_ps2xInputTick.load(std::memory_order_relaxed)); }
-                                    const uint32_t x0 = q(gp - 11936u), y0 = q(gp - 11916u), x1 = q(gp - 11932u), y1 = q(gp - 11912u);
+                                    const uint32_t x0 = q(ts2G(11936u)), y0 = q(ts2G(11916u)), x1 = q(ts2G(11932u)), y1 = q(ts2G(11912u));
                                     if (wer == ts2netplay::ich()) { SET_GPR_U32(c, 5, x0); SET_GPR_U32(c, 6, y0); SET_GPR_U32(c, 7, x1); SET_GPR_U32(c, 8, y1); }
                                     else
                                     {
@@ -6274,9 +6813,254 @@ namespace
                                     }
                                     static int n = 0; if (n < 12) { ++n; std::fprintf(stderr, "[koop] viewport player %d -> %s (struct %06x)\n", wer + 1, wer == ts2netplay::ich() ? "full screen" : "hidden", a0); }
                                 }
+                                else if (anzSp == 3u && ra == 0x002B8BC4u)
+                                {
+
+                                    const int32_t bx = int32_t(GPR_U32(c, 7)) - int32_t(GPR_U32(c, 5)), by = int32_t(GPR_U32(c, 8)) - int32_t(GPR_U32(c, 6));
+                                    SET_GPR_U32(c, 5, 511u); SET_GPR_U32(c, 6, 447u); SET_GPR_U32(c, 7, uint32_t(511 + bx)); SET_GPR_U32(c, 8, uint32_t(447 + by));
+                                    std::fprintf(stderr, "[koop] empty 4th quarter (struct %06x) -> hidden\n", a0);
+                                }
                             }
                         }
                         c->pc = 0x002143D0u; s_vpOrig(r, c, rt);
+                    });
+
+                    static PS2Runtime::RecompiledFunction s_prolog = runtime.lookupFunction(0x003D9548u);
+
+                    ts2direkt::lauf = [](uint8_t *r, R5900Context *c, PS2Runtime *rt) -> bool {
+                        uint32_t goTail = 0, goA0 = 0, goA1 = 0;
+                        {
+
+                            static int s_koop = [] { const char *e = std::getenv("TS2_KOOP_BOOT"); return e && *e ? 1 : 0; }();
+                            if (s_koop == 1 && ts2fig::screen.load() == 0x00555468u) { s_koop = 2; ts2direkt::auftrag.store(4); }
+                        }
+                        const int auf = ts2direkt::auftrag.load();
+                        if (auf != 0 || ts2direkt::laeuft.load())
+                        {
+                            auto q = [&](uint32_t a) { uint32_t v; std::memcpy(&v, r + (a & (PS2_RAM_SIZE - 4u)), 4); return v; };
+                            auto w = [&](uint32_t a, uint32_t v) { std::memcpy(r + (a & (PS2_RAM_SIZE - 4u)), &v, 4); };
+                            auto ruf = [&](uint32_t adr, uint32_t a0 = 0, uint32_t a1 = 0) -> uint32_t {
+                                PS2Runtime::RecompiledFunction f = rt->lookupFunction(adr); if (!f) { std::fprintf(stderr, "[direkt] no function at %08x\n", adr); return 0xFFFFFFFFu; }
+                                const R5900Context save = *c; SET_GPR_U32(c, 4, a0); SET_GPR_U32(c, 5, a1); SET_GPR_U32(c, 31, 0x00252318u); c->pc = adr; f(r, c, rt);
+                                if (c->pc != 0x00252318u) std::fprintf(stderr, "[direkt] %08x did not run to its end (pc %08x)\n", adr, c->pc);
+                                const uint32_t v = GPR_U32(c, 2); *c = save; return v; };
+                            const uint32_t gp = GPR_U32(c, 28) & PS2_RAM_MASK; const uint32_t fe = 0x01FB4ED0u;
+                            const uint64_t tick = g_ps2xInputTick.load(std::memory_order_relaxed);
+                            const uint32_t bild = ts2fig::screen.load();
+                            auto abbruch = [&](int grund, const char *was) {
+                                std::fprintf(stderr, "[direkt] abort (%s), screen %06x net %u\n", was, bild, q(0x01FB4EDCu));
+                                if (bild == 0x005554E0u || bild == 0x005554C8u || bild == 0x00555528u || bild == 0x00555570u) ruf(0x00370010u);
+                                ts2direkt::fehler.store(grund); ts2direkt::phase.store(0); ts2direkt::laeuft.store(false); ts2direkt::auftrag.store(0);
+                                ts2botmatch::g_dxZiel.clear(); ts2fig::ladeAb.store(0);
+                                ts2lobby::befehlExtern("direktfehler");
+                                ruf(0x003D5A98u, 0x000F1080u); };
+                            if (auf == 9) abbruch(2, "lobby");
+                            else if (auf == 4)
+                            {
+
+                                int lv = 0, sw = 1, n = 2; { const char *e = std::getenv("TS2_KOOP_BOOT"); if (e) std::sscanf(e, "%d:%d:%d", &lv, &sw, &n); }
+                                n = std::clamp(n, 1, 4);
+                                std::string namen = std::getenv("TS2_KOOP_NAMEN") ? std::getenv("TS2_KOOP_NAMEN") : "";
+                                ts2direkt::auftrag.store(0); ts2direkt::laeuft.store(true); ts2direkt::seit = tick; ts2direkt::gast = false; ts2direkt::kette.clear();
+                                for (int pl = 0; pl < n; ++pl)
+                                {
+                                    std::string nm; { size_t a0 = 0; for (int k = 0; k < pl && a0 != std::string::npos; ++k) { a0 = namen.find(',', a0); if (a0 != std::string::npos) ++a0; }
+                                                      if (a0 != std::string::npos && a0 < namen.size()) nm = namen.substr(a0, namen.find(',', a0) == std::string::npos ? std::string::npos : namen.find(',', a0) - a0); }
+                                    if (nm.empty()) nm = "PLAYER " + std::to_string(pl + 1);
+                                    if (nm.size() > 15) nm.resize(15);
+                                    const uint32_t na = 0x000F0E00u + uint32_t(pl) * 0x20u; std::memcpy(r + na, nm.c_str(), nm.size() + 1);
+                                    const uint32_t idx = ruf(0x00237998u, na);
+                                    ruf(0x00238770u, uint32_t(pl), idx);
+                                    std::fprintf(stderr, "[direkt] co-op: player %d profile '%s' -> %d\n", pl + 1, nm.c_str(), int(idx));
+                                }
+                                w(ts2G(10940u), uint32_t(n)); w(ts2G(0x1BB4u), uint32_t(n));
+                                ts2direkt::phase.store(30); goTail = 0x003D5A98u; goA0 = 0x00555420u;
+                            }
+                            else if (ts2direkt::phase.load() == 30 && bild == 0x00555420u && q(q(ts2G(10820u)) + 768u) == 0u && !goTail)
+                            {
+
+                                int lv = 0, sw = 1, n = 2; { const char *e = std::getenv("TS2_KOOP_BOOT"); if (e) std::sscanf(e, "%d:%d:%d", &lv, &sw, &n); }
+                                const uint32_t fe = 0x01FB4ED0u;
+                                w(fe + 12u, 4u); w(fe + 16u, uint32_t(std::clamp(lv, 0, 9))); w(fe + 20u, uint32_t(std::clamp(sw, 0, 2))); w(fe + 112u, 0u);
+                                r[(fe + 100u) & PS2_RAM_MASK] = 0; r[(fe + 101u) & PS2_RAM_MASK] = 0; w(fe + 80u, 6u); w(ts2G(0x29D4u), 0u);
+
+                                ts2direkt::phase.store(31); goTail = 0x003D5A98u; goA0 = 0x00554288u;
+                                std::fprintf(stderr, "[direkt] co-op: story level %d, difficulty %d -> loading\n", lv, sw);
+                            }
+                            else if (auf == 1 || auf == 2)
+                            {
+                                std::string modus; int karte, figur; { std::lock_guard<std::mutex> l(ts2direkt::m); modus = ts2direkt::modusName; karte = ts2direkt::karte; figur = ts2direkt::figur; }
+                                ts2direkt::auftrag.store(0); ts2direkt::laeuft.store(true); ts2direkt::seit = tick; ts2direkt::fehler.store(0); ts2direkt::gast = auf == 2; ts2direkt::gastBeigetreten = false; ts2direkt::kette.clear();
+                                ruf(0x003FB670u, 1);
+                                if (auf == 1)
+                                {
+
+                                    int mw = -1; const uint32_t tab = q(0x0059D018u) & PS2_RAM_MASK;
+                                    for (int k = 0; k < 19 && tab && mw < 0; ++k)
+                                    {
+                                        const uint32_t t = q(ts2A(0x004A8768u) + uint32_t(k) * 0x1Cu + 0x14u);
+                                        for (uint32_t id : {t & 0xFFFFu, t >> 16})
+                                        {
+                                            if (!id || id >= 0x900u) continue; const uint32_t sp = q(tab + id * 4u) & PS2_RAM_MASK; if (!sp || sp >= PS2_RAM_SIZE - 0x40u) continue;
+                                            const char *z = reinterpret_cast<const char *>(r + sp);
+                                            { auto norm = [](const char *x, size_t mx) { std::string o; for (size_t i = 0; i < mx && x[i]; ++i) if (std::isalnum(static_cast<unsigned char>(x[i]))) o += char(std::tolower(static_cast<unsigned char>(x[i]))); return o; };
+                                              if (norm(z, 40) == norm(modus.c_str(), modus.size())) { mw = k; break; } }
+                                        }
+                                    }
+                                    if (mw < 0) { abbruch(3, "mode unknown"); }
+                                    else
+                                    {
+                                        w(ts2G(0x1CB4u), 1u);
+                                        w(fe + 0x2Cu, uint32_t(mw)); w(fe + 0x30u, q(ts2A(0x004A8768u) + uint32_t(mw) * 0x1Cu));
+                                        w(fe + 0x18u, uint32_t(karte)); w(fe + 0x1Cu, q(ts2A(0x004A8B04u) + uint32_t(karte) * 0x30u));
+
+                                        const uint32_t S = ruf(0x002376C8u) & PS2_RAM_MASK, M = S + 0x24u + q(fe + 0x30u) * 0x14u;
+                                        static const int32_t kOff[18] = {0x0, 0x4, 0x8, -0x100, 0x20, -0x104, -0x108, -0x10C, 0x18, 0x1C, -0x110, 0xC, 0x10, 0x14, -1, 0x4B4, 0x4B8, 0x4BC};
+                                        int n = 0;
+                                        for (int id = 0; id < 18 && S; ++id)
+                                        {
+                                            const int v = ts2lobby::optWert(id); if (v < 0 || kOff[id] == -1) continue;
+                                            const uint32_t ad = kOff[id] <= -0x100 ? M + uint32_t(-kOff[id] - 0x100) : S + uint32_t(kOff[id]);
+                                            w(ad, uint32_t(v)); ++n;
+                                        }
+                                        std::fprintf(stderr, "[direkt] host: mode %s = %d, map %d (level %u), %d options, character %d\n", modus.c_str(), mw, karte, q(fe + 0x1Cu), n, figur);
+
+                                        { const uint32_t a = ts2G(4616u) & PS2_RAM_MASK; r[a] = 5u; }
+                                        w(ts2G(4956u), 0u); w(ts2G(7348u), 1u); w(ts2G(0x1CB4u), 1u);
+                                        std::string nm; { std::lock_guard<std::mutex> l(ts2direkt::m); nm = ts2direkt::hostName.empty() ? std::string("TS2 Online") : ts2direkt::hostName; }
+                                        if (nm.size() > 31) nm.resize(31);
+                                        std::memcpy(r + 0x000F0E00u, nm.c_str(), nm.size() + 1);
+                                        ts2direkt::kette = {{0x003D55C8u, 1u, 0u}, {0x003E4B10u, 0u, uint32_t(figur)}, {0x002C53B0u, 0u, 0u},
+                                                            {0x003FC708u, 0x000F0E00u, 0u},
+                                                            {0x003D5A98u, 0x00555540u, 0u}};
+                                        ts2direkt::phase.store(20);
+                                    }
+                                }
+                                else
+                                {
+
+                                    w(ts2G(0x1CB4u), 2u); w(ts2G(7348u), 2u); w(ts2G(4956u), 0u);
+                                    { const uint32_t a = ts2G(4616u) & PS2_RAM_MASK; r[a] = 5u; }
+                                    ts2fig::matchId.store(figur);
+                                    ts2direkt::kette = {{0x003E4B10u, 0u, uint32_t(figur)}, {0x003D5A98u, 0x00555540u, 0u}};
+                                    ts2direkt::phase.store(20); ts2direkt::gast = true;
+                                    std::fprintf(stderr, "[direkt] guest: joining, character %d\n", figur);
+                                }
+                            }
+                            else if (auf == 3 && bild == 0x005554E0u && ts2direkt::phase.load() == 2)
+                            {
+                                ts2direkt::auftrag.store(0); ts2direkt::phase.store(3); ts2direkt::seit = tick;
+                                std::fprintf(stderr, "[direkt] host: everyone in -> start\n");
+                            }
+
+                            if (ts2direkt::phase.load() == 2 && bild == 0x005554E0u && auf == 0 && ts2direkt::erwartet.load() > 0 && (tick & 3u) == 0u)
+                            {
+                                int belegt = 0; for (uint32_t k = 0; k < 16u; ++k) if (ruf(0x003702E0u, k) != 0u) ++belegt;
+                                const uint32_t bereit = ruf(0x0036D8A0u);
+                                static int s_alt = -1; if (belegt != s_alt) { s_alt = belegt; std::fprintf(stderr, "[direkt] host: session slots in use %d (guests expected %d, all ready %u)\n", belegt, ts2direkt::erwartet.load(), bereit); }
+                                if (belegt >= ts2direkt::erwartet.load() + 1 && bereit != 0u)
+                                { ts2direkt::phase.store(3); ts2direkt::seit = tick; std::fprintf(stderr, "[direkt] host: %d players in the session -> start\n", belegt); }
+                            }
+
+                            if (ts2direkt::phase.load() == 3 && bild == 0x005554E0u && auf == 0 && !goTail)
+                            {
+                                const uint32_t fe2 = q(ts2G(10820u)) & PS2_RAM_MASK;
+                                if (q(fe2 + 768u) == 0u && (tick & 7u) == 0u)
+                                {
+                                    goTail = 0x003FACF8u;
+                                    static uint64_t s_gemeldet = 0; if (tick - s_gemeldet > 120u) { s_gemeldet = tick; std::fprintf(stderr, "[direkt] host: start\n"); }
+                                }
+                            }
+
+                            if (ts2direkt::laeuft.load() && ts2direkt::phase.load() == 20 && auf == 0 && !goTail)
+                            {
+                                if (!ts2direkt::kette.empty())
+                                {
+                                    const auto st = ts2direkt::kette.front(); ts2direkt::kette.erase(ts2direkt::kette.begin());
+                                    goTail = st[0]; goA0 = st[1]; goA1 = st[2];
+                                    std::fprintf(stderr, "[direkt] step %08x(%x, %x)\n", st[0], st[1], st[2]);
+                                }
+                                else ts2direkt::phase.store(ts2direkt::gast ? (ts2direkt::gastBeigetreten ? 15 : 11) : 21);
+                            }
+
+                            const int ph = ts2direkt::phase.load();
+                            if (ts2direkt::laeuft.load())
+                            {
+                                if (ph == 1 && bild == 0x00554368u)
+                                {
+                                    ts2direkt::phase.store(4); ts2direkt::dxStand = ts2botmatch::g_dxFertig.load();
+                                    { std::lock_guard<std::mutex> l(ts2botmatch::g_dxM); ts2botmatch::g_dxZiel = "=w352>20"; } ts2botmatch::g_dxArt.store(0);
+                                    std::fprintf(stderr, "[direkt] host: Select Character, taking the character\n");
+                                }
+                                else if (ph == 4 && ts2botmatch::g_dxFertig.load() != ts2direkt::dxStand)
+                                {
+
+                                    ts2direkt::phase.store(5); ts2direkt::dxStand = ts2botmatch::g_dxFertig.load();
+
+                                    ts2botmatch::planStarten({ts2botmatch::Schritt{"da", 0, "Enter Game Name"}, ts2botmatch::Schritt{"", 30, ""}, ts2botmatch::Schritt{"x", 30, ""}, ts2botmatch::Schritt{"sx", 0, "1. TS2 Online"}});
+                                    std::fprintf(stderr, "[direkt] host: character taken, game name box -> X on END\n");
+                                }
+                                else if (ph == 5 && false)
+                                {
+                                    ts2direkt::phase.store(6); ts2direkt::dxStand = ts2botmatch::g_dxFertig.load();
+                                    { std::lock_guard<std::mutex> l(ts2botmatch::g_dxM); ts2botmatch::g_dxZiel = "=w450"; } ts2botmatch::g_dxArt.store(0);
+                                    std::fprintf(stderr, "[direkt] host: game name taken\n");
+                                }
+                                else if ((ph == 1 || ph == 4 || ph == 5 || ph == 6 || ph == 21) && bild == 0x005554E0u) { ts2direkt::phase.store(2); ts2direkt::seit = tick; ts2botmatch::g_planSignal.store(1); std::fprintf(stderr, "[direkt] host: waiting room open\n"); }
+                                else if (ph == 11 && bild == 0x005554C8u)
+                                {
+                                    const int n = int(q(ts2G(0x2178u))); std::string host; { std::lock_guard<std::mutex> l(ts2direkt::m); host = ts2direkt::hostName; }
+                                    int zeile = -1;
+                                    for (int k = 0; k < n && k < 8; ++k)
+                                    { const char *z = reinterpret_cast<const char *>(r + ts2A(0x004E7D20u) + uint32_t(k) * 0x20u); if (!host.empty() && std::strncmp(z, host.c_str(), 31) == 0) { zeile = k; break; } }
+                                    if (zeile < 0 && n == 1) zeile = 0;
+                                    if (zeile >= 0)
+                                    {
+
+                                        w(ts2G(7348u), 2u); w(ts2G(4612u), uint32_t(zeile));
+                                        const uint32_t s0 = ruf(0x00368298u, uint32_t(zeile)), s1 = ruf(0x00368260u, uint32_t(zeile));
+
+                                        r[ts2G(7400u) & PS2_RAM_MASK] = 2u; r[ts2G(7132u) & PS2_RAM_MASK] = 1u; w(ts2G(7392u), 1u);
+                                        ts2direkt::kette = {{0x003D5750u, s0, s1}, {0x003D55C8u, 1u, 0u}, {0x003680A8u, uint32_t(zeile), 0u}, {0x003D5A98u, 0x00555528u, 0u}}; ts2direkt::gastBeigetreten = true;
+                                        ts2direkt::phase.store(20);
+                                        std::fprintf(stderr, "[direkt] guest: host's game in row %d of %d -> join (%x, %x)\n", zeile, n, s0, s1);
+                                    }
+                                }
+                                else if (ph == 12 && ts2botmatch::g_dxFertig.load() != ts2direkt::dxStand)
+                                {
+                                    ts2direkt::phase.store(14); ts2direkt::dxStand = ts2botmatch::g_dxFertig.load();
+                                    { std::lock_guard<std::mutex> l(ts2botmatch::g_dxM); ts2botmatch::g_dxZiel = "=w352>20"; } ts2botmatch::g_dxArt.store(0);
+                                    std::fprintf(stderr, "[direkt] guest: joining, picking the character\n");
+                                }
+                                else if (ph == 15 && q(ts2G(8604u)) != 0u && auf == 0 && !goTail)
+                                {
+                                    w(ts2G(7392u), 0u); ts2direkt::phase.store(14); goTail = 0x003D5A98u; goA0 = 0x005554E0u;
+                                    std::fprintf(stderr, "[direkt] guest: joined the session -> waiting room\n");
+                                }
+                                else if ((ph == 11 || ph == 12 || ph == 14) && bild == 0x005554E0u) { ts2direkt::phase.store(13); ts2direkt::laeuft.store(false); ts2botmatch::g_planSignal.store(2); std::fprintf(stderr, "[direkt] guest: in the waiting room\n"); }
+                                else if (ph == 31 && bild == 0x00554288u) { ts2direkt::phase.store(0); ts2direkt::laeuft.store(false); std::fprintf(stderr, "[direkt] co-op: level loading\n"); }
+                                else if (ph == 3 && bild == 0x00554288u) { ts2direkt::phase.store(0); ts2direkt::laeuft.store(false); std::fprintf(stderr, "[direkt] host: match loading\n"); }
+
+                                if (ts2direkt::laeuft.load() && ph != 2 && ph < 30 && (bild == 0x005554F8u || tick - ts2direkt::seit > 2700u))
+                                    abbruch(2, bild == 0x005554F8u ? "back on the Network screen" : "timeout");
+                            }
+                        }
+                        if (goTail)
+                        {
+                            PS2Runtime::RecompiledFunction g = rt->lookupFunction(goTail);
+                            if (g) { SET_GPR_U32(c, 4, goA0); SET_GPR_U32(c, 5, goA1); c->pc = goTail; g(r, c, rt); return true; }
+                        }
+                        return false;
+                    };
+                    if (s_prolog) runtime.registerFunction(0x003D9548u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
+                        if (ts2direkt::lauf(r, c, rt)) return;
+                        c->pc = 0x003D9548u; s_prolog(r, c, rt);
+                    });
+
+                    static PS2Runtime::RecompiledFunction s_titelUpd = runtime.lookupFunction(0x003F7628u);
+                    if (s_titelUpd && std::getenv("TS2_KOOP_BOOT")) runtime.registerFunction(0x003F7628u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
+                        if (ts2direkt::lauf(r, c, rt)) return;
+                        c->pc = 0x003F7628u; s_titelUpd(r, c, rt);
                     });
                     runtime.registerFunction(0x003D5A98u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
                         uint32_t d = GPR_U32(c, 4) & PS2_RAM_MASK; const uint32_t ra = GPR_U32(c, 31);
@@ -6310,7 +7094,7 @@ namespace
                             const uint32_t gp = GPR_U32(c, 28); auto b8 = [&](uint32_t a) { return static_cast<unsigned>(r[a & PS2_RAM_MASK]); };
                             { uint32_t lv, md; std::memcpy(&lv, r + ts2A(0x004A9030u) + 0x48u, 4); std::memcpy(&md, r + ts2A(0x004A9030u) + 0x4Cu, 4); if (ts2fig::logAn) std::fprintf(stderr, "[figwahl] game: level %u mode %u, gp-10944 %d\n", lv, md, static_cast<int32_t>(q(GPR_U32(c, 28) - 10944u))); }
                             if (ts2fig::logAn) std::fprintf(stderr, "[figwahl] game opens Select Character %06x: players %d, picker %d, state %u %u %u %u, 0x507:20176+12 %d, +20188 %d, flag8 %x\n", d,
-                                static_cast<int32_t>(q(gp - 7092u)), static_cast<int32_t>(q(gp - 10820u)), b8(gp - 4616u), b8(gp - 4615u), b8(gp - 4614u), b8(gp - 4613u),
+                                static_cast<int32_t>(q(ts2G(7092u))), static_cast<int32_t>(q(ts2G(10820u))), b8(ts2G(4616u)), b8(ts2G(4615u)), b8(ts2G(4614u)), b8(ts2G(4613u)),
                                 static_cast<int32_t>(q(0x01FB0000u + 20176u + 12u)), static_cast<int32_t>(q(0x01FB0000u + 20188u)), q(d + 8));
                         }
                         static const bool log = std::getenv("TS2_SCREENLOG") != nullptr;
@@ -6376,7 +7160,7 @@ namespace
                     runtime.registerFunction(0x003E4760u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
                         auto q = [&](uint32_t a) { uint32_t v; std::memcpy(&v, r + (a & (PS2_RAM_SIZE - 4u)), 4); return v; };
                         const uint32_t gp = GPR_U32(c, 28), scr = GPR_U32(c, 4) & PS2_RAM_MASK;
-                        const unsigned st = r[(gp - 4616u) & PS2_RAM_MASK];
+                        const unsigned st = r[(ts2G(4616u)) & PS2_RAM_MASK];
                         {
                             static unsigned alt = 99u; if (st != alt) { if (ts2fig::logAn) std::fprintf(stderr, "[figwahl] state %u -> %u (%s, tick %u)\n", alt, st, ts2fig::wahl.load() ? "lobby" : "game", static_cast<unsigned>(g_ps2xInputTick.load(std::memory_order_relaxed))); alt = st; }
                         }
@@ -6504,7 +7288,7 @@ namespace
                         frisch(); SET_GPR_U32(c, 4, tex); ruf(s_texSlot, 0x00253FD8u); const uint32_t slot = GPR_U32(c, 2);
                         frisch(); SET_GPR_U32(c, 4, slot); ruf(s_texBind, 0x003436C8u);
                         frisch(); SET_GPR_U32(c, 4, modus); ruf(s_blend, 0x00343A38u);
-                        uint32_t basisTab; std::memcpy(&basisTab, r + 0x0059DF20u, 4); basisTab &= PS2_RAM_MASK; uint32_t eintrag; std::memcpy(&eintrag, r + basisTab, 4); eintrag &= PS2_RAM_MASK;
+                        uint32_t basisTab; std::memcpy(&basisTab, r + ts2G(0x22D0u), 4);  basisTab &= PS2_RAM_MASK; uint32_t eintrag; std::memcpy(&eintrag, r + basisTab, 4); eintrag &= PS2_RAM_MASK;
                         uint16_t tw = 64, th = 64;
                         if (eintrag && eintrag < PS2_RAM_SIZE - 0x10000u) { const uint32_t e = eintrag + slot * 0xACu; if (e < PS2_RAM_SIZE - 0x100u) { std::memcpy(&tw, r + e + 0x78, 2); std::memcpy(&th, r + e + 0x86, 2); } }
                         { static int protokoll = 0; if (protokoll < 12 && tex >= 264 && tex <= 275) { ++protokoll; std::fprintf(stderr, "[Online+] tex %u slot %u tab %06x entry %06x w %u h %u\n", tex, slot, basisTab, eintrag, tw, th); } }
@@ -6732,9 +7516,10 @@ namespace
                             else
                             {
 
-                                static const char *const kInfoFrei[] = {"Story Co-op for up to 4", "Arcade for up to 8", "No port forwarding", "Create Game, or join", "a game from the list"};
-                                static const char *const kInfoStory[] = {"Story Co-op", "The whole story for two", "Cutscenes included", "Player 1: Sgt Cortez", "Player 2: Corp Hart"};
-                                const char *const *kInfo = s_kartenName == "Story Co-op" ? kInfoStory : kInfoFrei;
+                                static const char *const kInfoFrei[] = {"Arcade for up to 8", "15 modes, 24 maps", "No port forwarding", "Create Game, or join", "a game from the list"};
+                                static const char *const kInfoStory[] = {"Story Co-op", "2 to 4 players, one per PC", "Cutscenes included", "Host picks level and", "difficulty, then Start"};
+                                static const char *const kInfoKoop[] = {"Story co-op for up to 4", "Each player on own PC", "No port forwarding", "Create Co-op Game,", "or join from the list"};
+                                const char *const *kInfo = s_kartenName == "Story Co-op" ? kInfoStory : ts2lobby::art.load() == 2 ? kInfoKoop : kInfoFrei;
                                 for (int i = 0; i < 5; ++i) schreib(0x000F3480u + static_cast<uint32_t>(i) * 0x40u, kInfo[i], static_cast<float>(px + 12), static_cast<float>(by0 + 2 + i * 20), 0x60687800u | 0x80u);
                             }
                         }
@@ -6912,8 +7697,8 @@ namespace
                         const std::string name = opName();
                         static const char *kRang[] = {"Recruit", "Private", "Corporal", "Sergeant", "Lieutenant", "Captain", "Major", "Colonel", "Commander", "General", "Legend"};
                         const int lv = ::ps2xGsBridgeOption(24, 1), xp = ::ps2xGsBridgeOption(25, 0), kills = ::ps2xGsBridgeOption(26, 0), naechst = ::ps2xGsBridgeOption(27, 500);
-                        const std::string zeilen[] = {name, kRang[std::clamp(lv / 5, 0, 10)], "Level " + std::to_string(lv),
-                                                      "XP " + std::to_string(xp), "Kills " + std::to_string(kills)};
+                        const std::vector<std::string> zeilen = s_plus ? std::vector<std::string>{name, kRang[std::clamp(lv / 5, 0, 10)], "Level " + std::to_string(lv),
+                                                      "XP " + std::to_string(xp), "Kills " + std::to_string(kills)} : std::vector<std::string>{name};
                         (void)naechst;
                         const uint32_t m1 = s_lobbyMenu;
                         const uint32_t m2 = rufe(s_menuNeuOrig, 0x0024C718u, screen, 0xD0u, 0u) & PS2_RAM_MASK;
@@ -6946,7 +7731,7 @@ namespace
                         }
                         *c = save;
                     }
-                    const char titel[] = "Online+";
+                    const char titel[] = "Multiplayer";
                     std::memcpy(r + kLobbyText, titel, sizeof titel);
                     uint32_t tp = kLobbyText; std::memcpy(r + ((screen + 0x828) & (PS2_RAM_SIZE - 4u)), &tp, 4);
                     std::fprintf(stderr, "[Online+] lobby screen built (%zu items)\n", s_lobbyItems.size());
@@ -7145,6 +7930,7 @@ namespace
                     std::fprintf(stderr, "[Online+] lobby screen built\n");
                 });
                 runtime.registerFunction(kVollUpd, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
+                    if (ts2direkt::lauf && (ts2direkt::auftrag.load() != 0 || ts2direkt::laeuft.load()) && ts2direkt::lauf(r, c, rt)) return;
                     { const uint64_t jetzt = g_ps2xInputTick.load(std::memory_order_relaxed), alt = g_lobbyScreenTick.load(); if (alt == 0 || jetzt > alt + 5u) g_lobbyOffenAb.store(jetzt); }
                     g_lobbyScreenTick.store(g_ps2xInputTick.load(std::memory_order_relaxed) + 1u);
                     if (s_vollMenu && s_vollMenu < PS2_RAM_SIZE - 0x400u)
@@ -7345,7 +8131,7 @@ namespace
                         if (ts2lobby::aktion5(i) == 1 && s_screen) { ts2fig::wahl.store(true); ts2fig::wahlAb.store(g_ps2xInputTick.load(std::memory_order_relaxed)); ts2fig::wahlStartId.store(ts2lobby::meineFigurId());
                             { auto q = [&](uint32_t a) { uint32_t v; std::memcpy(&v, r + (a & (PS2_RAM_SIZE - 4u)), 4); return v; }; const uint32_t gp = GPR_U32(c, 28); auto b8 = [&](uint32_t a) { return static_cast<unsigned>(r[a & PS2_RAM_MASK]); };
                               if (ts2fig::logAn) std::fprintf(stderr, "[figwahl] lobby opens Select Character: players %d, picker %d, state %u %u %u %u, 0x507:20176+12 %d, +20188 %d\n",
-                                static_cast<int32_t>(q(gp - 7092u)), static_cast<int32_t>(q(gp - 10820u)), b8(gp - 4616u), b8(gp - 4615u), b8(gp - 4614u), b8(gp - 4613u),
+                                static_cast<int32_t>(q(ts2G(7092u))), static_cast<int32_t>(q(ts2G(10820u))), b8(ts2G(4616u)), b8(ts2G(4615u)), b8(ts2G(4614u)), b8(ts2G(4613u)),
                                 static_cast<int32_t>(q(0x01FB0000u + 20176u + 12u)), static_cast<int32_t>(q(0x01FB0000u + 20188u))); }
 
                             if (!ts2fig::artGesetzt) { std::memcpy(&ts2fig::artAlt[0], r + 0x01FB4EDCu, 4); std::memcpy(&ts2fig::artAlt[1], r + ts2A(0x004A9030u) + 0x48u, 4); std::memcpy(&ts2fig::artAlt[2], r + ts2A(0x004A9030u) + 0x4Cu, 4); std::memcpy(&ts2fig::artAlt[3], r + ((GPR_U32(c, 28) - 10944u) & PS2_RAM_MASK), 4); ts2fig::artGesetzt = true; }
@@ -7354,7 +8140,7 @@ namespace
                             { const uint32_t a = (GPR_U32(c, 28) - 10944u) & PS2_RAM_MASK; uint32_t lvAkt; std::memcpy(&lvAkt, r + a, 4);
                               const uint32_t lv = 101u; std::memcpy(r + a, &lv, 4);
                               if (ts2fig::logAn) std::fprintf(stderr, "[figwahl] gp-10944 %u -> 101 for the Select Character screen\n", lvAkt); }
-                            { const uint32_t gp = GPR_U32(c, 28); r[(gp - 4616u) & PS2_RAM_MASK] = 1u; uint32_t pk; std::memcpy(&pk, r + ((gp - 10820u) & (PS2_RAM_SIZE - 4u)), 4); pk &= PS2_RAM_MASK; if (pk && pk < PS2_RAM_SIZE - 4u) { const uint32_t null = 0; std::memcpy(r + pk, &null, 4); } } SET_GPR_U32(c, 4, 0x00554368u); c->pc = 0x003D5A98u; s_screen(r, c, rt); return; }
+                            { const uint32_t gp = GPR_U32(c, 28); r[(ts2G(4616u)) & PS2_RAM_MASK] = 1u; uint32_t pk; std::memcpy(&pk, r + ((ts2G(10820u)) & (PS2_RAM_SIZE - 4u)), 4); pk &= PS2_RAM_MASK; if (pk && pk < PS2_RAM_SIZE - 4u) { const uint32_t null = 0; std::memcpy(r + pk, &null, 4); } } SET_GPR_U32(c, 4, 0x00554368u); c->pc = 0x003D5A98u; s_screen(r, c, rt); return; }
                     }
                     else if (i < kBrowserServer && i < static_cast<int>(s_browserAdr.size()))
                     {
@@ -7375,8 +8161,16 @@ namespace
                 runtime.registerFunction(kBrowserItemAdr[5], [](uint8_t *r, R5900Context *c, PS2Runtime *rt) { s_browserItemFn(5, r, c, rt); });
                 runtime.registerFunction(kBrowserItemAdr[6], [](uint8_t *r, R5900Context *c, PS2Runtime *rt) { s_browserItemFn(6, r, c, rt); });
                 runtime.registerFunction(kBrowserItemAdr[7], [](uint8_t *r, R5900Context *c, PS2Runtime *rt) { s_browserItemFn(7, r, c, rt); });
+                runtime.registerFunction(kKoopHandler, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
+
+                    std::fprintf(stderr, "[Online+] main menu: Co-op Story -> co-op lobby\n");
+                    ts2lobby::art.store(2); ::ps2xGsBridgeOption(17, 1);
+                    if (s_screen) { ts2lobby::zeigen(); SET_GPR_U32(c, 4, kVollDesc); c->pc = 0x003D5A98u; s_screen(r, c, rt); return; }
+                    SET_GPR_U32(c, 2, 0u); c->pc = GPR_U32(c, 31);
+                });
                 runtime.registerFunction(kHandler, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
                     std::fprintf(stderr, "[Online+] main menu item selected -> lobby screen\n");
+                    ts2lobby::art.store(1);
                     ::ps2xGsBridgeOption(17, 1);
                     if (s_screen) { SET_GPR_U32(c, 4, kLobbyDesc); c->pc = 0x003D5A98u; s_screen(r, c, rt); return; }
                     SET_GPR_U32(c, 2, 0u);
@@ -8510,7 +9304,7 @@ namespace ts2lobby
 #if TS2_NETZ_SOCKETS
     constexpr uint16_t kLobbyPort = 27812;
     constexpr uint8_t kVersion = 1;
-    enum : uint8_t { P_ANNOUNCE = 1, P_JOIN = 2, P_STATE = 3, P_READY = 4, P_CHAT = 5, P_LEAVE = 6, P_START = 7, P_PING = 8, P_PONG = 9, P_FULL = 10, P_JETZT = 11, P_IMSPIEL = 12, P_VOTE = 13, P_KICK = 14 };
+    enum : uint8_t { P_ANNOUNCE = 1, P_JOIN = 2, P_STATE = 3, P_READY = 4, P_CHAT = 5, P_LEAVE = 6, P_START = 7, P_PING = 8, P_PONG = 9, P_FULL = 10, P_JETZT = 11, P_IMSPIEL = 12, P_VOTE = 13, P_KICK = 14, P_ABBRUCH = 15 };
 
     static const char *kAModi[] = {"Story Co-op", "One on One", "Deathmatch", "Team Deathmatch", "Capture the Bag", "BagTag", "Elimination", "Shrink", "Vampire", "Thief", "Flame Tag", "Virus", "Regeneration", "Leech", "Zones", "Gladiator"};
     constexpr int kAModiN = 16;
@@ -8546,6 +9340,9 @@ namespace ts2lobby
     static bool s_istHost = false;
     static uint32_t s_session = 0, s_hostVip = 0;
     static std::vector<Mitglied> s_mitglieder;
+    static std::atomic<int> s_koopLevel{0}, s_koopStufe{1};
+    static const char *const kKoopLevel[10] = {"Siberia", "Chicago", "Notre Dame", "Planet X", "NeoTokyo", "Wild West", "Atom Smasher", "Aztec Ruins", "Robot Factory", "Space Station"};
+    static const char *const kKoopStufe[3] = {"Easy", "Normal", "Hard"};
     static std::map<uint32_t, Lobby> s_lobbys;
     static std::atomic<int64_t> s_schnellAb{0};
     static std::deque<Zeile> s_chat; static std::string s_titel = "Online Lobby";
@@ -8604,7 +9401,7 @@ namespace ts2lobby
     static std::atomic<bool> s_sichtbar{false};
     static std::set<uint32_t> s_imSpiel;
 
-    static bool s_jetztOffen = false; static int64_t s_letzteWiederholung = 0, s_arcadeAb = 0;
+    static bool s_jetztOffen = false; static int64_t s_letzteWiederholung = 0, s_arcadeAb = 0, s_raumAb = 0;
     static int maxSpieler()
     { static const int testMax = [] { const char *e = std::getenv("TS2_LOBBY_TEST_MAX"); return e ? std::atoi(e) : 0; }(); return s_modus == 0 ? 4 : (testMax >= 2 && testMax < 8 ? testMax : 8); }
 
@@ -8675,16 +9472,17 @@ namespace ts2lobby
         ts2SetEnv("PS2XGS_CFG", ini.c_str());
         ts2SetEnv("PS2X_NETPLAY_TIME", std::to_string(1795000000u + (session % 100000u) * 60u).c_str());
 
-        static const char *kHost = "600:start,760:down,900:x,1200:start,1500:x,1700:down,1730:down,1760:down,1790:down,1820:down,1860:lright*12,1920:lright*12,1980:lright*12,2040:right*20,2120:right*20,2300:x,2600:x";
-        static const char *kGast = "1000:x,1300:right,1400:x,1550:left,1750:down,1780:down,1810:down,1840:down,1870:down,1910:lright*12,1970:lright*12,2030:lright*12,2090:right*20,2170:right*20,2350:x,3100:x";
-
-        static const char *kHost3 = "600:start,760:down,820:down,960:x,1200:start,1500:x,1700:down,1730:down,1760:down,1790:down,1820:down,1860:lright*12,1920:lright*12,1980:lright*12,2040:right*20,2120:right*20,2300:x,2600:x";
-        static const char *kHost4 = "600:start,760:down,820:down,880:down,960:x,1200:start,1500:x,1700:down,1730:down,1760:down,1790:down,1820:down,1860:lright*12,1920:lright*12,1980:lright*12,2040:right*20,2120:right*20,2300:x,2600:x";
-        static const char *kSp2 = "2000:start,2150:right,2300:x,2500:down,2530:down,2560:down,2590:down,2620:down,2700:right,2730:right,2760:right,2790:right,2820:right,2850:right,2950:x,3250:x";
-        static const char *kSp3 = "3800:start,3950:right,3990:right,4100:x,4300:down,4330:down,4360:down,4390:down,4420:down,4500:right,4750:x,5050:x,5350:x,5650:x";
-        static const char *kSp4 = "6000:start,6150:right,6190:right,6230:right,6300:x,6500:down,6530:down,6560:down,6590:down,6620:down,6700:right,6950:x,7250:x,7550:x,7850:x";
-        if (anzahl <= 2) ts2SetEnv("TS2_KOOP_AUTOPILOT", host ? kHost : kGast);
-        else ts2SetEnv("TS2_KOOP_AUTOPILOT", slot == 0 ? (anzahl == 3 ? kHost3 : kHost4) : slot == 1 ? kSp2 : slot == 2 ? kSp3 : kSp4);
+        {
+            auto wert = [&](const char *k, int d) { const std::string s = std::string("\n") + k + "="; const std::string t = "\n" + einst; const size_t p = t.find(s); return p == std::string::npos ? d : std::atoi(t.c_str() + p + s.size()); };
+            const int lv = std::clamp(wert("koop_level", 0), 0, 9), sw = std::clamp(wert("koop_stufe", 1), 0, 2);
+            std::string namen; for (int i = 0; i < anzahl; ++i) { std::string nm = i < int(s_mitglieder.size()) ? s_mitglieder[size_t(i)].name : std::string(); nm.erase(std::remove(nm.begin(), nm.end(), ','), nm.end()); if (nm.empty()) nm = "PLAYER " + std::to_string(i + 1); if (i) namen += ","; namen += nm; }
+            ts2SetEnv("TS2_KOOP_BOOT", (std::to_string(lv) + ":" + std::to_string(sw) + ":" + std::to_string(anzahl)).c_str());
+            ts2SetEnv("TS2_KOOP_NAMEN", namen.c_str());
+            ts2SetEnv("TS2_KOOP_AUTOPILOT", "");
+            ts2SetEnv("PS2XGS_EDITION", "original"); ts2SetEnv("TS2_IMPACT", "0");
+            if (anzahl >= 3) ts2SetEnv("TS2_MULTITAP", "1");
+            std::fprintf(stderr, "[lobby] co-op boot: level %d, difficulty %d, %d players\n", lv, sw, anzahl);
+        }
 
         if (std::getenv("SOTC_INPUT")) { const char *k = std::getenv("TS2_KOOP_TEST_INPUT"); ts2SetEnv("SOTC_INPUT", k ? k : ""); }
         std::fflush(stdout); std::fflush(stderr);
@@ -8747,6 +9545,7 @@ namespace ts2lobby
             for (int i = 0; i < 3; ++i) { p.push_back(char(s_voteOpt[i][0])); p.push_back(char(s_voteOpt[i][1])); p.push_back(char(n[i])); }
         }
         p.push_back(char(0x4F)); p.push_back(char(32)); for (int v : s_opt) p.push_back(char(v < 0 ? 0xFF : v));
+        p.push_back(char(0x4B)); p.push_back(char(s_koopLevel.load())); p.push_back(char(s_koopStufe.load()));
         return p;
     }
 
@@ -8844,6 +9643,7 @@ namespace ts2lobby
                     else if (!wahl && s_zustand == 8) s_zustand = 3;
                 }
                 if (o + 2 <= d.size() && uint8_t(d[o]) == 0x4F) { const int n = uint8_t(d[o + 1]); o += 2; for (int i = 0; i < n && o < d.size(); ++i, ++o) if (i < 32) s_opt[i] = uint8_t(d[o]) == 0xFF ? -1 : int(uint8_t(d[o])); }
+                if (o + 3 <= d.size() && uint8_t(d[o]) == 0x4B) { s_koopLevel.store(std::clamp(int(uint8_t(d[o + 1])), 0, 9)); s_koopStufe.store(std::clamp(int(uint8_t(d[o + 2])), 0, 2)); o += 3; }
 
                 const uint32_t ich = ts2netz::tunnel().vip; int meinPing = -1; for (auto &m : s_mitglieder) if (m.vip == s_hostVip) meinPing = m.ping;
                 for (auto &m : neu) if (m.vip == s_hostVip) m.ping = meinPing; else if (m.vip == ich) m.ping = meinPing;
@@ -8859,6 +9659,12 @@ namespace ts2lobby
                     if (arcade)
                     {
                         s_zustand = 5; s_status = "Host is setting up the match";
+                        if (!ts2direkt::aus)
+                        {
+                            ts2fig::matchId.store(ts2fig::id(s_figur));
+                            if (!std::getenv("TS2_LADE_AUS")) ts2fig::ladeAb.store(g_ps2xInputTick.load(std::memory_order_relaxed) + 1u);
+                            break;
+                        }
 
                         using S = ts2botmatch::Schritt;
                         std::vector<S> pl = std::getenv("TS2_DIREKT_AUS")
@@ -8877,10 +9683,25 @@ namespace ts2lobby
                 }
                 break;
             case P_JETZT:
+                std::fprintf(stderr, "[lobby] P_JETZT from %08x (host %08x, session %u/%u, state %d)\n", von, s_hostVip, ses, s_session, s_zustand);
                 if (!s_istHost && ses == s_session && von == s_hostVip && s_zustand == 7) { senden(s_hostVip, P_IMSPIEL, ""); break; }
                 if (!s_istHost && ses == s_session && von == s_hostVip && s_zustand == 5)
                 {
                     s_zustand = 6; s_status = "Joining the match"; ts2botmatch::g_planWeiter.store(true);
+                    if (!ts2direkt::aus)
+                    {
+                        std::string hn; for (auto &m : s_mitglieder) if (m.vip == s_hostVip) hn = m.name;
+                        { std::lock_guard<std::mutex> l(ts2direkt::m); ts2direkt::hostName = hn; ts2direkt::figur = ts2fig::id(s_figur); }
+                        s_status = hn.empty() ? "Joining the match" : "Joining " + hn + "'s match"; ts2direkt::auftrag.store(2);
+                    }
+                }
+                break;
+            case P_ABBRUCH:
+                if (!s_istHost && ses == s_session && von == s_hostVip && s_zustand >= 5 && s_zustand <= 7)
+                {
+                    if (ts2direkt::laeuft.load() || ts2direkt::auftrag.load() != 0) ts2direkt::auftrag.store(9);
+                    s_zustand = 3; s_status = "The host called the match off, back in the lobby"; ts2fig::ladeAb.store(0);
+                    std::fprintf(stderr, "[lobby] host called the match off\n");
                 }
                 break;
             case P_VOTE:
@@ -8913,7 +9734,7 @@ namespace ts2lobby
         {
             s_istHost = true; s_session = [] { std::random_device rd; uint32_t v = 0; while (v == 0) v = (uint32_t(rd()) ^ (uint32_t(rd()) << 1)) % 1000000000u; return v; }(); s_hostVip = tn.vip; s_mitglieder.clear(); s_chat.clear();
             Mitglied m; m.vip = tn.vip; m.name = meinName(); m.bereit = true; m.ping = 0; m.level = ::ps2xGsBridgeOption(24, 0); m.figur = s_figur; s_mitglieder.push_back(m);
-            s_modus = 2; s_karte = 0;
+            s_modus = ts2lobby::art.load() == 2 ? 0 : 2; s_karte = 0;
             s_zustand = 3; s_status = "Lobby open, waiting for player 2"; chatDazu("*", "Lobby created"); optStandard(); s_optSeite = 0; s_gesperrt.clear();
             std::fprintf(stderr, "[lobby] lobby created\n");
         }
@@ -8924,10 +9745,13 @@ namespace ts2lobby
             s_istHost = false; s_session = ses; s_hostVip = it->second.vip; s_mitglieder.clear(); s_chat.clear(); s_zustand = 3; s_status = "Joining " + it->second.host;
             std::string p; putStr(p, meinName()); p.push_back(char(std::clamp(::ps2xGsBridgeOption(24, 0), 0, 99))); p.push_back(char(s_figur)); p.push_back(char(s_zuschauen ? 1 : 0)); senden(s_hostVip, P_JOIN, p);
         }
+        else if (b == "klevel" && s_zustand == 3 && s_istHost) { s_koopLevel.store((s_koopLevel.load() + 1) % 10); s_status = std::string("Level: ") + kKoopLevel[s_koopLevel.load()]; }
+        else if (b == "kstufe" && s_zustand == 3 && s_istHost) { s_koopStufe.store((s_koopStufe.load() + 1) % 3); s_status = std::string("Difficulty: ") + kKoopStufe[s_koopStufe.load()]; }
         else if (b == "mode" && s_zustand == 3 && s_istHost)
         {
 
-            int n = (s_modus + 1) % kAModiN; if (n == 0 && s_mitglieder.size() > 2) n = 1;
+            if (ts2lobby::art.load() == 2) { s_modus = 0; return; }
+            int n = (s_modus + 1) % kAModiN; if (n == 0) n = 1;
             s_modus = n; for (auto &m : s_mitglieder) if (m.vip != tn.vip) m.bereit = false;
             optStandard();
             s_status = std::string("Mode: ") + kAModi[s_modus];
@@ -8963,6 +9787,14 @@ namespace ts2lobby
         {
             if (s_istHost) senden(ts2netz::kBroadcast, P_LEAVE, ""); else senden(s_hostVip, P_LEAVE, "");
             s_zustand = 2; s_session = 0; s_istHost = false; s_mitglieder.clear(); s_chat.clear(); s_status.clear();
+        }
+        else if (b == "direktfehler" && s_zustand >= 5 && s_zustand <= 7)
+        {
+            const int f = ts2direkt::fehler.load();
+            const char *was = f == 1 ? "the network did not start" : f == 3 ? "this game mode is unknown" : s_istHost ? "nobody got into the match" : "could not get into the host's match";
+            s_status = std::string("Match not started: ") + was; chatDazu("*", s_status); std::fprintf(stderr, "[lobby] %s\n", s_status.c_str());
+            if (s_istHost) { for (int i = 0; i < 3; ++i) for (auto &m : s_mitglieder) if (m.vip != tn.vip) senden(m.vip, P_ABBRUCH, ""); }
+            s_zustand = 3; s_imSpiel.clear(); s_jetztOffen = false; s_raumAb = 0;
         }
         else if (b == "matchende" && s_zustand >= 5 && s_zustand <= 7 && s_modus != 0)
         {
@@ -9017,7 +9849,7 @@ namespace ts2lobby
         else if ((b == "start" || b == "start!") && s_zustand == 3 && s_istHost)
         {
             if (s_mitglieder.size() < 2 || !std::all_of(s_mitglieder.begin(), s_mitglieder.end(), [](const Mitglied &m) { return m.bereit || m.zuschauer; })) { s_status = "Everyone has to be ready"; return; }
-            s_einst = einstellungenLesen();
+            s_einst = einstellungenLesen() + "koop_level=" + std::to_string(s_koopLevel.load()) + "\nkoop_stufe=" + std::to_string(s_koopStufe.load()) + "\n";
             std::string p; putStr(p, s_einst); p.push_back(char(s_modus != 0));
             for (int i = 0; i < 5; ++i) for (auto &m : s_mitglieder) if (m.vip != tn.vip && !m.zuschauer) senden(m.vip, P_START, p);
             if (s_modus == 0) { s_zustand = 4; s_startAb = ms() + 3000; s_status = "Starting online co-op"; }
@@ -9026,6 +9858,16 @@ namespace ts2lobby
 
                 s_zustand = 5; s_status = "Setting up the match"; s_imSpiel.clear(); s_jetztOffen = false; s_arcadeAb = ms(); s_letzteWiederholung = ms();
                 using S = ts2botmatch::Schritt;
+                if (!ts2direkt::aus)
+                {
+                    { std::lock_guard<std::mutex> l(ts2direkt::m); ts2direkt::modusName = kAModi[s_modus]; ts2direkt::karte = s_karte; ts2direkt::figur = ts2fig::id(s_figur); }
+                    ts2fig::matchId.store(ts2fig::id(s_figur)); ts2botmatch::g_planWeiter.store(false);
+                    if (!std::getenv("TS2_LADE_AUS")) ts2fig::ladeAb.store(g_ps2xInputTick.load(std::memory_order_relaxed) + 1u);
+                    { int g = 0; for (auto &m : s_mitglieder) if (m.vip != tn.vip && !m.naechste && !m.zuschauer) ++g; ts2direkt::erwartet.store(g); }
+                    s_status = "Opening the match"; s_raumAb = 0; ts2direkt::auftrag.store(1);
+                    std::fprintf(stderr, "[lobby] direct start: %s, map %d\n", kAModi[s_modus], s_karte);
+                    return;
+                }
                 static const bool direkt = !std::getenv("TS2_DIREKT_AUS");
                 std::vector<S> plan;
                 if (direkt)
@@ -9097,7 +9939,7 @@ namespace ts2lobby
                     if (hauptAb && ms() - hauptAb > 1500 && !ts2botmatch::aktiv)
                     {
                         geoeffnet = true; using S = ts2botmatch::Schritt;
-                        ts2botmatch::planStarten({S{"home", 0, ""}, S{"sx", 10, "Online+"}, S{"sx", 10, "Server Browser"}});
+                        ts2botmatch::planStarten({S{"home", 0, ""}, S{"sx", 10, "Multiplayer"}, S{"sx", 10, "Server Browser"}});
                         std::fprintf(stderr, "[lobby] launcher: opening the server browser\n");
                     }
                 }
@@ -9128,7 +9970,7 @@ namespace ts2lobby
                       const int64_t jetzt = ms(); for (auto &kv : s_lobbys) if (jetzt - kv.second.zuletzt < 4000) { offen = true; if (kv.second.status) laeuft = true; } }
                     bool weiter = true; using S = ts2botmatch::Schritt;
                     if (art == 'h') weiter = g_hauptmenue.load();
-                    else if (art == 'B') { ts2botmatch::planStarten({S{"home", 0, ""}, S{"sel", 0, "Online+"}, S{"x", 150, ""}, S{"sel", 0, "Server Browser"}, S{"x", 60, ""}}); planLief = true; }
+                    else if (art == 'B') { ts2botmatch::planStarten({S{"home", 0, ""}, S{"sel", 0, "Multiplayer"}, S{"x", 150, ""}, S{"sel", 0, "Server Browser"}, S{"x", 60, ""}}); planLief = true; }
                     else if (art == 'w') bis = ms() + std::atoll(arg.c_str());
                     else if (art == 'k') { static std::string taste; taste = arg; ts2botmatch::planStarten({S{taste.c_str(), 14, ""}}); planLief = true; }
                     else if (art == 'c') { std::string b2 = arg; std::replace(b2.begin(), b2.end(), '_', ' '); befehl(b2); }
@@ -9150,6 +9992,9 @@ namespace ts2lobby
                 static const int64_t startAb = [] { const char *e = std::getenv("TS2_LOBBY_TEST_START"); return e ? int64_t(std::atoll(e)) : int64_t(4000); }();
                 if (!tst.empty() && ms() - ab > startAb && ms() - letzter >= pause)
                 {
+                    static bool artGesetzt = false;
+                    if (!artGesetzt) { artGesetzt = true; if (const char *ea = std::getenv("TS2_LOBBY_TEST_ART")) ts2lobby::art.store(std::atoi(ea));
+                        if (const char *ek = std::getenv("TS2_LOBBY_TEST_KOOP")) { int lv = 0, sw = 1; std::sscanf(ek, "%d:%d", &lv, &sw); s_koopLevel.store(std::clamp(lv, 0, 9)); s_koopStufe.store(std::clamp(sw, 0, 2)); } }
                     const int vorher = schritt; static bool modusWahlGemacht = false;
 
                     static const std::string testHost = [] { const char *e = std::getenv("TS2_LOBBY_TEST_HOST"); return std::string(e ? e : ""); }();
@@ -9166,12 +10011,12 @@ namespace ts2lobby
                     else if (zz == 2 && tst == "guest" && schritt == 1 && erste) { befehl("join " + std::to_string(erste)); schritt = 2; }
                     else if (tst == "menu" && schritt == 1 && g_hauptmenue.load())
                     {
-                        using S = ts2botmatch::Schritt; ts2botmatch::planStarten({S{"home", 0, ""}, S{"sel", 0, "Online+"}, S{"x", 115, ""}}); schritt = 2;
+                        using S = ts2botmatch::Schritt; ts2botmatch::planStarten({S{"home", 0, ""}, S{"sel", 0, "Multiplayer"}, S{"x", 115, ""}}); schritt = 2;
                     }
                     else if (tst == "browse" && schritt == 1 && g_hauptmenue.load())
                     {
                         using S = ts2botmatch::Schritt;
-                        ts2botmatch::planStarten({S{"home", 0, ""}, S{"sel", 0, "Online+"}, S{"x", 115, ""}, S{"sel", 0, "Server Browser"}, S{"x", 115, ""}}); schritt = 8;
+                        ts2botmatch::planStarten({S{"home", 0, ""}, S{"sel", 0, "Multiplayer"}, S{"x", 115, ""}, S{"sel", 0, "Server Browser"}, S{"x", 115, ""}}); schritt = 8;
                     }
                     else if (tst == "browse" && zz == 2 && schritt == 8 && !ts2botmatch::aktiv)
                     {
@@ -9182,7 +10027,7 @@ namespace ts2lobby
                     else if (tst == "spec" && schritt == 1 && g_hauptmenue.load())
                     {
                         using S = ts2botmatch::Schritt;
-                        ts2botmatch::planStarten({S{"home", 0, ""}, S{"sel", 0, "Online+"}, S{"x", 115, ""}, S{"sel", 0, "Server Browser"}, S{"x", 115, ""}}); schritt = 6;
+                        ts2botmatch::planStarten({S{"home", 0, ""}, S{"sel", 0, "Multiplayer"}, S{"x", 115, ""}, S{"sel", 0, "Server Browser"}, S{"x", 115, ""}}); schritt = 6;
                     }
                     else if (tst == "spec" && zz == 2 && schritt == 6 && !ts2botmatch::aktiv)
                     {
@@ -9192,7 +10037,7 @@ namespace ts2lobby
                     else if (tst == "late" && schritt == 1 && g_hauptmenue.load())
                     {
                         using S = ts2botmatch::Schritt;
-                        ts2botmatch::planStarten({S{"home", 0, ""}, S{"sel", 0, "Online+"}, S{"x", 115, ""}, S{"sel", 0, "Server Browser"}, S{"x", 115, ""}}); schritt = 5;
+                        ts2botmatch::planStarten({S{"home", 0, ""}, S{"sel", 0, "Multiplayer"}, S{"x", 115, ""}, S{"sel", 0, "Server Browser"}, S{"x", 115, ""}}); schritt = 5;
                     }
                     else if (tst == "late" && zz == 2 && schritt == 5 && !ts2botmatch::aktiv)
                     {
@@ -9202,7 +10047,7 @@ namespace ts2lobby
                     else if (tst == "view" && schritt == 1 && g_hauptmenue.load())
                     {
                         using S = ts2botmatch::Schritt;
-                        ts2botmatch::planStarten({S{"home", 0, ""}, S{"sel", 0, "Online+"}, S{"x", 115, ""}, S{"sel", 0, "Server Browser"}, S{"x", 115, ""}});
+                        ts2botmatch::planStarten({S{"home", 0, ""}, S{"sel", 0, "Multiplayer"}, S{"x", 115, ""}, S{"sel", 0, "Server Browser"}, S{"x", 115, ""}});
                         schritt = 2; std::fprintf(stderr, "[lobby] test: viewer opens the server browser\n");
                     }
                     else if (zz == 3 && (tst == "guest" || tst == "browse") && schritt == 2 && nm >= 2) { static const std::string ct = [] { const char *e = std::getenv("TS2_LOBBY_TEST_CHAT"); return std::string(e ? e : "hello from the guest"); }(); if (!ct.empty()) befehl("chat " + ct); befehl("ready 1"); schritt = 3; }
@@ -9243,7 +10088,7 @@ namespace ts2lobby
                     if (jetzt - letzteAnsage > 1000 && s_zustand >= 3 && s_zustand <= 8)
                     {
                         letzteAnsage = jetzt; std::string p; putStr(p, meinName()); p.push_back(char(std::count_if(s_mitglieder.begin(), s_mitglieder.end(), [](const Mitglied &x) { return !x.zuschauer; }))); p.push_back(char(std::clamp(::ps2xGsBridgeOption(24, 0), 0, 99)));
-                        p.push_back(char(s_modus)); p.push_back(char(s_karte)); p.push_back(char(maxSpieler())); p.push_back(char(s_figur));
+                        p.push_back(char(s_modus)); p.push_back(char(s_modus == 0 ? s_koopLevel.load() : s_karte)); p.push_back(char(maxSpieler())); p.push_back(char(s_figur));
                         p.push_back(char(s_zustand >= 4 && s_zustand <= 7 ? 1 : 0));
                         senden(ts2netz::kBroadcast, P_ANNOUNCE, p);
                     }
@@ -9254,6 +10099,7 @@ namespace ts2lobby
 
                 if (const int sg = ts2botmatch::g_planSignal.exchange(0); sg != 0)
                 {
+                    std::fprintf(stderr, "[lobby] plan signal %d (host %d, state %d)\n", sg, s_istHost ? 1 : 0, s_zustand);
                     if (sg == 1 && s_istHost) { for (int i = 0; i < 4; ++i) for (auto &m : s_mitglieder) if (m.vip != tn.vip) senden(m.vip, P_JETZT, ""); s_status = "Waiting for the players to join"; s_jetztOffen = true; }
                     if (sg == 2 && !s_istHost) { for (int i = 0; i < 3; ++i) senden(s_hostVip, P_IMSPIEL, ""); s_zustand = 7; s_status = "In the match"; }
                 }
@@ -9263,7 +10109,21 @@ namespace ts2lobby
                     if (!s_jetztOffen) { std::string p; putStr(p, s_einst); p.push_back(char(1)); for (auto &m : s_mitglieder) if (m.vip != tn.vip && !m.naechste) senden(m.vip, P_START, p); }
                     else for (auto &m : s_mitglieder) if (m.vip != tn.vip && !m.naechste && !s_imSpiel.count(m.vip)) senden(m.vip, P_JETZT, "");
                 }
-                if (s_istHost && s_zustand == 5 && !ts2botmatch::aktiv) { s_zustand = 7; s_status = "In the match"; s_jetztOffen = false; }
+                if (s_istHost && s_zustand == 5 && !ts2botmatch::aktiv && !ts2direkt::laeuft.load() && ts2direkt::auftrag.load() == 0 && (ts2direkt::aus || ts2direkt::phase.load() == 0)) { s_zustand = 7; s_status = "In the match"; s_jetztOffen = false; }
+                if (s_istHost && s_zustand == 5 && !ts2direkt::aus && ts2direkt::phase.load() == 2 && ts2direkt::auftrag.load() == 0)
+                {
+                    size_t gaeste = 0; for (auto &m : s_mitglieder) if (m.vip != tn.vip && !m.naechste && !m.zuschauer) ++gaeste;
+                    if (s_raumAb == 0) s_raumAb = jetzt;
+                    s_status = "Waiting for the players (" + std::to_string(s_imSpiel.size()) + "/" + std::to_string(gaeste) + " in)";
+                    if (gaeste > 0 && s_imSpiel.size() >= gaeste) { ts2direkt::auftrag.store(3); s_status = "Everyone is in, starting"; }
+                    else if (jetzt - s_raumAb > 45000)
+                    {
+                        for (auto &m : s_mitglieder) if (m.vip != tn.vip && !m.naechste && !m.zuschauer && !s_imSpiel.count(m.vip)) chatDazu("*", m.name + " could not join the match");
+                        if (!s_imSpiel.empty()) { ts2direkt::auftrag.store(3); s_status = "Starting without the missing players"; }
+                        else { ts2direkt::auftrag.store(9); }
+                        std::fprintf(stderr, "[lobby] direct start: %zu of %zu players in after 45 s\n", s_imSpiel.size(), gaeste);
+                    }
+                }
                 if (s_istHost && s_zustand == 8 && jetzt >= s_voteEnde)
                 {
                     int n[3] = {}; for (auto &kv : s_stimmen) if (kv.second >= 0 && kv.second < 3) ++n[kv.second];
@@ -9345,10 +10205,11 @@ namespace ts2lobby
             else
             {
                 const int64_t jetzt = ms(); int n = 0, alle = 0;
-                for (auto &kv : s_lobbys) if (jetzt - kv.second.zuletzt < 4000) ++alle;
+                const bool koopL = ts2lobby::art.load() == 2;
+                for (auto &kv : s_lobbys) if (jetzt - kv.second.zuletzt < 4000 && (kv.second.modus == 0) == koopL) ++alle;
                 inf.push_back((online >= 0 ? std::to_string(online) + (online == 1 ? " Player Online" : " Players Online") : std::string("Players Online: ...")) + "   " + std::to_string(alle) + (alle == 1 ? " Game" : " Games"));
-                akt.push_back({"Create Game", "create"});
-                for (auto &kv : s_lobbys) { if (jetzt - kv.second.zuletzt >= 4000 || n >= 4) continue;
+                akt.push_back({koopL ? "Create Co-op Game" : "Create Game", "create"});
+                for (auto &kv : s_lobbys) { if (jetzt - kv.second.zuletzt >= 4000 || n >= 4 || (kv.second.modus == 0) != koopL) continue;
                     if (kv.second.max > 0 && kv.second.spieler >= kv.second.max)
                     {
                         if (kv.second.modus != 0) { ++n; akt.push_back({"Spectate " + kv.second.host.substr(0, 12), "spectate " + std::to_string(kv.first)}); }
@@ -9394,9 +10255,11 @@ namespace ts2lobby
                 }
                 else
                 {
-                    if (s_istHost) { akt.push_back({s_modus == 0 ? "Start Co-op" : "Start Match", "start"}); akt.push_back({std::string("Mode: ") + kAModi[s_modus], "mode"}); if (s_modus != 0) { akt.push_back({std::string("Map: ") + kKarten[s_karte], "map"}); akt.push_back({"Match Settings", "optseite"}); } }
+                    if (s_istHost && s_modus == 0) { akt.push_back({"Start Co-op", "start"}); akt.push_back({std::string("Level: ") + kKoopLevel[s_koopLevel.load()], "klevel"}); akt.push_back({std::string("Difficulty: ") + kKoopStufe[s_koopStufe.load()], "kstufe"}); }
+                    else if (s_istHost) { akt.push_back({"Start Match", "start"}); akt.push_back({std::string("Mode: ") + kAModi[s_modus], "mode"}); if (s_modus != 0) { akt.push_back({std::string("Map: ") + kKarten[s_karte], "map"}); akt.push_back({"Match Settings", "optseite"}); } }
                     else if (meinZuschauer()) akt.push_back({"Watching: you play", ""}), akt.push_back({"when a slot is free", ""});
                     else akt.push_back({ichBereit ? "Not Ready" : "Ready", ichBereit ? "ready 0" : "ready 1"});
+                    if (s_modus == 0 && !s_istHost) { akt.push_back({std::string("Level: ") + kKoopLevel[s_koopLevel.load()], ""}); akt.push_back({std::string("Difficulty: ") + kKoopStufe[s_koopStufe.load()], ""}); }
                     if (s_modus != 0) akt.push_back({std::string("Character: ") + figurName(s_figur), "figurwahl"});
                     akt.push_back({"Leave Lobby", "leave"});
                 }
@@ -9405,12 +10268,13 @@ namespace ts2lobby
             {
                 akt.push_back({s_zustand == 7 ? "Match running" : "Get ready ...", ""});
                 akt.push_back({std::string("Mode: ") + (s_modus == 0 ? std::string("Story Co-op") : std::string(kAModi[s_modus])), ""});
+                if (s_modus == 0) akt.push_back({std::string(kKoopLevel[s_koopLevel.load()]) + ", " + kKoopStufe[s_koopStufe.load()], ""});
                 if (s_modus != 0) { akt.push_back({std::string("Map: ") + kKarten[s_karte], ""}); akt.push_back({std::string("Character: ") + figurName(s_figur), ""}); }
             }
         }
         (void)karteText; (void)karteBild;
         std::vector<LZ> z;
-        s_titel = s_zustand <= 2 ? std::string("Server Browser") : (inf.empty() ? std::string("Online Lobby") : inf[0]).substr(0, 30);
+        s_titel = s_zustand <= 2 ? std::string(ts2lobby::art.load() == 2 ? "Co-op Story" : "Server Browser") : (inf.empty() ? std::string("Online Lobby") : inf[0]).substr(0, 30);
         s_aktionen.clear();
         for (int i = 0; i < 6; ++i)
         {
@@ -9472,8 +10336,8 @@ namespace ts2lobby
     std::string kopfRechts()
     {
         std::lock_guard<std::mutex> l(s_m);
-        if (s_zustand <= 1) return "Server Browser";
-        if (s_zustand == 2) { const int64_t jetzt = ms(); int n = 0; for (auto &kv : s_lobbys) if (jetzt - kv.second.zuletzt < 4000) ++n;
+        if (s_zustand <= 1) return ts2lobby::art.load() == 2 ? "Co-op Story" : "Server Browser";
+        if (s_zustand == 2) { const int64_t jetzt = ms(); int n = 0; const bool koopK = ts2lobby::art.load() == 2; for (auto &kv : s_lobbys) if (jetzt - kv.second.zuletzt < 4000 && (kv.second.modus == 0) == koopK) ++n;
             const int online = ts2netz::tunnel().onlineSpieler.load();
             return (online >= 0 ? std::to_string(online) + " Online   " : std::string()) + std::to_string(n) + (n == 1 ? " Game" : " Games"); }
         const int zu = int(std::count_if(s_mitglieder.begin(), s_mitglieder.end(), [](const Mitglied &x) { return x.zuschauer; }));
@@ -9486,13 +10350,14 @@ namespace ts2lobby
         static const char *kKurz[] = {"Story", "1 on 1", "DM", "TDM", "CTB", "BagTag", "Elim", "Shrink", "Vampire", "Thief", "Flame", "Virus", "Regen", "Leech", "Zones", "Gladiat."};
         std::lock_guard<std::mutex> l(s_m);
         std::vector<BR> z; const int64_t jetzt = ms();
-        std::vector<const Lobby *> v; for (auto &kv : s_lobbys) if (jetzt - kv.second.zuletzt < 4000) v.push_back(&kv.second);
+        const bool koopB = ts2lobby::art.load() == 2;
+        std::vector<const Lobby *> v; for (auto &kv : s_lobbys) if (jetzt - kv.second.zuletzt < 4000 && (kv.second.modus == 0) == koopB) v.push_back(&kv.second);
         std::stable_sort(v.begin(), v.end(), [](const Lobby *a, const Lobby *b) { if (a->status != b->status) return a->status < b->status; return a->spieler > b->spieler; });
         for (const Lobby *lb : v)
         {
             BR e; e.session = lb->session; e.imSpiel = lb->status != 0;
             e.name = lb->host.substr(0, 13) + "'s Game";
-            e.karte = lb->modus == 0 ? std::string("Story") : std::string(kKarten[std::clamp(lb->karte, 0, kKartenN - 1)]).substr(0, 16);
+            e.karte = lb->modus == 0 ? std::string(kKoopLevel[std::clamp(lb->karte, 0, 9)]) : std::string(kKarten[std::clamp(lb->karte, 0, kKartenN - 1)]).substr(0, 16);
             e.modus = lb->modus < 0 ? std::string("-") : kKurz[std::clamp(lb->modus, 0, 15)];
             e.spieler = std::to_string(lb->spieler) + " (" + std::to_string(lb->max > 0 ? lb->max : 8) + ")";
             e.ping = lb->ping < 0 ? std::string("--") : std::to_string(lb->ping);
@@ -9521,7 +10386,7 @@ namespace ts2lobby
                 SP e; e.da = true; e.figur = -1; e.name = kv.second.host.substr(0, 12) + "'s Lobby";
                 const Lobby &lb = kv.second; e.figur = lb.figur;
                 e.status = std::to_string(lb.spieler) + (lb.max > 0 ? " / " + std::to_string(lb.max) : std::string(lb.spieler == 1 ? " player" : " players"));
-                e.zweite = lb.modus < 0 ? (lb.ping < 0 ? std::string() : std::to_string(lb.ping) + " ms") : lb.modus == 0 ? std::string("Story Co-op") : std::string(kAModi[lb.modus]) + "   " + kKarten[lb.karte];
+                e.zweite = lb.modus < 0 ? (lb.ping < 0 ? std::string() : std::to_string(lb.ping) + " ms") : lb.modus == 0 ? std::string("Story Co-op   ") + kKoopLevel[std::clamp(lb.karte, 0, 9)] : std::string(kAModi[lb.modus]) + "   " + kKarten[lb.karte];
 
                 z.push_back(e);
             }
@@ -9601,17 +10466,18 @@ namespace ts2lobby
         auto ping = [](int p) { return p < 0 ? std::string("--") : std::to_string(p) + "ms"; };
         if (s_zustand <= 1)
         {
-            z = {s_zustand == 1 ? "Connecting ..." : "Go Online", s_status.empty() ? "Story co-op online" : s_status.substr(0, 30), " ", "P1 = Cortez, P2 = Hart", "No port forwarding", " ", " ", "Back"};
+            z = {s_zustand == 1 ? "Connecting ..." : "Go Online", s_status.empty() ? (ts2lobby::art.load() == 2 ? "Story co-op online" : "Multiplayer online") : s_status.substr(0, 30), " ", "P1 = Cortez, P2 = Hart", "No port forwarding", " ", " ", "Back"};
         }
         else if (s_zustand == 2)
         {
-            z.push_back("Create Co-op Lobby");
+            const bool koop = ts2lobby::art.load() == 2;
+            z.push_back(koop ? "Create Co-op Lobby" : "Create Match Lobby");
             const int64_t jetzt = ms(); int n = 0;
-            for (auto &kv : s_lobbys) { if (jetzt - kv.second.zuletzt >= 4000 || n >= 5) continue; ++n;
+            for (auto &kv : s_lobbys) { if (jetzt - kv.second.zuletzt >= 4000 || n >= 5 || (kv.second.modus == 0) != koop) continue; ++n;
                 z.push_back(kv.second.host.substr(0, 14) + "  " + std::to_string(kv.second.spieler) + "/2  " + ping(kv.second.ping)); }
             if (n == 0) z.push_back("No open lobby yet");
             while (z.size() < 6) z.push_back(" ");
-            z.push_back("Mode: Story Co-op"); z.push_back("Back");
+            z.push_back(koop ? "Co-op Story only" : "Arcade modes"); z.push_back("Back");
         }
         else
         {
@@ -9680,7 +10546,8 @@ namespace ts2lobby
         int zz; bool host; std::vector<uint32_t> sessions; bool ichBereit = false;
         {
             std::lock_guard<std::mutex> l(s_m); zz = s_zustand; host = s_istHost;
-            const int64_t jetzt = ms(); for (auto &kv : s_lobbys) if (jetzt - kv.second.zuletzt < 4000 && sessions.size() < 5) sessions.push_back(kv.first);
+            const bool koop = ts2lobby::art.load() == 2;
+            const int64_t jetzt = ms(); for (auto &kv : s_lobbys) if (jetzt - kv.second.zuletzt < 4000 && sessions.size() < 5 && (kv.second.modus == 0) == koop) sessions.push_back(kv.first);
             for (auto &m : s_mitglieder) if (m.vip == ts2netz::tunnel().vip) ichBereit = m.bereit;
         }
         std::fprintf(stderr, "[lobby] page row %d (state %d)\n", i, zz);
@@ -9694,7 +10561,7 @@ namespace ts2lobby
         if (zz == 3)
         {
             if (i == 5) befehl(host ? "start" : (ichBereit ? "ready 0" : "ready 1"));
-            if (i == 4 && host) befehl("mode");
+            if (i == 4 && host && ts2lobby::art.load() != 2) befehl("mode");
             if (i == 6 && host) befehl("map");
             if (i == 7) befehl("leave");
         }
@@ -9977,6 +10844,27 @@ namespace ts2netplay
                     }
                 }
             }
+            {
+
+                static const bool nb = std::getenv("TS2_NETBLOCK") != nullptr;
+                if (nb && t <= 9000u)
+                {
+                    std::string z = "[netblock] t=" + std::to_string(t);
+                    for (uint32_t a = 0x004A8000u; a < 0x00560000u; a += 0x1000u)
+                    { uint32_t hb = 2166136261u; for (uint32_t o = 0; o < 0x1000u; o += 4u) { uint32_t w; std::memcpy(&w, rdram + a + o, 4); hb = (hb ^ w) * 16777619u; }
+                      char b2[16]; std::snprintf(b2, sizeof b2, " %08x", hb); z += b2; }
+                    std::fprintf(stderr, "%s\n", z.c_str());
+                }
+
+                static uint32_t rawLo = 0, rawHi = 0; static bool rawInit = false;
+                if (!rawInit) { rawInit = true; if (const char *e = std::getenv("TS2_NETRAW")) std::sscanf(e, "%x:%x", &rawLo, &rawHi); }
+                if (rawHi > rawLo && rawHi - rawLo <= 0x8000u && t <= 900u)
+                {
+                    std::string z = "[netraw] t=" + std::to_string(t);
+                    for (uint32_t a = rawLo & ~3u; a < rawHi; a += 4u) { uint32_t w; std::memcpy(&w, rdram + a, 4); char b2[24]; std::snprintf(b2, sizeof b2, " %x=%08x", a, w); z += b2; }
+                    std::fprintf(stderr, "%s\n", z.c_str());
+                }
+            }
             const uint32_t h = zustandsHash(rdram); s_hashTick[s_ich] = t; s_hash[s_ich] = h;
             uint8_t b[16]; std::memcpy(b, "T2NP", 4); b[4] = 2; b[5] = uint8_t(s_ich); b[6] = b[7] = 0; const uint32_t t32 = uint32_t(t); std::memcpy(b + 8, &t32, 4); std::memcpy(b + 12, &h, 4); sende(b, 16);
         }
@@ -10013,3 +10901,58 @@ TS2_DEFINE(sub_004829E8_0x4829e8, ts2netz::ts2_ezNetCtl_Status)
 TS2_DEFINE(sub_00482B00_0x482b00, ts2netz::ts2_ret0)
 TS2_DEFINE(sub_00482B78_0x482b78, ts2netz::ts2_ret0)
 TS2_DEFINE(sub_00479F90_0x479f90, ts2netz::backend)
+
+#ifdef __linux__
+#include <ucontext.h>
+#include <sys/time.h>
+extern "C" { extern volatile uint32_t g_ts2IopPc; }
+namespace ts2profil
+{
+    constexpr size_t kMax = 1u << 21;
+    static uintptr_t *s_pc = nullptr; static int *s_tid = nullptr; static std::atomic<size_t> s_n{0};
+    static uintptr_t *s_ret = nullptr; static uint32_t *s_iop = nullptr;
+    static void handler(int, siginfo_t *, void *ctx)
+    {
+        const size_t i = s_n.fetch_add(1, std::memory_order_relaxed);
+        if (i >= kMax) return;
+        const ucontext_t *uc = static_cast<const ucontext_t *>(ctx);
+        s_pc[i] = static_cast<uintptr_t>(uc->uc_mcontext.gregs[REG_RIP]);
+        s_tid[i] = static_cast<int>(syscall(SYS_gettid));
+
+        s_ret[i] = *reinterpret_cast<const uintptr_t *>(uc->uc_mcontext.gregs[REG_RSP]);
+        s_iop[i] = g_ts2IopPc;
+    }
+    static void dumpNach(bool stoppen)
+    {
+        const char *p = std::getenv("PS2X_PROFIL"); if (!p || !s_pc) return;
+        if (stoppen) { itimerval aus{}; setitimer(ITIMER_PROF, &aus, nullptr); }
+        std::string tmp = std::string(p) + ".tmp";
+        FILE *f = std::fopen(tmp.c_str(), "w"); if (!f) return;
+        if (FILE *m = std::fopen("/proc/self/maps", "r")) { char z[600]; while (std::fgets(z, sizeof z, m)) std::fprintf(f, "#map %s", z); std::fclose(m); }
+        const size_t k = std::min(s_n.load(), kMax);
+        std::set<int> tids; for (size_t i = 0; i < k; ++i) tids.insert(s_tid[i]);
+        for (int t : tids) { char pfad[64]; std::snprintf(pfad, sizeof pfad, "/proc/self/task/%d/comm", t); char name[64] = "?"; if (FILE *c = std::fopen(pfad, "r")) { if (std::fgets(name, sizeof name, c)) name[std::strcspn(name, "\n")] = 0; std::fclose(c); } std::fprintf(f, "#thread %d %s\n", t, name); }
+        for (size_t i = 0; i < k; ++i) std::fprintf(f, "%lx %d %lx %x\n", static_cast<unsigned long>(s_pc[i]), s_tid[i], static_cast<unsigned long>(s_ret[i]), s_iop[i]);
+        std::fclose(f); std::rename(tmp.c_str(), p);
+    }
+    static void dump() { dumpNach(true); }
+    struct Start
+    {
+        Start()
+        {
+            if (!std::getenv("PS2X_PROFIL")) return;
+            s_pc = static_cast<uintptr_t *>(std::calloc(kMax, sizeof(uintptr_t))); s_tid = static_cast<int *>(std::calloc(kMax, sizeof(int)));
+            s_ret = static_cast<uintptr_t *>(std::calloc(kMax, sizeof(uintptr_t))); s_iop = static_cast<uint32_t *>(std::calloc(kMax, sizeof(uint32_t)));
+            if (!s_pc || !s_tid || !s_ret || !s_iop) return;
+            struct sigaction sa{}; sa.sa_sigaction = handler; sa.sa_flags = SA_SIGINFO | SA_RESTART; sigemptyset(&sa.sa_mask);
+            sigaction(SIGPROF, &sa, nullptr);
+            const char *us = std::getenv("PS2X_PROFIL_US"); const long iv = us ? std::max(200L, std::atol(us)) : 2000L;
+            itimerval t{}; t.it_interval.tv_usec = iv; t.it_value.tv_usec = iv; setitimer(ITIMER_PROF, &t, nullptr);
+            std::atexit(dump); std::at_quick_exit(dump);
+
+            std::thread([] { for (;;) { std::this_thread::sleep_for(std::chrono::seconds(15)); dumpNach(false); } }).detach();
+            std::fprintf(stderr, "[profil] sampling every %ld us -> %s\n", iv, std::getenv("PS2X_PROFIL"));
+        }
+    } s_start;
+}
+#endif

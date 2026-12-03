@@ -999,3 +999,14 @@ async function updateEvent(e) {
   if (S.status.ready && S.status.stale) showStale();
   else if (fertig) showUpdateDone(fertig); else setTimeout(autoUpdate, 1500);
 })();
+
+// Background: Chicago and Planet X take turns, one per launcher start (remembered in the launcher's own storage;
+// without storage the second decides, so it still changes)
+(function () {
+  const bilder = ["img/bg_a.jpg", "img/bg_b.jpg"];
+  let i = 0;
+  try { i = (parseInt(localStorage.getItem("ts2_bg") || "-1", 10) + 1) % bilder.length; localStorage.setItem("ts2_bg", String(i)); }
+  catch (e) { i = Math.floor(Date.now() / 1000) % bilder.length; }
+  const el = document.querySelector(".bgimg");
+  if (el) el.style.backgroundImage = `url(${bilder[i]})`;
+})();

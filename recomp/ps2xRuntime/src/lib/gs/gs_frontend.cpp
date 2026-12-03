@@ -469,6 +469,7 @@ std::atomic<unsigned> g_ps2xPadMaske{0};    // PS2 buttons the override forces r
 std::atomic<unsigned> g_ps2xPadRStickAus{0};        // 1 = the game gets a centred right stick (player 1)
 std::atomic<unsigned> g_ps2xPadRStickSetzen{0};     // 0x10000 | rx | ry << 8 = right stick set by the override (player 1)
 std::atomic<unsigned> g_ps2xPadAchsenRoh{0x80808080u}; // player 1 axes as moved (lx | ly<<8 | rx<<16 | ry<<24)
+std::atomic<void (*)(uint8_t *)> g_ps2xPadLeseHaken{nullptr};   // Pad.cpp scePadRead (pad 1): game-thread input moment for the override (#32)
 std::atomic<unsigned> g_ps2xPadRoh{0};      // player 1 buttons as the player pressed them (without Zusatz/Maske)
 // Mouse aiming: relative mouse movement collected since the last call (only while the game window captures the mouse).
 // Returns: 0 = mouse not captured (menu open, window without focus, mouse aiming off), otherwise 1.

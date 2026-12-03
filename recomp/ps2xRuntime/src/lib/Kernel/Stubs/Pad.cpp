@@ -10,6 +10,10 @@ void ps2xGsBridgeRumble(int smallOn, int large);   // gs_frontend.cpp: vibration
 bool ps2xPadPortPresent(int port);
 bool ps2xPadPlayerPresent(int player);
 int ps2xPadPlayer(int port, int slot);
+#include <atomic>
+// gs_frontend.cpp: called on the game thread when the game reads pad 1 (port 0, slot 0), the moment the original takes its
+// input for the frame. The TS2 override puts mouse / modern pad aiming there instead of on the VBlank thread (issue #32).
+extern std::atomic<void (*)(uint8_t *)> g_ps2xPadLeseHaken;
 #include <set>
 #include <string>
 
@@ -688,6 +692,7 @@ namespace ps2_stubs
         }
 
         ps2TraceGuestRangeWrite(rdram, dataAddr, 32u, "scePadRead", ctx);
+        if (port == 0 && slot == 0) if (auto h = g_ps2xPadLeseHaken.load(std::memory_order_relaxed)) h(rdram);
         if (!readPadPortData(port, slot, runtime, data, dataAddr))
         {
             ps2xPadLogOnce("Read", port, slot, 0);
@@ -717,6 +722,15 @@ namespace ps2_stubs
         });
 
         ps2xPadLogOnce("Read", port, slot, 1);
+        {   // TS2_PADREAD_LOG=1 (2 Dec, multitap research): every change of the button bytes per port/slot as the game reads them
+            static const bool rl = std::getenv("TS2_PADREAD_LOG") != nullptr;
+            static uint16_t last[2][4] = {{0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF}, {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF}};
+            if (rl && port >= 0 && port < 2 && slot >= 0 && slot < 4)
+            {
+                const uint16_t b = static_cast<uint16_t>(data[2] | (data[3] << 8));
+                if (b != last[port][slot]) { last[port][slot] = b; std::fprintf(stderr, "[padread] port %d slot %d buttons %04X lx %02X ly %02X\n", port, slot, b, data[6], data[7]); }
+            }
+        }
         setReturnS32(ctx, 1);
     }
 
@@ -836,6 +850,8 @@ namespace ps2_stubs
         }
 
         portState->analogMode = (getRegU32(ctx, 6) != 0u);
+        { static const bool log = std::getenv("TS2_PADMODE_LOG") != nullptr;   // tests: which port the game switches to analog
+          if (log) std::fprintf(stderr, "[pad] setMainMode port %u slot %u mode %u lock %u\n", getRegU32(ctx, 4), getRegU32(ctx, 5), getRegU32(ctx, 6), getRegU32(ctx, 7)); }
         portState->reqState = 0u;
         queueExecCmdStateLocked(*portState);
         setReturnS32(ctx, 1);

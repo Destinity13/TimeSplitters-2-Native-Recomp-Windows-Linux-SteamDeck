@@ -50,8 +50,12 @@ static inline constexpr bool Ps2IsPhysicalSpecialAddress(uint32_t physAddr)
            (physAddr >= PS2_VU0_DATA_BASE && physAddr < (PS2_VU1_CODE_BASE + PS2_VU1_CODE_SIZE));
 }
 
-static inline constexpr bool Ps2IsSpecialAddress(uint32_t addr)
+// Called for almost every guest load/store (profile pc837: 1.3 % of the EE thread as an out of line call).
+// Fast path: everything below 0x10000000 is main RAM (or its unused space), never a special area.
+__attribute__((always_inline)) static inline constexpr bool Ps2IsSpecialAddress(uint32_t addr)
 {
+    if (addr < PS2_IO_BASE)
+        return false;
     if (Ps2IsKseg23Address(addr))
         return true;
 

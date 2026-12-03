@@ -268,3 +268,6 @@ tr.gpf { outline: 0 !important; box-shadow: none !important; } tr.gpf td { backg
   font-size: 12px; color: #c9ced8; pointer-events: none; opacity: 0; transition: opacity .25s; white-space: nowrap; }
 .gphint.on { opacity: 1; } .gphint b { color: #ff8a1f; font-weight: 600; }
 body.gp :focus:not(.gpf) { outline: none !important; box-shadow: none; }
+
+.logo { display: flex; align-items: center; gap: 16px; }
+.logo .emb { height: 92px; width: auto; filter: drop-shadow(0 4px 14px rgba(0,0,0,.6)) drop-shadow(0 0 18px rgba(242,107,29,.35)); }

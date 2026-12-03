@@ -1,3 +1,5 @@
+#include <cstdlib>
+#include <cstring>
 #include "ps2x/iop/spu_bridge.h"
 #include "iop_emulator.h"
 #include "imports/iop_cdvd.h"
@@ -25,6 +27,8 @@
 #include <span>
 #include <sstream>
 #include <utility>
+
+extern "C" { volatile uint32_t g_ts2IopPc = 0; }
 
 namespace ps2x::iop::detail
 {
@@ -133,6 +137,8 @@ namespace ps2x::iop::detail
             totalCycles = 0;
             totalInstructions = 0;
             eeCycleCarry = 0;
+            eeLockedTarget = 0;
+            eeLockedInit = false;
             activeCpu = nullptr;
             lastError.clear();
             servicingDmaInterrupts = false;
@@ -178,11 +184,17 @@ namespace ps2x::iop::detail
 
         void schedulePendingDma()
         {
+            // Runs after every IOP instruction. The braces were missing: the cache refresh below ran each instruction
+            // (a std::map walk) although only a new DMA start changes the map here. Same result, braces added.
+            if (!memory.dmaStartPending())
+                return;
             if (const auto dma = memory.takeDmaStart())
+            {
                 pendingDmaInterrupts[dma->irq] = totalCycles + dma->delayCycles;
                 nextDmaDue = UINT64_MAX;
                 for (const auto &[pirq, pcycle] : pendingDmaInterrupts)
                     nextDmaDue = std::min(nextDmaDue, pcycle);
+            }
         }
 
         bool readRam(uint32_t address, void *destination, size_t size) const
@@ -372,7 +384,8 @@ namespace ps2x::iop::detail
                 cpu.stopped = true;
                 return false;
             }
-            if (physicalAddress(cpu.pc) >= kRamSize)
+            const uint32_t physPc = physicalAddress(cpu.pc);
+            if (physPc >= kRamSize)
             {
                 std::ostringstream out;
                 out << "[IOP] execution outside RAM pc=0x" << std::hex << cpu.pc;
@@ -383,6 +396,12 @@ namespace ps2x::iop::detail
             if (checkInterrupt(cpu))
                 return true;
 
+            // Import stubs start with "jr ra" (0x03E00008); look at the word inline before the out of line decode
+            // (asked for every IOP instruction). Same result: decode returns nothing for any other word.
+            uint32_t word = 0u;
+            if ((physPc & 3u) == 0u)
+                std::memcpy(&word, memory.ram().data() + physPc, sizeof(word));
+            if (((physPc & 3u) != 0u || word == 0x03E00008u))
             if (const auto import = imports.decode(cpu.pc))
             {
                 const ImportDisposition disposition = dispatchImport(*import, cpu);
@@ -396,6 +415,7 @@ namespace ps2x::iop::detail
             }
 
             g_spuIopCycle = totalCycles;
+            g_ts2IopPc = cpu.pc;   // profiler (PS2X_PROFIL): which IOP code runs when a sample hits the interpreter
             const bool running = cpuCore.executeInstruction(cpu);
             schedulePendingDma();
             ++totalInstructions;
@@ -571,10 +591,11 @@ namespace ps2x::iop::detail
         static constexpr uint64_t kSpuSliceCycles = 768u; // ~ 1 output sample (48 kHz) at 36.864 MHz
         uint64_t lastSpuAsync = 0;
         bool servicingSpu = false;
-        void serviceSpu()
+        // returns true when an SPU2 interrupt was dispatched (a thread may have become ready)
+        bool serviceSpu()
         {
             if (!g_spuBridge.async || servicingSpu)
-                return;
+                return false;
             g_spuIopCycle = totalCycles;
             if (totalCycles - lastSpuAsync >= kSpuSliceCycles)
             {
@@ -583,7 +604,7 @@ namespace ps2x::iop::detail
             }
             const unsigned int m = g_spuBridge.takeIrqs ? g_spuBridge.takeIrqs() : 0u;
             if (!m)
-                return;
+                return false;
             servicingSpu = true;
             try
             {
@@ -597,6 +618,7 @@ namespace ps2x::iop::detail
                 throw;
             }
             servicingSpu = false;
+            return true;
         }
 
         void runCycles(uint64_t cycles) noexcept
@@ -618,6 +640,24 @@ namespace ps2x::iop::detail
                         if (!pendingGuestCallbacks.empty())
                             nextWake = std::min(nextWake, pendingGuestCallbacks.begin()->first);
                         nextWake = timrman.nextEventCycle(nextWake);
+                        // Idle IOP (all threads waiting): until the next thread wake, DMA, callback or timer event nothing
+                        // but the SPU2 can change state, so step the SPU2 from output sample to output sample (every 768
+                        // cycles, exactly as before and as PCSX2) without re-running the whole scheduler round for each
+                        // sample. An SPU2 interrupt can ready a thread -> back to the full round at once.
+                        // Profile pc838: the scheduler rounds while idle were ~3.5 % of all CPU time. TS2_IOP_LEERLAUF=0 = old.
+                        static const bool leerlauf = [] { const char *e = std::getenv("TS2_IOP_LEERLAUF"); return !(e && *e == '0'); }();
+                        if (leerlauf && g_spuBridge.async && !servicingSpu)
+                        {
+                            const uint64_t grenze = std::min(target, nextWake);
+                            bool irq = false;
+                            while (!irq && lastSpuAsync + kSpuSliceCycles < grenze)
+                            {
+                                totalCycles = std::max(totalCycles + 1u, lastSpuAsync + kSpuSliceCycles);
+                                irq = serviceSpu();
+                            }
+                            if (irq)
+                                continue;   // full round now: the interrupt may have readied a thread
+                        }
                         if (g_spuBridge.async)
                             nextWake = std::min(nextWake, lastSpuAsync + kSpuSliceCycles);
                         totalCycles = std::max(totalCycles + 1u, std::min(target, nextWake));
@@ -751,6 +791,13 @@ namespace ps2x::iop::detail
         uint64_t totalCycles = 0;
         uint64_t totalInstructions = 0;
         uint64_t eeCycleCarry = 0;
+        // IOP clock locked to the EE (PCSX2: IOP = EE / 8, always). Synchronous IOP work (RPC servers, callbacks,
+        // callFunction) also advances totalCycles; with a relative target that time was never paid back and the IOP
+        // clock, and with it the SPU2 output, ran ~0.7 % ahead of the EE: 806 instead of 801 samples per NTSC frame,
+        // sounds in long cutscenes came earlier and earlier against the picture. The target is now absolute: IOP time
+        // spent in a synchronous call is repaid from the following EE slices. PS2X_IOP_LOCK=0 = old behaviour.
+        uint64_t eeLockedTarget = 0;
+        bool eeLockedInit = false;
         CpuState *activeCpu = nullptr;
         std::string lastError;
         bool servicingDmaInterrupts = false;
@@ -793,8 +840,22 @@ namespace ps2x::iop::detail
         const uint64_t total = m_impl->eeCycleCarry + eeCycles;
         const uint64_t iopCycles = total / 8u;
         m_impl->eeCycleCarry = total % 8u;
-        if (iopCycles)
-            m_impl->runCycles(iopCycles);
+        static const bool lockOn = [] { const char *e = std::getenv("PS2X_IOP_LOCK"); return !(e && *e == '0'); }();
+        if (!lockOn)
+        {
+            if (iopCycles)
+                m_impl->runCycles(iopCycles);
+            return;
+        }
+        auto &im = *m_impl;
+        if (!im.eeLockedInit) { im.eeLockedTarget = im.totalCycles; im.eeLockedInit = true; }
+        im.eeLockedTarget += iopCycles;
+        // a debt larger than two frames (loading, long synchronous calls) is not repaid any more: the IOP must not stall
+        constexpr uint64_t kMaxDebt = 2u * 614400u;
+        if (im.totalCycles > im.eeLockedTarget + kMaxDebt)
+            im.eeLockedTarget = im.totalCycles - kMaxDebt;
+        if (im.eeLockedTarget > im.totalCycles)
+            im.runCycles(im.eeLockedTarget - im.totalCycles);
     }
 
     RpcResult IopEmulator::handleRpc(const RpcRequest &request)
