@@ -4164,8 +4164,10 @@ static const int kBotSetsN = 9;
 				{
 					// FOV slider (back 2 Dec): held back since 1.3.3 because the lamp stars vanished at higher values (flareGfx
 					// 0x30A0D0 tested the depth with its own 60 degree projection); the game side now scales that projection.
-					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-					ImGui::SliderInt(tr("Field of view"), &c.fov, 60, 110, c.fov == 60 ? tr("60 (original)") : "%d");
+					// 3 Dec (user test, FOV 110: world parts shifting against each other while turning): the game computes parts of
+					// the scene (room visibility, objects, weapon) with its built-in 60 degrees. Slider held back until all of them
+					// follow; 60 for everyone (also old settings files with 90/110).
+					ImGui::TextDisabled("%s", tr("Field of view: 60 (original). The slider comes back in a later update."));
 				}
 				if (c.aspect != before.aspect)
 					ImGui::TextDisabled("%s", tr("Takes full effect after the next area change or restart."));
@@ -6636,7 +6638,7 @@ PS2XGS_API int ps2xgs_option(int id, int fallback)
 		case 35: return ps2xmenu::onlinePlus() ? 0 : ps2xmenu::cfg.cheatHealth;
 		case 36: return ps2xmenu::onlinePlus() ? 0 : ps2xmenu::cfg.cheatArmor;
 		case 37: return ps2xmenu::onlinePlus() ? 0 : ps2xmenu::cfg.cheatAmmo;
-		case 38: return ps2xmenu::cfg.fov;   // field of view, 60 = original (slider back 2 Dec, lamp stars fixed on the game side)
+		case 38: return 60;   // held back 3 Dec (see the settings page), cfg.fov stays in the file for later   // field of view, 60 = original (slider back 2 Dec, lamp stars fixed on the game side)
 		case 39: return ps2xin::waffenTaste.exchange(0);
 		case 12: return ps2xmenu::cfg.scope;
 		case 15: return ps2xmenu::onlinePlus() ? ps2xmenu::cfg.impact : 0;
