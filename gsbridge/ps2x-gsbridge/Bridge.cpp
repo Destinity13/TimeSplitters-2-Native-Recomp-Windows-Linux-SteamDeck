@@ -407,10 +407,10 @@ void Host::OnPerformanceMetricsUpdated()
 	// PS2XGS_PERFLOG=1: log the real game frame rate (as in the FPS display) and VBlanks/s
 	static const bool perflog = std::getenv("PS2XGS_PERFLOG") != nullptr;
 	if (perflog)
-		Console.WriteLn(fmt::format("[ps2xperf] FPS {:.2f} ({}) | VPS {:.2f} | Bildzeit {:.2f} ms", PerformanceMetrics::GetInternalFPS(),
+		Console.WriteLn(fmt::format("[ps2xperf] FPS {:.2f} ({}) | VPS {:.2f} | Bildzeit {:.2f} ms | max {:.2f} ms", PerformanceMetrics::GetInternalFPS(),
 			PerformanceMetrics::GetInternalFPSMethod() == PerformanceMetrics::InternalFPSMethod::GSPrivilegedRegister ? "P" :
 			PerformanceMetrics::GetInternalFPSMethod() == PerformanceMetrics::InternalFPSMethod::DISPFBBlit ? "B" : "-",
-			PerformanceMetrics::GetFPS(), PerformanceMetrics::GetAverageFrameTime()));
+			PerformanceMetrics::GetFPS(), PerformanceMetrics::GetAverageFrameTime(), PerformanceMetrics::GetMaximumFrameTime()));   // max = worst frame of the interval (stutter)
 	if (s_perf_enable)
 	{
 		s_perf_updates += 1.0f;
