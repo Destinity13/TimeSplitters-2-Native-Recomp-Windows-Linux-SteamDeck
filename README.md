@@ -1,5 +1,6 @@
 > [!IMPORTANT]
-> **Sorry, and what happens next: a full rework of Crystal Cut.** The last updates stacked fixes on top of fixes and broke things that worked before. We are rebuilding every system on a clean base that behaves exactly like the game does in PCSX2, keeping every feature as a clean option on top, and testing on the setups you actually play on before anything ships. [Read the full post](news/2026-12-01-sorry-and-full-rework.md)
+> **Crystal Cut 1.5: The Rework is out, and we have a Discord!** Every system was rebuilt on a clean base that plays like the original in PCSX2, with every extra as a clean option on top. [Read the patch notes](news/2026-12-03-patch-notes-1-5-0.md)<br>
+> **[Join the TS2 Crystal Cut Discord](https://discord.gg/2pG9a8HNSh)** for patch notes, quick help and finding people to play online with.
 
 <div align="center">
 
