@@ -4,6 +4,7 @@ Patch notes, dev logs and what we're working on next. The same posts also show u
 
 | Date | Post | Type |
 |---|---|---|
+| 2026-12-04 | **[The TS2 Crystal Cut Discord is live](2026-12-04-discord-is-live.md)** | Community |
 | 2026-12-04 | **[Crystal Cut 1.5: The Rework](2026-12-03-patch-notes-1-5-0.md)** | Release |
 | 2026-12-03 | [Devlog: Rework Day 3](2026-12-03-devlog-rework-day-3.md) | Devlog |
 | 2026-12-02 | [Devlog: Rework Day 2](2026-12-02-devlog-rework-day-2.md) | Devlog |

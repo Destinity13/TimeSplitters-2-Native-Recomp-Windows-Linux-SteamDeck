@@ -7,6 +7,7 @@
     news: `https://raw.githubusercontent.com/${REPO}/main/launcher/news.json`,
     releases: `https://api.github.com/repos/${REPO}/releases?per_page=8`,
     repo: `https://github.com/${REPO}`,
+    discord: "https://discord.gg/2pG9a8HNSh",
   };
 
   if (T && T.core) {

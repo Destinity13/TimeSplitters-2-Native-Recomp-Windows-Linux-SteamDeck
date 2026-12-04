@@ -271,3 +271,5 @@ body.gp :focus:not(.gpf) { outline: none !important; box-shadow: none; }
 
 .logo { display: flex; align-items: center; gap: 16px; }
 .logo .emb { height: 92px; width: auto; filter: drop-shadow(0 4px 14px rgba(0,0,0,.6)) drop-shadow(0 0 18px rgba(242,107,29,.35)); }
+.lang.discord { display: inline-flex; align-items: center; gap: 6px; color: #fff; background: #5865F2; border-color: #5865F2; }
+.lang.discord:hover { background: #4752c4; }

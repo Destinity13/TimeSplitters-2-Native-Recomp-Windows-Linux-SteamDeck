@@ -17,13 +17,14 @@ And light enough for old laptops and handhelds.**
 [![Linux](https://img.shields.io/badge/Linux-any%20distro-fcc624?style=for-the-badge&logo=linux&logoColor=black)](#play-it)
 [![Steam Deck](https://img.shields.io/badge/Steam%20Deck-plays-1a9fff?style=for-the-badge&logo=steamdeck&logoColor=white)](#play-it)
 [![Online](https://img.shields.io/badge/online-lobbies%20%2B%20co--op-8e44ad?style=for-the-badge)](#online)
+[![Discord](https://img.shields.io/badge/Discord-join%20us-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/2pG9a8HNSh)
 
 [![Listed on PlayPorted](https://playported.com/badge.svg)](https://playported.com/ports/1340-timesplitters-2/)
 [![Verified](https://img.shields.io/badge/verified-against%20PCSX2-orange)](docs/VERIFICATION.md)
 [![AI-assisted](https://img.shields.io/badge/AI--assisted-Claude-d97757)](#ai-disclosure)
 [![License](https://img.shields.io/badge/license-GPL--3.0-green)](LICENSE)
 
-[News](news/README.md) · [Original vs Crystal Cut](#original-vs-crystal-cut) · [Play it](#play-it) · [Launcher](#the-launcher) · [Online](#online) · [Weak PCs](#runs-on-weak-pcs-too) · [Crystal Cut](#crystal-cut-restored-from-the-disc) · [Gallery](#gallery) · [FAQ](#faq) · [Guide](docs/GUIDE.md) · [Legal](LEGAL.md)
+[News](news/README.md) · [Discord](https://discord.gg/2pG9a8HNSh) · [Original vs Crystal Cut](#original-vs-crystal-cut) · [Play it](#play-it) · [Launcher](#the-launcher) · [Online](#online) · [Weak PCs](#runs-on-weak-pcs-too) · [Crystal Cut](#crystal-cut-restored-from-the-disc) · [Gallery](#gallery) · [FAQ](#faq) · [Guide](docs/GUIDE.md) · [Legal](LEGAL.md)
 
 </div>
 
@@ -32,8 +33,8 @@ And light enough for old laptops and handhelds.**
 
 <table>
 <tr>
+<td width="50%" valign="top"><a href="https://discord.gg/2pG9a8HNSh"><img src="news/img/discord-live.jpg" width="100%" alt=""></a><br><sub>2026-12-04 · Community</sub><br><b><a href="https://discord.gg/2pG9a8HNSh">The TS2 Crystal Cut Discord is live</a></b><br><sub>Patch notes, quick help, finding people for online matches and your ideas for the port, all in one place. <a href="news/2026-12-04-discord-is-live.md">More</a></sub></td>
 <td width="50%" valign="top"><a href="news/2026-12-03-patch-notes-1-5-0.md"><img src="news/img/hero-1-5.jpg" width="100%" alt=""></a><br><sub>2026-12-04 · Release</sub><br><b><a href="news/2026-12-03-patch-notes-1-5-0.md">Crystal Cut 1.5: The Rework</a></b><br><sub>The whole game checked 1:1 against PCSX2, Co-op Story in one click, USA and PAL in the same matches, widescreen fixes everywhere, smoother mouse aiming, 7 % less CPU and a new launcher look.</sub></td>
-<td width="50%" valign="top"><a href="news/2026-12-03-devlog-rework-day-3.md"><img src="news/img/devlog-rework-day-3.jpg" width="100%" alt=""></a><br><sub>2026-12-03 · Devlog</sub><br><b><a href="news/2026-12-03-devlog-rework-day-3.md">Devlog: Rework Day 3</a></b><br><sub>Mounted guns with the mouse, modern gamepad aiming with a mouse plugged in, the field of view slider is back and no stutter in play.</sub></td>
 
 </tr>
 </table>
@@ -293,6 +294,7 @@ Everything we found on the disc, including what can't be played: [1.3.0 patch no
 | **Windows blocks the launcher or the setup stops at "Recompiling"** | That is Smart App Control (Windows 11). It blocks every unsigned program, and your build is compiled on your own PC, so it can never be signed. Turn it off: Windows Security, App & browser control, Smart App Control, Off. Then start the setup again. |
 | **My PC is old, will it run?** | Very likely. Pick the Weak PC preset in the launcher or the game menu, 1x resolution is enough for a sharp picture on a laptop screen. See [Weak PCs](#runs-on-weak-pcs-too). |
 | **Can I use the launcher with a controller?** | Yes, completely: D-pad or stick, A, B, L1 and R1. That is how it works on the Steam Deck in Game Mode. |
+| **Where can I find people to play with or get quick help?** | On our [Discord](https://discord.gg/2pG9a8HNSh): #looking-for-game for matches and open servers, the #help forum for setup questions. Bug reports still go to GitHub Issues. |
 | **Does it change how the game plays?** | Not unless you want it to. The Original edition is the game from 2002. Every extra is a switch. |
 
 ## Documentation
