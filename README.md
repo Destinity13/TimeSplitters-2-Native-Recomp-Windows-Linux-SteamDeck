@@ -32,8 +32,8 @@ And light enough for old laptops and handhelds.**
 
 <table>
 <tr>
+<td width="50%" valign="top"><a href="news/2026-12-03-patch-notes-1-5-0.md"><img src="news/img/hero-1-5.jpg" width="100%" alt=""></a><br><sub>2026-12-04 · Release</sub><br><b><a href="news/2026-12-03-patch-notes-1-5-0.md">Crystal Cut 1.5: The Rework</a></b><br><sub>The whole game checked 1:1 against PCSX2, Co-op Story in one click, USA and PAL in the same matches, widescreen fixes everywhere, smoother mouse aiming, 7 % less CPU and a new launcher look.</sub></td>
 <td width="50%" valign="top"><a href="news/2026-12-03-devlog-rework-day-3.md"><img src="news/img/devlog-rework-day-3.jpg" width="100%" alt=""></a><br><sub>2026-12-03 · Devlog</sub><br><b><a href="news/2026-12-03-devlog-rework-day-3.md">Devlog: Rework Day 3</a></b><br><sub>Mounted guns with the mouse, modern gamepad aiming with a mouse plugged in, the field of view slider is back and no stutter in play.</sub></td>
-<td width="50%" valign="top"><a href="news/2026-12-02-devlog-rework-day-2.md"><img src="news/img/devlog-rework-day-2.jpg" width="100%" alt=""></a><br><sub>2026-12-02 · Devlog</sub><br><b><a href="news/2026-12-02-devlog-rework-day-2.md">Devlog: Rework Day 2</a></b><br><sub>Story co op rebuilt with its own menu entry, PAL medals fixed, LAN gateways found on their own and almost 700 graphics tests.</sub></td>
 
 </tr>
 </table>
@@ -42,7 +42,7 @@ And light enough for old laptops and handhelds.**
 <!-- news:end -->
 
 > [!IMPORTANT]
-> **Current version: Crystal Cut 1.4.5.1 (Hotfix).** [Patch notes](news/2026-11-30-patch-notes-1-4-5-1.md) · [▶ Trailer](https://www.youtube.com/watch?v=yokI0wn3hA0) · [Step by step guide](docs/GUIDE.md)
+> **Current version: Crystal Cut 1.5.0 (The Rework).** [Patch notes](news/2026-12-03-patch-notes-1-5-0.md) · [▶ Trailer](https://www.youtube.com/watch?v=yokI0wn3hA0) · [Step by step guide](docs/GUIDE.md)
 > On 1.3.1 or newer: start the launcher and press **Update**. Saves and settings are kept, the game is set up again by itself.
 > On 1.2 or older: extract the new version into a new folder and set it up once with your disc. Copy your old `savedata` folder over to keep your saves.
 

@@ -5,6 +5,22 @@
 Every runtime build gets a number (`pcNNN`). Only builds that changed something visible are listed; the bug details
 are in [FINDINGS](FINDINGS.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md).
 
+## 4 December 2026: 1.5.0 The Rework
+
+| Area | What changed | Checked |
+|---|---|---|
+| **Rundown** | every system checked against PCSX2 (graphics, timing, CPU, sound, input, game content); features as switchable layers | 10 story levels vs PCSX2, 45 Arcade League matches, 19 of 19 specials |
+| **Co-op Story** | own main menu entry, host picks level and difficulty, direct start on every PC | 2 PCs online, 3 players local, PAL |
+| **Multiplayer** | direct start into the match (about 11 s), USA and PAL in the same matches | 2 PCs, slow guest, USA/PAL both ways |
+| **Online** | mouse and modern aiming turn smoothly in online matches, no black shapes in the sky, sound after the co-op start, Online+ feedback extras removed, co-op lobby passes level and settings to every PC | 2 PCs, 12,000 frames compared per player |
+| **Radar** | PAL radar ring and dots together in 16:9 (PAL picture top), radar stays in one piece while its pulse grows | 250 frames USA and PAL |
+| **Widescreen** | minigames (#43), skull icon (#51), mission text rows, PAL ultrawide | HUD 4:3 to 32:9, 30 of 30 stability runs |
+| **Input** | stairs judder with mouse (#53, `TS2_BLICK_HALTEN`), crosshair always on (#54), mouse turrets (#48), modern pad with mouse (#32, #50) | 290 of 290 frames steady |
+| **Graphics** | trilinear Forced only with texture packs, PCSX2 dithering default, health arc option only fades the arc, field of view fixed at 60 for now | PCSX2 comparison, 10 levels scanned USA and PAL |
+| **PAL** | challenge limits at 60 Hz, online co-op full screen per PC, plays with USA in Multiplayer (story co-op same disc for now) | PAL regression and package gate 15 of 15 |
+| **Performance** | IOP idle stepping, IOP fetch from RAM, RAM fast path, pacing yield on 4 cores or fewer, HUD/clear picture fast path | gameplay CPU 0.377 to 0.357 cores (Siberia, 2 cores) |
+| **Launcher** | crystal logo and icon, Chicago and Planet X backgrounds in turn, saves in `savedata` (#52) | package check, setup from USA and PAL disc |
+
 ## 30 November 2026: 1.4.5.1 Hotfix: steady crosshair holds still
 
 | Area | What changed | Checked |

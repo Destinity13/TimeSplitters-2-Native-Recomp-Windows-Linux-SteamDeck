@@ -1,3 +1,4 @@
+#include <deque>
 #include <array>
 #include <cmath>
 #include <climits>
@@ -3461,6 +3462,16 @@ struct Ps2xHudBox { float x0, x1, y0, y1; };
 // Edge-anchored HUD blocks of the previous frame (narrow, centred in the left/right third): written by ps2xHudFix,
 // read by the radar rule (TS2 arcade radar: ring, half ring, blips and backing panel must move to the edge together)
 static std::vector<Ps2xHudBox> s_ps2xRandBloecke;
+struct Ps2xRandMerk { Ps2xHudBox b; uint64_t bild; };
+static std::vector<Ps2xRandMerk> s_ps2xRandMerk;   // edge blocks of the last 60 frames (see ps2xHudFix)
+// game category from the game side (TS2 game setup +0x4C: 3 = Arcade, 4 = Story); -1 = unknown. The 3D radar exists only in
+// Arcade matches (3 Dec: in Story the rule moved pieces of the PAL Siberia light shafts next to snow blocks: black chevrons).
+std::atomic<int> g_ps2xSpielArt{-1};
+// Top of the game picture in drawing coordinates: 0 on the USA disc, -32 on PAL (512 lines, the picture reaches 32 lines
+// above the USA top; 4 Dec, PAL deathmatch radar at y -21..76 was taken for "outside the picture" and not moved with its
+// blips). Set by the game override every VBlank.
+std::atomic<int> g_ps2xBildOben{0};
+static inline float ps2xBildO() { return static_cast<float>(g_ps2xBildOben.load(std::memory_order_relaxed)); }
 // Packet belongs to an edge HUD block when its centre lies in the block (+-24 px) and it is not wider than 200 px. Full
 // containment missed the radar ping ring: it grows past the block, was left unsqueezed and showed as a wide ellipse
 // over the radar for a few frames (trailer check 30 Nov).
@@ -3576,6 +3587,22 @@ static uint64_t s_ps2xAlpha1Log = 0;   // ALPHA_1 (A+D 0x42), for the PS2X_HUDLO
     const uint64_t a = std::strtoull(e, nullptr, 10); const char *m = std::strchr(e, '-'); return std::pair<uint64_t, uint64_t>{a, m ? std::strtoull(m + 1, nullptr, 10) : a}; }();\
     if (bild >= wb.first && bild <= wb.second) std::fprintf(stderr, "[warum] t=%llu line %d x %.0f-%.0f y %.0f-%.0f nV %u n3d %u prims %03x\n", (unsigned long long)bild, __LINE__,\
         (mn - ofx) / 16.0f, (mx - ofx) / 16.0f, (ymn - ofy) / 16.0f, (ymx - ofy) / 16.0f, nVert, n3d, primSeen); } while (0)
+// a block counts as steady when every one of the last n frames had a block with the same left or right edge and the
+// same top or bottom edge (within 4 px); counters that change their width keep one edge
+static bool ps2xHudImBildPruefen() { static const bool v = [] { const char *e = std::getenv("TS2_HUD_IMBILD"); return !(e && *e == '0'); }(); return v; }
+static bool ps2xHudStabil(const std::deque<std::vector<Ps2xHudBox>> &verlauf, const Ps2xHudBox &g, int n)
+{
+    if (n <= 0) return true;
+    if (static_cast<int>(verlauf.size()) < n) return false;
+    for (const auto &bild : verlauf)
+    {
+        bool da = false;
+        for (const auto &h : bild)
+            if ((std::fabs(h.x0 - g.x0) <= 4.0f || std::fabs(h.x1 - g.x1) <= 4.0f) && (std::fabs(h.y0 - g.y0) <= 4.0f || std::fabs(h.y1 - g.y1) <= 4.0f)) { da = true; break; }
+        if (!da) return false;
+    }
+    return true;
+}
 static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> &out, uint64_t bild)
 {
     const uint64_t scStart = s_ps2xScissor1;   // state at the start of this packet
@@ -3835,14 +3862,21 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
     if (mn > mx)
     {
         static const bool radarFix3d = [] { const char *e = std::getenv("TS2_RADAR_FIX"); return !(e && *e == '0'); }();
-        if (radarFix3d && !s_ps2xRandBloecke.empty() && n3d && n3d < 96 && ((s_ps2xTest1 >> 17) & 3) == 1)   // ZTST ALWAYS: HUD, not world
+        if (radarFix3d && (!s_ps2xRandBloecke.empty() || !s_ps2xRandMerk.empty()) && n3d && n3d < 96 && ((s_ps2xTest1 >> 17) & 3) == 1)   // ZTST ALWAYS: HUD, not world
         {
             int32_t a = INT32_MAX, b = INT32_MIN, c = INT32_MAX, d = INT32_MIN;
             walk([&](uint32_t o, bool, bool ad) { uint16_t x, y; std::memcpy(&x, data + o, 2); std::memcpy(&y, data + o + (ad ? 2 : 4), 2);
                 a = std::min<int32_t>(a, x); b = std::max<int32_t>(b, x); c = std::min<int32_t>(c, y); d = std::max<int32_t>(d, y); });
             const float x0 = (a - static_cast<float>(ofx)) / 16.0f, x1 = (b - static_cast<float>(ofx)) / 16.0f, y0 = (c - static_cast<float>(ofy)) / 16.0f, y1 = (d - static_cast<float>(ofy)) / 16.0f;
             const Ps2xHudBox *blk = nullptr;
-            for (const auto &g : s_ps2xRandBloecke) if (ps2xImRandBlock(g, x0, x1, y0, y1)) { blk = &g; break; }
+            // 3 Dec (black spikes in the PAL sky): the sky dome is drawn without a depth test as well; a piece of it that touched
+            // an edge block (screen-space snow) was squeezed towards the edge, a corner far outside the picture came in as a
+            // long black spike. Radar parts are small and lie inside the picture. TS2_RADAR_STRENG=0 = old rule.
+            static const bool streng = [] { const char *e = std::getenv("TS2_RADAR_STRENG"); return !(e && *e == '0'); }();
+            const bool radarForm = !streng || (x1 - x0 <= 200.0f && y1 - y0 <= 200.0f && x0 >= -8.0f && x1 <= 648.0f && y0 >= ps2xBildO() - 8.0f && y1 <= 520.0f);
+            const int art = g_ps2xSpielArt.load(std::memory_order_relaxed);
+            if (radarForm && art != 4) for (const auto &g : s_ps2xRandBloecke) if (ps2xImRandBlock(g, x0, x1, y0, y1)) { blk = &g; break; }
+            if (!blk && radarForm && art != 4) for (const auto &m : s_ps2xRandMerk) if (ps2xImRandBlock(m.b, x0, x1, y0, y1)) { blk = &m.b; break; }
             if (blk)
             {
                 const float L3 = static_cast<float>(ofx), gc = (blk->x0 + blk->x1) * 0.5f;
@@ -3852,7 +3886,7 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
                 walk([&](uint32_t o, bool, bool) { uint16_t x; std::memcpy(&x, data + o, 2);
                     const uint16_t v = static_cast<uint16_t>(std::clamp(anc + (static_cast<float>(x) - anc) * f3, 0.0f, 65535.0f) + 0.5f); std::memcpy(out.data() + o, &v, 2); });
                 static long lg = [] { const char *e = std::getenv("TS2_RADARLOG"); return e ? std::atol(e) : 0L; }();
-                if (lg > 0) { --lg; std::fprintf(stderr, "[RADAR] 3d packet x %.0f-%.0f y %.0f-%.0f n %u moved with block %.0f-%.0f\n", x0, x1, y0, y1, n3d, blk->x0, blk->x1); }
+                if (lg > 0) { --lg; std::fprintf(stderr, "[RADAR] t=%llu 3d packet x %.0f-%.0f y %.0f-%.0f n %u tbp %x moved with block %.0f-%.0f/%.0f-%.0f\n", (unsigned long long)g_ps2xInputTick.load(std::memory_order_relaxed), x0, x1, y0, y1, n3d, curTbp, blk->x0, blk->x1, blk->y0, blk->y1); }
                 return true;
             }
         }
@@ -4001,7 +4035,7 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
         static const bool alt = [] { const char *e = std::getenv("TS2_MENUE_EFFEKT"); return e && *e == '1'; }();
         static long logRest = [] { const char *e = std::getenv("TS2_MENUELOG"); return e ? std::atol(e) : 0L; }();
         const float x0 = (mn - L) / 16.0f, x1 = (mx - L) / 16.0f, y0 = (ymn - ofy) / 16.0f, y1 = (ymx - ofy) / 16.0f;
-        const bool imBild = x0 >= 40.0f && x1 <= 600.0f && y0 >= -24.0f && y1 <= 472.0f;
+        const bool imBild = x0 >= 40.0f && x1 <= 600.0f && y0 >= ps2xBildO() - 24.0f && y1 <= 472.0f - ps2xBildO();   // PAL picture -32..480 (4 Dec: its full-screen menu backgrounds were "outside")
         const bool breit = wpx >= 480.0f && (primSeen & 0x200u);
         if (breit && logRest > 0) { --logRest; std::fprintf(stderr, "[MENUE] wide x %.0f-%.0f y %.0f-%.0f n %u prims %03x inside %d\n", x0, x1, y0, y1, nVert, primSeen, imBild ? 1 : 0); }
         if ((breit && (imBild || alt)) || nScope) lastWideMs.store(nowMs, std::memory_order_relaxed);
@@ -4029,6 +4063,15 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
     const bool ausserLevel = levelFix && levelT != 0u && nowT > levelT + 3u;   // the hook has run at least once (game binary with it)
     const bool imMenue = ausserLevel || nowMs - lastWideMs.load(std::memory_order_relaxed) < 150 || nowMs - last3dMs.load(std::memory_order_relaxed) > 250 ||
                          (pauseMenue && g_ps2xSpielPause.load(std::memory_order_relaxed) != 0);
+    // 3 Dec (PAL Siberia, thin black chevrons at the picture edges, j2994): in a running level the HUD always lies inside the
+    // picture. A flat packet that reaches past an edge (light shafts 230-677, falling snow far off screen) is world drawing;
+    // squeezed towards the centre, its edges moved into view and left gaps. Such packets keep the game's place.
+    // TS2_HUD_IMBILD=0 = old behaviour.
+    if (!imMenue && !pauseBild && ps2xHudImBildPruefen() && nVert)
+    {
+        const float bx0 = (mn - static_cast<float>(ofx)) / 16.0f, bx1 = (mx - static_cast<float>(ofx)) / 16.0f, by0 = (ymn - static_cast<float>(ofy)) / 16.0f, by1 = (ymx - static_cast<float>(ofy)) / 16.0f;
+        if (bx0 < -2.0f || bx1 > 642.0f || by0 < ps2xBildO() - 2.0f || by1 > 522.0f) { PS2X_WARUM(); return false; }
+    }
     // Light glows (user screenshots 18 Nov: the green glow of a wall switch sat beside its LED, pulled towards the centre by
     // exactly the 0.75 of the squeeze). Some glows are 2D sprites without a depth test, so the rule for depth-tested effects
     // above does not see them, but they carry the depth of the light in the world. The HUD is drawn at depth 0 or
@@ -4045,6 +4088,7 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
         {
             const float x0 = (mn - static_cast<float>(ofx)) / 16.0f, x1 = (mx - static_cast<float>(ofx)) / 16.0f, y0 = (ymn - static_cast<float>(ofy)) / 16.0f, y1 = (ymx - static_cast<float>(ofy)) / 16.0f;
             for (const auto &g : s_ps2xRandBloecke) if (ps2xImRandBlock(g, x0, x1, y0, y1)) { imRandBlock = true; break; }
+            if (!imRandBlock) for (const auto &m : s_ps2xRandMerk) if (ps2xImRandBlock(m.b, x0, x1, y0, y1)) { imRandBlock = true; break; }
         }
         if (glowFrei && !imMenue && !imRandBlock && nVert && zMin > 0u && zMax < 0xFFFFFFFFu && nKopie == 0u) { PS2X_WARUM(); return false; }
     }
@@ -4065,21 +4109,52 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
     {
         static std::vector<Ps2xHudBox> jetzt, vorher;
         static uint64_t jetztBild = ~0ull;
+        // 3 Dec (black triangles in the sky, PAL, j2964/j2968): falling snow and other world sprites at the far depth looked
+        // like HUD blocks in the outer thirds and were moved to the 16:9 edge. HUD stays put; such sprites move every frame.
+        // A block only goes to the edge when a block at the same place (edge within 4 px) was there in each of the last
+        // kStabil frames. TS2_HUD_STABIL=0 = old rule.
+        static const int kStabil = [] { const char *e = std::getenv("TS2_HUD_STABIL"); return e && *e ? std::atoi(e) : 6; }();
+        static std::deque<std::vector<Ps2xHudBox>> verlauf;
+        // 4 Dec (deathmatch radar, USA and PAL, single frames): while the radar's pulse ring grows, the radar block changes its
+        // edges and was not "stable" for some frames, so ring and blips were squeezed towards the centre while the half ring
+        // (3D radar rule) stayed at the edge: the radar split in two. Edge blocks are remembered for 60 frames; a HUD packet
+        // (depth 0/1 or 0xFFFFFFFF, inside the picture) of such a block keeps the edge. TS2_RAND_MERK=0 = old rule.
+        using RandMerk = Ps2xRandMerk;
+        auto &randMerk = s_ps2xRandMerk;
+        static const bool randMerkAn = [] { const char *e = std::getenv("TS2_RAND_MERK"); return !(e && *e == '0'); }();
+        static bool listeOffen = false;   // edge block list of this frame still to build (see below)
         if (bild != jetztBild)
         {
             ps2xHudBloecke(jetzt); vorher.swap(jetzt); jetzt.clear(); jetztBild = bild;
+            if (kStabil > 0) { verlauf.push_back(vorher); while (static_cast<int>(verlauf.size()) > kStabil) verlauf.pop_front(); }
             s_ps2xRandBloecke.clear();
-            if (!imMenue)
+            listeOffen = true;
+        }
+        // 4 Dec (radar at the start of a deathmatch): the edge block list was only built when the first packet of a frame was
+        // outside a menu; a wide banner at the match start made that packet a "menu" one, the list stayed empty for the whole
+        // frame and the radar's half ring was handled as a light glow (kept its 4:3 place). The list is built with the first
+        // packet of the frame that is not in a menu.
+        if (listeOffen && !imMenue)
+        {
+            listeOffen = false;
                 for (const auto &g : vorher)
                 {
                     const float gc = (g.x0 + g.x1) * 0.5f;
-                    if (g.x1 - g.x0 < 200.0f && (gc < 235.0f || gc > 405.0f) && !ps2xHudPaarZeile(vorher, g)) s_ps2xRandBloecke.push_back(g);
+                    if (g.x1 - g.x0 < 200.0f && (gc < 235.0f || gc > 405.0f) && !ps2xHudPaarZeile(vorher, g) && ps2xHudStabil(verlauf, g, kStabil)) s_ps2xRandBloecke.push_back(g);
                 }
+            // remember the edge blocks for a second (see the radar rule below)
+            for (const auto &g : s_ps2xRandBloecke)
+            {
+                bool neu = true;
+                for (auto &m : randMerk) if (ps2xImRandBlock(m.b, g.x0, g.x1, g.y0, g.y1) || ps2xImRandBlock(g, m.b.x0, m.b.x1, m.b.y0, m.b.y1)) { m.b = g; m.bild = bild; neu = false; break; }
+                if (neu && randMerk.size() < 16) randMerk.push_back({g, bild});
+            }
+            randMerk.erase(std::remove_if(randMerk.begin(), randMerk.end(), [&](const RandMerk &m) { return bild - m.bild > 60u; }), randMerk.end());
         }
         const Ps2xHudBox k{(mn - L) / 16.0f, (mx - L) / 16.0f, (ymn - ofy) / 16.0f, (ymx - ofy) / 16.0f};
         // Wide strips (menu backgrounds drawn in 6 px bands, >= 400 px) are not part of any block - otherwise they
         // glue every menu element into one screen-wide block and nothing can move to the edge.
-        if (jetzt.size() < 512 && wpx < 400.0f) jetzt.push_back(k);
+        if (jetzt.size() < 512 && wpx < 400.0f && (!ps2xHudImBildPruefen() || (k.x0 >= -2.0f && k.x1 <= 642.0f && k.y0 >= ps2xBildO() - 2.0f && k.y1 <= 522.0f))) jetzt.push_back(k);
         // TS2_MENU_RAND (default on, 0 = off): also in menus move narrow groups in the outer thirds to the 16:9 edge (titles, button
         // prompts, level pictures), so they line up with the full-width menu backgrounds instead of floating inside.
         static const bool menuRand = [] { const char *e = std::getenv("TS2_MENU_RAND"); return !(e && *e == '0'); }();   // default on, 0 = off
@@ -4104,13 +4179,26 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
         }
         else if (!imMenue)
         {
+            bool merkGesetzt = false;
+            if (randMerkAn && zMin == zMax && (zMin == 0xFFFFFFFFu || zMin <= 1u) &&
+                (!ps2xHudImBildPruefen() || (k.x0 >= -2.0f && k.x1 <= 642.0f && k.y0 >= ps2xBildO() - 2.0f && k.y1 <= 522.0f)))
+            {
+                const Ps2xHudBox *t = nullptr;
+                for (const auto &g : s_ps2xRandBloecke) if (ps2xImRandBlock(g, k.x0, k.x1, k.y0, k.y1)) { t = &g; break; }
+                if (!t) for (const auto &m : randMerk) if (ps2xImRandBlock(m.b, k.x0, k.x1, k.y0, k.y1)) { t = &m.b; break; }
+                if (t) { anchor = L + ((t->x0 + t->x1) * 0.5f < 320.0f ? 64.0f : 576.0f) * 16.0f; merkGesetzt = true; }
+            }
             // Block from the last frame that contains this packet; without a block (newly appeared) it stays centred
-            for (const Ps2xHudBox &g : vorher)
+            if (!merkGesetzt) for (const Ps2xHudBox &g : vorher)
                 if (k.x0 <= g.x1 && g.x0 <= k.x1 && k.y0 <= g.y1 && g.y0 <= k.y1)
                 {
                     // Block narrower than a third, centre in the left/right third of the picture (x 64..576)
                     const float gc = (g.x0 + g.x1) * 0.5f;
                     if (ps2xHudPaarZeile(vorher, g)) { /* mission text row: stays centred */ }
+                    else if (!ps2xHudStabil(verlauf, g, kStabil)) { /* moves on screen (snow, world sprites): stays where the game puts it, squeezed like the rest */ }
+                    // 3 Dec (thin black wedge at the left edge, PAL Siberia sky): a packet that reaches outside the picture is no HUD
+                    // element; moved towards the edge, its off-screen part came into the picture and left a gap. TS2_HUD_IMBILD=0 = old.
+                    else if (ps2xHudImBildPruefen() && (k.x0 < -2.0f || k.x1 > 642.0f || k.y0 < ps2xBildO() - 2.0f || k.y1 > 522.0f)) { /* partly off screen: not HUD */ }
                     else if (g.x1 - g.x0 < 200.0f && gc < 235.0f) anchor = L + 64.0f * 16.0f;        // linke Bildkante bleibt
                     else if (g.x1 - g.x0 < 200.0f && gc > 405.0f) anchor = L + 576.0f * 16.0f;  // rechte Bildkante bleibt
                     {   // PS2X_HUDBLOCKLOG=n (from PS2X_HUDBLOCKLOG_AB s): packet, its block and the chosen anchor
@@ -4145,8 +4233,8 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
     {   // TS2_QUETSCHLOG=n (from tick TS2_QUETSCHLOG_AB): packets that get squeezed, with box, anchor and prims
         static long rq = [] { const char *e = std::getenv("TS2_QUETSCHLOG"); return e ? std::atol(e) : 0L; }();
         static const uint64_t abq = [] { const char *e = std::getenv("TS2_QUETSCHLOG_AB"); return e ? std::strtoull(e, nullptr, 10) : 0ull; }();
-        if (rq > 0 && bild >= abq) { --rq; std::fprintf(stderr, "[QUETSCH] t=%llu x %.0f-%.0f y %.0f-%.0f n %u n3d %u prims %03x anchor %.0f menu %d\n", (unsigned long long)bild,
-            (mn - L) / 16.0f, (mx - L) / 16.0f, (ymn - ofy) / 16.0f, (ymx - ofy) / 16.0f, nVert, n3d, primSeen, (anchor - L) / 16.0f, imMenue ? 1 : 0); }
+        if (rq > 0 && bild >= abq) { --rq; std::fprintf(stderr, "[QUETSCH] t=%llu x %.0f-%.0f y %.0f-%.0f n %u n3d %u prims %03x anchor %.0f menu %d tbp %x z %08x-%08x spr %u kopie %u uv %u-%u/%u-%u\n", (unsigned long long)bild,
+            (mn - L) / 16.0f, (mx - L) / 16.0f, (ymn - ofy) / 16.0f, (ymx - ofy) / 16.0f, nVert, n3d, primSeen, (anchor - L) / 16.0f, imMenue ? 1 : 0, curTbp, zMin, zMax, nSpr, nKopie, uMin, uMax, vMin, vMax); }
     }
     // Small SPRITEs (glyphs, icons < 48x40 px) are squeezed as a whole even when a corner lies in the edge zone: while a
     // pause menu page slides in or out, the corner on the edge kept its place and the other one moved, so letters and
