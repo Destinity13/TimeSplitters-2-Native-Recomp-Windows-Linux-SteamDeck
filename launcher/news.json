@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-12-05T18:00:00Z",
+    "title": "Crystal Cut 1.5.1: the little things",
+    "tag": "Update",
+    "body": "**Small fixes from your reports.** Press Update to get them.\n- **Settings stay the way you set them** after an update\n- **Smoother stick aiming** with modern controls\n- **Esc and Backspace go back** in the game's menus\n- **Mission texts centred** again in 16:9\n- **No crosshair** in the Anaconda minigame\n- **New slider: Explosions**, next to muzzle flash\nLukas turned explosions to 0 and then asked what killed him. Working as intended.",
+    "url": "https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/blob/main/news/2026-12-05-patch-notes-1-5-1.md"
+  },
+  {
     "date": "2026-12-04T21:00:00Z",
     "title": "The TS2 Crystal Cut Discord is live",
     "tag": "Community",
