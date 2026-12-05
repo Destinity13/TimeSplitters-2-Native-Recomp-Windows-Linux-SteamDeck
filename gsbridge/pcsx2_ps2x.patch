@@ -8572,3 +8572,50 @@ index 2c7a5f8..40075c3 100644
  	s_current_chunk[s_current_chunk_pos++] = conv[0];
  	s_current_chunk[s_current_chunk_pos++] = conv[1];
  	if (s_current_chunk_pos == s_current_chunk.size())
+diff --git a/common/Linux/LnxHostSys.cpp b/common/Linux/LnxHostSys.cpp
+index 523e6ea..67257a1 100644
+--- a/common/Linux/LnxHostSys.cpp
++++ b/common/Linux/LnxHostSys.cpp
+@@ -63,20 +63,36 @@ std::string HostSys::GetFileMappingName(const char* prefix)
+ 
+ void* HostSys::CreateSharedMemory(const char* name, size_t size)
+ {
+-	const int fd = shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0600);
++	// ps2x: prefer memfd. It does not live in /dev/shm, so a small or full /dev/shm
++	// (seen on some SteamOS setups) can no longer SIGBUS us on the first write.
++	int fd = memfd_create("ps2x_mem", MFD_CLOEXEC);
+ 	if (fd < 0)
+ 	{
+-		std::fprintf(stderr, "shm_open failed: %d\n", errno);
+-		return nullptr;
+-	}
++		fd = shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0600);
++		if (fd < 0)
++		{
++			std::fprintf(stderr, "shm_open failed: %d\n", errno);
++			return nullptr;
++		}
+ 
+-	// we're not going to be opening this mapping in other processes, so remove the file
+-	shm_unlink(name);
++		// we're not going to be opening this mapping in other processes, so remove the file
++		shm_unlink(name);
++	}
+ 
+ 	// ensure it's the correct size
+ 	if (ftruncate(fd, static_cast<off_t>(size)) < 0)
+ 	{
+ 		std::fprintf(stderr, "ftruncate(%zu) failed: %d\n", size, errno);
++		close(fd);
++		return nullptr;
++	}
++
++	// ps2x: reserve the pages now (like DuckStation), so a lack of memory is a clean
++	// error here instead of a SIGBUS when the memory is first touched.
++	if (fallocate(fd, 0, 0, static_cast<off_t>(size)) < 0 && errno != EOPNOTSUPP && errno != ENOSYS)
++	{
++		std::fprintf(stderr, "fallocate(%zu) failed: %d (not enough free memory?)\n", size, errno);
++		close(fd);
+ 		return nullptr;
+ 	}
+ 
