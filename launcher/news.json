@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-12-05T23:30:00Z",
+    "title": "Crystal Cut 1.5.2: Windows gets its Crystal Cut back",
+    "tag": "Update",
+    "body": "**Fixes from your reports.** Press Update to get them.\n- **Restored content on Windows:** the game read its settings from the wrong folder, every Crystal Cut switch stayed off. Fixed\n- **No crash on start** on Linux systems with a small /dev/shm (code 134)\n- **Muzzle flash slider** now covers shotgun, rifles, dual SMGs, sci-fi rifle, plasma pistol and tracers\nLukas says the guns sound quieter with the slider at 0. It does not touch the sound, Lukas.",
+    "url": "https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/blob/main/news/2026-12-05-patch-notes-1-5-2.md"
+  },
+  {
     "date": "2026-12-05T19:00:00Z",
     "title": "Hotfix 1.5.1.1: no more browser tabs while playing",
     "tag": "Update",
