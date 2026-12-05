@@ -823,6 +823,12 @@ function gpTick() {
     if (Math.abs(ry) > 0.2) sy = ry;
   }
   const t0 = performance.now();
+  // 1.5.1 hotfix (YouTube report: ~40 browser tabs after 30 minutes of play): the browser engine reports the gamepad also
+  // while the launcher is in the background, so the presses in the game clicked links here. Controller input only counts
+  // while no game is running, the window is visible and (where the platform reports it) focused, and for 1.5 s after
+  // the game has ended. Buttons held meanwhile are taken as the new state, so nothing fires when control comes back.
+  if (S.running) GP.ruheBis = t0 + 1500;
+  if (S.running || document.hidden || GP.blurred || t0 < (GP.ruheBis || 0)) { GP.held = now; GP.raf = requestAnimationFrame(gpTick); return; }
   if (Object.values(now).some(Boolean) || sy) { if (!GP.lastPad || t0 - GP.lastPad > 4000) { gpShowHint(true); gpRestore(); } GP.lastPad = t0; }
   const flanke = (k) => now[k] && !GP.held[k];
   for (const [k, dx, dy] of [["up", 0, -1], ["down", 0, 1], ["left", -1, 0], ["right", 1, 0]]) {
@@ -843,6 +849,10 @@ function gpTick() {
 }
 function gpInit() {
   if (!GP.raf) GP.raf = requestAnimationFrame(gpTick);
+  // window focus (Windows/Linux desktop): no controller input while another window is in front. Platforms that never send
+  // blur (Steam Deck Game Mode) are not affected.
+  window.addEventListener("blur", () => { GP.blurred = true; });
+  window.addEventListener("focus", () => { GP.blurred = false; GP.ruheBis = performance.now() + 300; });
   // re-renders (toggle, tab, server list refresh) replace the DOM: put the highlight back on the same control
   new MutationObserver(() => { if (GP.cur && !GP.cur.isConnected) requestAnimationFrame(gpRestore); }).observe(document.body, { childList: true, subtree: true });
   document.addEventListener("keydown", (e) => {

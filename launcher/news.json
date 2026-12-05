@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-12-05T19:00:00Z",
+    "title": "Hotfix 1.5.1.1: no more browser tabs while playing",
+    "tag": "Update",
+    "body": "**The launcher now leaves your controller alone while you play.** Press Update to get it.\n- In 1.5.1 button presses in the game could click links in the launcher behind it and open browser tabs\n- Fixed and covered by a new automatic test\n- The game itself is unchanged, saves and settings stay\nNext up: the red hit flash and muzzle flash sliders. Lukas says he never had the bug. Lukas never opens the launcher.",
+    "url": "https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/blob/main/news/2026-12-05-patch-notes-1-5-1-1.md"
+  },
+  {
     "date": "2026-12-05T18:00:00Z",
     "title": "Crystal Cut 1.5.1: the little things",
     "tag": "Update",
