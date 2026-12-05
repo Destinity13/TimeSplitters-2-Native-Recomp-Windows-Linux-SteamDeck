@@ -8623,13 +8623,15 @@ diff --git a/pcsx2/GS/GSState.cpp b/pcsx2/GS/GSState.cpp
 index 61cbcc3..390373e 100644
 --- a/pcsx2/GS/GSState.cpp
 +++ b/pcsx2/GS/GSState.cpp
-@@ -2549,6 +2549,9 @@ namespace ps2xtex
+@@ -2549,6 +2549,11 @@ namespace ps2xtex
  		// fixed list (found 4 Dec with PS2X_DRAWLOG, deathmatch, dual pistols): the muzzle flash sprite, bridge option 46
  		r.push_back({0xefd007cd778ef1b1ull, 46, 100});   // deathmatch test arena, dual pistols
  		r.push_back({0xbe236604a0063f3eull, 46, 100});   // story Chicago, start weapon (j3085: one draw per shot, 60 frames apart)
 +		r.push_back({0x5ebdfdccd74b2e9full, 46, 100});   // shotgun fireball (5 Dec j3298/j3299, also on bots firing a shotgun)
 +		r.push_back({0xf3598cef6f08eabcull, 46, 100});   // rifle / dual SMG white flash (j3300/j3301 combos 15, 16)
 +		r.push_back({0x0b81789e47133198ull, 46, 100});   // plasma pistol burst at the barrel (j3301 combo 18, impact glow stays)
++		for (const u64 h : {0x74241806e3fdfbd9ull, 0x4b85e317882e2683ull, 0x45aeff58c8e19090ull})   // tracers (user OK 5 Dec, j3303)
++			r.push_back({h, 46, 100});
  		// explosions (5 Dec, Robot Factory barrels j3218, PS2X_DRAWLOG: only drawn with the explosion), bridge option 63:
  		// the full-screen flash and the fireball / smoke clouds
  		for (const u64 h : {0x548d568eeb00ea82ull, 0x3d1d039ce90ae5c3ull, 0x96093c7bd618b32cull, 0xd85513b8f6d1a82bull, 0x51dc455dbc467edfull,
