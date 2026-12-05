@@ -6,6 +6,15 @@
 #include <cstdlib>
 #include <cstdlib>
 #include <csetjmp>
+// Android (5 Dec 2026, level profile j3180): bionic's setjmp/longjmp save and restore the signal mask, a sigprocmask
+// syscall on every callGuest (3.6 % of the game thread). glibc's setjmp does not. _setjmp/_longjmp skip the mask.
+#if defined(__ANDROID__)
+#define PS2X_SETJMP(b) _setjmp(b)
+#define PS2X_LONGJMP(b, v) _longjmp(b, v)
+#else
+#define PS2X_SETJMP(b) setjmp(b)
+#define PS2X_LONGJMP(b, v) std::longjmp(b, v)
+#endif
 #include <atomic>
 std::atomic<uint64_t> g_eeThrowCount[8];
 #include <cstdio>
@@ -896,7 +905,7 @@ bool EeScheduler::callGuest(void (*fn)(uint8_t *, R5900Context *, PS2Runtime *),
 {
     std::jmp_buf jb;
     void *const prev = m_dispatchJmp;
-    if (setjmp(jb) != 0)
+    if (PS2X_SETJMP(jb) != 0)
     {
         m_dispatchJmp = prev;
         return false;
@@ -911,7 +920,7 @@ void EeScheduler::transferToDispatcher()
 {
     static const bool useThrow = std::getenv("PS2X_EE_THROW") != nullptr;
     if (m_dispatchJmp && !useThrow)
-        std::longjmp(*static_cast<std::jmp_buf *>(m_dispatchJmp), 1);
+        PS2X_LONGJMP(*static_cast<std::jmp_buf *>(m_dispatchJmp), 1);
     throw EeDispatcherTransfer{};
 }
 

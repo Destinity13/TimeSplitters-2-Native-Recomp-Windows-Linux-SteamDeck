@@ -1,3 +1,4 @@
+#include <unordered_map>
 #include <deque>
 #include <array>
 #include <cmath>
@@ -2993,6 +2994,173 @@ static void ps2xVollLog(const uint8_t *data, uint32_t size)
                  prim, rgba, (unsigned long long)alpha, w, h, nV);
 }
 
+// Texture fingerprints (low stimulus mode 2, 4 Dec): every GS image upload (BITBLTBUF + IMAGE data) gets an FNV-1a hash of its
+// bytes, kept per destination block (DBP). Draws can then be matched by what their texture IS (muzzle flash, explosion), not by
+// where a level happened to load it. TS2_TEXLOG=<n> logs n finished uploads (dbp, bytes, hash, tick).
+static std::mutex s_texHashMutex;
+static std::unordered_map<uint32_t, uint64_t> s_texHash;   // DBP -> hash of the last upload
+uint64_t ps2xTexHashAt(uint32_t tbp) { std::lock_guard<std::mutex> l(s_texHashMutex); auto it = s_texHash.find(tbp); return it == s_texHash.end() ? 0 : it->second; }
+static void ps2xTexHash(const uint8_t *data, uint32_t size)
+{
+    static uint32_t dbp = 0, bytes = 0; static uint64_t h = 0; static bool offen = false;
+    static long logN = [] { const char *e = std::getenv("TS2_TEXLOG"); return e ? std::atol(e) : 0L; }();
+    auto fertig = [&]() {
+        if (offen && bytes)
+        {
+            { std::lock_guard<std::mutex> l(s_texHashMutex); s_texHash[dbp] = h; }
+            if (logN > 0) { --logN; std::fprintf(stderr, "[TEX] t=%llu dbp %05x bytes %u hash %016llx\n", (unsigned long long)g_ps2xInputTick.load(std::memory_order_relaxed), dbp, bytes, (unsigned long long)h); }
+        }
+        offen = false; bytes = 0; h = 1469598103934665603ull;
+    };
+    uint32_t o = 0;
+    while (o + 16 <= size)
+    {
+        uint64_t lo, hi; std::memcpy(&lo, data + o, 8); std::memcpy(&hi, data + o + 8, 8); o += 16;
+        const uint32_t nloop = lo & 0x7FFF, flg = (lo >> 58) & 3; uint32_t nreg = (lo >> 60) & 0xF; if (!nreg) nreg = 16;
+        if (flg == 2)
+        {
+            const uint32_t n = std::min<uint32_t>(nloop * 16, size - o);
+            if (offen) { for (uint32_t i = 0; i < n; ++i) { h ^= data[o + i]; h *= 1099511628211ull; } bytes += n; }
+            o += nloop * 16; if (lo & 0x8000) break; continue;
+        }
+        if (flg == 1) { o += ((nloop * nreg + 1) / 2) * 16; if (lo & 0x8000) break; continue; }
+        for (uint32_t i = 0; i < nloop; ++i)
+            for (uint32_t r = 0; r < nreg; ++r, o += 16)
+            {
+                if (o + 16 > size) return;
+                if (((hi >> (4 * r)) & 0xF) != 0xE) continue;
+                const uint8_t reg = data[o + 8]; uint64_t val; std::memcpy(&val, data + o, 8);
+                if (reg == 0x50) { fertig(); dbp = static_cast<uint32_t>((val >> 32) & 0x3FFF); }
+                else if (reg == 0x53 && (val & 3) == 0) { offen = true; bytes = 0; h = 1469598103934665603ull; }
+            }
+        if (lo & 0x8000) break;
+    }
+}
+
+// TS2_FLASHLOG=<ticks> (research, low stimulus mode 2, 4 Dec): sums up per tick and texture every textured, additive
+// (ALPHA A=Cs B=0 D=Cd) primitive: muzzle flashes, explosions, glows, flares. One line per tick and TBP0 with the count,
+// the screen area in pixels and the bounding box. TS2_FLASHLOG_AB=<tick> start. Only logs, changes nothing.
+static void ps2xFlashLog(const uint8_t *data, uint32_t size)
+{
+    static long rest = [] { const char *e = std::getenv("TS2_FLASHLOG"); return e ? std::atol(e) : 0L; }();
+    if (rest <= 0) return;
+    static const uint64_t ab = [] { const char *e = std::getenv("TS2_FLASHLOG_AB"); return e ? std::strtoull(e, nullptr, 10) : 0ull; }();
+    const uint64_t tick = g_ps2xInputTick.load(std::memory_order_relaxed);
+    if (tick < ab) return;
+    struct Sum { uint32_t n = 0; double flaeche = 0; int32_t x0 = INT32_MAX, y0 = INT32_MAX, x1 = INT32_MIN, y1 = INT32_MIN; uint64_t alpha = 0; uint32_t rgba = 0; };
+    static std::map<uint32_t, Sum> s_sum; static uint64_t s_tick = 0;
+    if (tick != s_tick)
+    {
+        if (!s_sum.empty() && rest > 0)
+        {
+            --rest;
+            for (auto &[tbp, s] : s_sum)
+                std::fprintf(stderr, "[FLASH] t=%llu tbp %05x n %u area %.0f box %d,%d-%d,%d alpha %llx rgba %08x\n", (unsigned long long)s_tick, tbp, s.n, s.flaeche,
+                             s.x0 / 16, s.y0 / 16, s.x1 / 16, s.y1 / 16, (unsigned long long)s.alpha, s.rgba);
+        }
+        s_sum.clear(); s_tick = tick;
+    }
+    // GS state (PRIM, ALPHA_1, TEX0_1) often comes in an earlier packet than the vertices: kept across packets
+    static uint32_t prim = 0, tbpK[2] = {0, 0}, rgba = 0; static uint64_t alphaK[2] = {0, 0}; uint32_t o = 0;   // context 1 / 2
+    std::vector<std::pair<int32_t, int32_t>> v;
+    auto fertig = [&]() {
+        static const bool alle = [] { const char *e = std::getenv("TS2_FLASHLOG_ALLE"); return e && *e == '1'; }();   // every blended textured draw
+        const int k = (prim >> 9) & 1; const uint32_t tbp = tbpK[k]; const uint64_t alpha = alphaK[k];
+        if (v.size() >= 2 && (prim & 0x50) == 0x50 && (alle || (alpha & 0xCF) == 0x48))   // TME + ABE, Cs - 0 (any C) + Cd
+        {
+            Sum &s = s_sum[tbp]; int32_t a = INT32_MAX, b = INT32_MAX, c = INT32_MIN, d = INT32_MIN;
+            for (auto [x, y] : v) { a = std::min(a, x); b = std::min(b, y); c = std::max(c, x); d = std::max(d, y); }
+            s.n += 1; s.flaeche += double(c - a) / 16.0 * double(d - b) / 16.0; s.x0 = std::min(s.x0, a); s.y0 = std::min(s.y0, b); s.x1 = std::max(s.x1, c); s.y1 = std::max(s.y1, d);
+            s.alpha = alpha | (uint64_t(k) << 32); s.rgba = rgba;
+        }
+        v.clear();
+    };
+    while (o + 16 <= size)
+    {
+        uint64_t lo, hi; std::memcpy(&lo, data + o, 8); std::memcpy(&hi, data + o + 8, 8); o += 16;
+        const uint32_t nloop = lo & 0x7FFF, flg = (lo >> 58) & 3; uint32_t nreg = (lo >> 60) & 0xF; if (!nreg) nreg = 16;
+        if ((lo >> 46) & 1) { fertig(); prim = (lo >> 47) & 0x7FF; }
+        if (flg != 0) { o += flg == 1 ? ((nloop * nreg + 1) / 2) * 16 : nloop * 16; if (lo & 0x8000) break; continue; }
+        for (uint32_t i = 0; i < nloop; ++i)
+            for (uint32_t r = 0; r < nreg; ++r, o += 16)
+            {
+                if (o + 16 > size) { fertig(); return; }
+                uint32_t reg = (hi >> (4 * r)) & 0xF; uint64_t val; std::memcpy(&val, data + o, 8); bool ad = false;
+                if (reg == 0xE)
+                {
+                    reg = data[o + 8]; ad = true;
+                    if (reg == 0x00) { fertig(); prim = val & 0x7FF; }
+                    else if (reg == 0x42 || reg == 0x43) { fertig(); alphaK[reg - 0x42] = val; }
+                    else if (reg == 0x06 || reg == 0x07) { fertig(); tbpK[reg - 0x06] = val & 0x3FFF; }
+                    continue;
+                }
+                if (reg == 0x06 || reg == 0x07) { fertig(); tbpK[reg - 0x06] = val & 0x3FFF; }
+                else if (reg == 0x01) rgba = data[o] | data[o + 4] << 8 | data[o + 8] << 16 | static_cast<uint32_t>(data[o + 12]) << 24;
+                else if (reg == 0x04 || reg == 0x05) { uint16_t x, y; std::memcpy(&x, data + o, 2); std::memcpy(&y, data + o + 4, 2); v.push_back({x, y}); }
+            }
+        if (lo & 0x8000) break;
+    }
+    fertig();
+}
+
+// TS2_FLASHAUS="tbp:pct,tbp:pct" (research, low stimulus mode 2, 4 Dec): scales the vertex colour of textured additive draws
+// that use one of the listed textures (TBP0, hex) to pct %. With modulate the added light scales the same way, 0 = gone.
+// Used to find out by A/B screenshots which texture is the muzzle flash, the explosion, the glow.
+static bool ps2xFlashAus(const uint8_t *data, uint32_t size, std::vector<uint8_t> &out)
+{
+    static const std::map<uint32_t, int> liste = [] {
+        std::map<uint32_t, int> m; const char *e = std::getenv("TS2_FLASHAUS"); if (!e) return m;
+        std::string s(e); size_t a = 0;
+        while (a < s.size()) { size_t b = s.find(',', a); if (b == std::string::npos) b = s.size(); const std::string t = s.substr(a, b - a);
+            const size_t k = t.find(':'); if (k != std::string::npos) m[static_cast<uint32_t>(std::strtoul(t.substr(0, k).c_str(), nullptr, 16))] = std::atoi(t.c_str() + k + 1); a = b + 1; }
+        return m; }();
+    // TS2_FLASHHASH="hash:pct,..." (hex FNV hashes from TS2_TEXLOG): the same by texture content instead of address
+    static const std::map<uint64_t, int> hashes = [] {
+        std::map<uint64_t, int> m; const char *e = std::getenv("TS2_FLASHHASH"); if (!e) return m;
+        std::string s(e); size_t a = 0;
+        while (a < s.size()) { size_t b = s.find(',', a); if (b == std::string::npos) b = s.size(); const std::string t = s.substr(a, b - a);
+            const size_t k = t.find(':'); if (k != std::string::npos) m[std::strtoull(t.substr(0, k).c_str(), nullptr, 16)] = std::atoi(t.c_str() + k + 1); a = b + 1; }
+        return m; }();
+    if (liste.empty() && hashes.empty()) return false;
+    static uint32_t prim = 0, tbpK[2] = {0, 0}; static uint64_t alphaK[2] = {0, 0};
+    uint32_t o = 0; bool kopiert = false;
+    auto treffer = [&]() -> int {
+        if ((prim & 0x50) != 0x50) return -1; const uint32_t t = tbpK[(prim >> 9) & 1];
+        if (auto it = liste.find(t); it != liste.end()) return it->second;
+        if (!hashes.empty()) { if (auto ih = hashes.find(ps2xTexHashAt(t)); ih != hashes.end()) return ih->second; }
+        return -1; };   // any blend, context 1 or 2
+    while (o + 16 <= size)
+    {
+        uint64_t lo, hi; std::memcpy(&lo, data + o, 8); std::memcpy(&hi, data + o + 8, 8); o += 16;
+        const uint32_t nloop = lo & 0x7FFF, flg = (lo >> 58) & 3; uint32_t nreg = (lo >> 60) & 0xF; if (!nreg) nreg = 16;
+        if ((lo >> 46) & 1) prim = (lo >> 47) & 0x7FF;
+        if (flg != 0) { o += flg == 1 ? ((nloop * nreg + 1) / 2) * 16 : nloop * 16; if (lo & 0x8000) break; continue; }
+        for (uint32_t i = 0; i < nloop; ++i)
+            for (uint32_t r = 0; r < nreg; ++r, o += 16)
+            {
+                if (o + 16 > size) return kopiert;
+                uint32_t reg = (hi >> (4 * r)) & 0xF; uint64_t val; std::memcpy(&val, data + o, 8);
+                if (reg == 0xE)
+                {
+                    reg = data[o + 8];
+                    if (reg == 0x00) prim = val & 0x7FF; else if (reg == 0x42 || reg == 0x43) alphaK[reg - 0x42] = val; else if (reg == 0x06 || reg == 0x07) tbpK[reg - 0x06] = val & 0x3FFF;
+                    else if (reg == 0x01) { const int pz = treffer(); if (pz >= 0) { if (!kopiert) { out.assign(data, data + size); kopiert = true; }
+                        for (int k = 0; k < 3; ++k) out[o + k] = static_cast<uint8_t>(out[o + k] * pz / 100); } }
+                    continue;
+                }
+                if (reg == 0x06 || reg == 0x07) tbpK[reg - 0x06] = val & 0x3FFF;
+                else if (reg == 0x01)
+                {
+                    const int pz = treffer();
+                    if (pz >= 0) { if (!kopiert) { out.assign(data, data + size); kopiert = true; }
+                        for (int k = 0; k < 3; ++k) out[o + 4 * k] = static_cast<uint8_t>(out[o + 4 * k] * pz / 100); }
+                }
+            }
+        if (lo & 0x8000) break;
+    }
+    return kopiert;
+}
+
 // Low stimulus mode (hit tint): when the player is hit, TS2 copies the finished frame over itself (PRIM 0x15C,
 // textured, gouraud, ~38 vertices covering the whole screen) with red vertex colours, the darker vertices in the
 // middle giving a vignette. Found with TS2_ROTLOG in deathmatch (17 Nov). Option 40 / TS2_REIZARM=<0..100> keeps
@@ -4180,7 +4348,15 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
         else if (!imMenue)
         {
             bool merkGesetzt = false;
-            if (randMerkAn && zMin == zMax && (zMin == 0xFFFFFFFFu || zMin <= 1u) &&
+            // 5 Dec (Discord, Chicago "Destroy all   evidence lockers   : complete." in 16:9): words of a wide text row
+            // (its block from the last frame is >= 200 px) were caught by remembered edge blocks one by one and pulled to
+            // the left/right edge, tearing the sentence apart. A packet inside a wide block is never an edge HUD element.
+            static const bool zeileSchuetzen = [] { const char *e = std::getenv("TS2_HUD_ZEILE"); return !(e && *e == '0'); }();
+            bool inBreiterZeile = false;
+            if (zeileSchuetzen)
+                for (const Ps2xHudBox &g : vorher)
+                    if (k.x0 <= g.x1 && g.x0 <= k.x1 && k.y0 <= g.y1 && g.y0 <= k.y1) { inBreiterZeile = g.x1 - g.x0 >= 200.0f && g.y1 - g.y0 < 40.0f; break; }
+            if (!inBreiterZeile && randMerkAn && zMin == zMax && (zMin == 0xFFFFFFFFu || zMin <= 1u) &&
                 (!ps2xHudImBildPruefen() || (k.x0 >= -2.0f && k.x1 <= 642.0f && k.y0 >= ps2xBildO() - 2.0f && k.y1 <= 522.0f)))
             {
                 const Ps2xHudBox *t = nullptr;
@@ -4359,6 +4535,8 @@ void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t 
     }
     thread_local std::vector<uint8_t> dunstBuf;
     ps2xVollLog(data, sizeBytes);
+    ps2xTexHash(data, sizeBytes);
+    ps2xFlashLog(data, sizeBytes);
     if (pathId == GifPathId::Path1 && ps2xDunstFix(data, sizeBytes, dunstBuf))
     {
         data = dunstBuf.data();
@@ -4369,6 +4547,12 @@ void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t 
     {
         data = bogenBuf.data();
         sizeBytes = static_cast<uint32_t>(bogenBuf.size());
+    }
+    thread_local std::vector<uint8_t> flashBuf;
+    if (ps2xFlashAus(data, sizeBytes, flashBuf))
+    {
+        data = flashBuf.data();
+        sizeBytes = static_cast<uint32_t>(flashBuf.size());
     }
     thread_local std::vector<uint8_t> reizBuf;
     if (pathId == GifPathId::Path1 && ps2xReizarm(data, sizeBytes, reizBuf))

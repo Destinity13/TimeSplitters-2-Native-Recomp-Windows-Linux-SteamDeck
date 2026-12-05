@@ -168,6 +168,65 @@ int main(int argc, char *argv[])
 {
 #if defined(__ANDROID__)
     redirectStdioToLogcat();
+    {   // TS2 Android (4 Dec 2026): the player's own game data lives in the app's internal files folder (no storage
+        // permission needed): files/disc/inhalt (extracted disc, as on PC) and optionally files/TimeSplitters2.iso
+        const std::string base = "/data/user/0/io.github.destinity13.ts2crystalcut/files";   // app-internal (shared external app folders are not readable for files copied in by others)
+        std::error_code ec;
+        std::filesystem::current_path(base + "/disc/inhalt", ec);
+        if (ec) std::cerr << "[android] no game data in " << base << "/disc/inhalt (" << ec.message() << ")" << std::endl;
+        // files/env.txt (optional, KEY=VALUE per line): test settings, e.g. TS2_JUMP for a replayed input file. Set before the
+        // defaults below, so it overrides them.
+        if (FILE *f = std::fopen((base + "/env.txt").c_str(), "r"))
+        {
+            char z[512];
+            while (std::fgets(z, sizeof z, f))
+            {
+                std::string l(z); while (!l.empty() && (l.back() == '\n' || l.back() == '\r' || l.back() == ' ')) l.pop_back();
+                const size_t eq = l.find('='); if (l.empty() || l[0] == '#' || eq == std::string::npos || eq == 0) continue;
+                setenv(l.substr(0, eq).c_str(), l.substr(eq + 1).c_str(), 1);
+                std::cerr << "[android] env.txt: " << l.substr(0, eq) << std::endl;
+            }
+            std::fclose(f);
+        }
+        const std::string iso = base + "/TimeSplitters2.iso";
+        if (!std::getenv("TS2_ISO") && std::filesystem::exists(iso, ec)) setenv("TS2_ISO", iso.c_str(), 0);
+        // PCSX2 bridge (graphics + sound): libps2xgs.so ships in the APK; its resources (shaders, fonts) in files/gs
+        setenv("HOME", base.c_str(), 1);   // config, saves and logs of the bridge stay inside the app
+        setenv("XDG_CONFIG_HOME", (base + "/config").c_str(), 1);
+        setenv("PS2X_PCSX2_GS", "libps2xgs.so", 0);
+        setenv("PS2XGS_APPROOT", (base + "/gs").c_str(), 0);
+        setenv("PS2X_PCSX2_LIVEFILE", (base + "/ps2x_live.gs").c_str(), 0);   // /data/local/tmp is not writable for apps
+        std::filesystem::create_directories(base + "/tmp", ec); setenv("TMPDIR", (base + "/tmp").c_str(), 0);
+        {   // renderer: files/renderer.txt ("12" OpenGL ES, "14" Vulkan), until the app has its own settings screen
+            std::string r = "12";
+            if (FILE *f = std::fopen((base + "/renderer.txt").c_str(), "r")) { char buf[8] = {}; if (std::fgets(buf, sizeof buf, f) && std::atoi(buf) > 0) r = std::to_string(std::atoi(buf)); std::fclose(f); }
+            setenv("PS2X_PCSX2_RENDERER", r.c_str(), 0);   // OpenGL (ES on Android); Vulkan = 14
+        }
+        setenv("PS2X_PCSX2_UPSCALE", "2", 0);
+        setenv("PS2XGS_SERIAL", "SLUS-20314", 0);   // GameDB entry + fixes of TS2 (otherwise the bridge falls back to its SotC default)
+        // Same defaults as the PC start script (tools/ts2_starten.sh): compiled VU1 programs, fast VU1 path (no long double:
+        // on ARM64 long double is 128-bit software float, j3132 profile: 95 % of the game thread in the VU1 interpreter),
+        // MTGS/MTVU, vblank pacing, EE rounding, GS options, 16:9, save paths, menu names.
+        const char *standard[][2] = {
+            {"PS2X_MTGS", "1"}, {"PS2X_VU1_FAST", "1"}, {"PS2X_MTVU", "1"}, {"PS2X_VU1_REC", "1"},
+            {"PS2X_VBLANK_AUTO", "1"}, {"PS2X_VBLANK_HZ", "60"}, {"PS2X_EE_ROUND", "chop_daz"},
+            {"PS2XGS_GSOPT", "HWDownloadMode=0"}, {"PS2XGS_CRC", "0"}, {"PS2XGS_KREUZ_LOG", "0"}, {"TS2_HOSTSYNC_LOG", "0"},
+            {"TS2_WIDESCREEN", "1"}, {"PS2X_PCSX2_WIDESCREEN", "1"},
+            {"PS2XGS_TITEL", "TIMESPLITTERS 2"}, {"PS2XGS_CFGNAME", "ts2-recomp"}, {"PS2XGS_STARTNAME", "TS2-Recomp"},
+            {"PS2XGS_SPEICHERHINWEIS", "Saving works in the game as on the PS2 (profile, options and progress)."},
+            {"PS2X_WINDOW_TITLE", "TimeSplitters 2 (TS2 Native Recomp)"}};
+        for (auto &e : standard) setenv(e[0], e[1], 0);
+        std::filesystem::create_directories(base + "/spielstand/mc0", ec);
+        setenv("TS2_MCROOT", (base + "/spielstand/mc0").c_str(), 0);
+        setenv("SOTC_MEMCARD", (base + "/spielstand/Mcd001.ps2").c_str(), 0);
+        setenv("PS2XGS_CFG", (base + "/einstellungen.ini").c_str(), 0);
+        if (argc < 2)
+        {
+            static std::string elf = base + "/disc/inhalt/SLUS_203.14";
+            static char *av[] = {argv[0], elf.data(), nullptr};
+            argv = av; argc = 2;
+        }
+    }
 #endif
     setupTerminateLogger();
 

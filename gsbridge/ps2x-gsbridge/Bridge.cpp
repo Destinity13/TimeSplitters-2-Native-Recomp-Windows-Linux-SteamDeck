@@ -64,9 +64,12 @@
 #include "svnrev.h"
 
 // Down here because X11 has a lot of defines that can conflict
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <sys/select.h>
+#include <unistd.h>
+#elif defined(__ANDROID__)
 #include <sys/select.h>
 #include <unistd.h>
 #endif
@@ -146,8 +149,16 @@ bool GSRunner::InitializeConfig()
 	// ps2x: resources (shaders, fonts, GameDB) sit next to the library, not next to the game executable
 	if (const char* root = std::getenv("PS2XGS_APPROOT"); root && *root)
 		EmuFolders::AppRoot = root;
+#if defined(__ANDROID__)
+	// PCSX2 only creates the last folder level of the data root; on a fresh install XDG_CONFIG_HOME itself is missing
+	if (const char* x = std::getenv("XDG_CONFIG_HOME"); x && *x)
+		FileSystem::CreateDirectoryPath(Path::Combine(x, "PCSX2").c_str(), true);
+#endif
 	if (!EmuFolders::SetResourcesDirectory() || !EmuFolders::SetDataDirectory(nullptr))
+	{
+		Console.ErrorFmt("ps2xgs: folders failed (resources '{}', data '{}')", EmuFolders::Resources, EmuFolders::DataRoot);
 		return false;
+	}
 #ifdef _WIN32
 	// Own data directory instead of Documents\PCSX2: otherwise an installed PCSX2 shares its shader cache,
 	// settings and resources with the port (different format, different version). PS2XGS_DATAROOT overrides it.
@@ -167,9 +178,25 @@ bool GSRunner::InitializeConfig()
 	CrashHandler::SetWriteDirectory(EmuFolders::DataRoot);
 
 	const char* error;
-	if (!VMManager::PerformEarlyHardwareChecks(&error))
+#if defined(PS2X_ARMSX2)
+	// ARMSX2 is built for 16 KB pages and refuses 4 KB kernels (most phones today, the emulator). The bridge only runs the
+	// GS: no fastmem/vtlb page protection, and 16 KB rounded allocations are valid on 4 KB pages, so only larger pages fail.
+	if (HostSys::GetRuntimePageSize() > __pagesize)
+	{
+		Console.ErrorFmt("ps2xgs: page size {} > {}", HostSys::GetRuntimePageSize(), __pagesize);
 		return false;
+	}
+#else
+	if (!VMManager::PerformEarlyHardwareChecks(&error))
+	{
+		Console.ErrorFmt("ps2xgs: hardware check failed: {}", error ? error : "?");
+		return false;
+	}
+#endif
 
+#if defined(PS2X_ARMSX2)   // Android build on ARMSX2's PCSX2 (older font API: path + range)
+	ImGuiManager::SetFontPathAndRange(EmuFolders::GetOverridableResourcePath("fonts" FS_OSPATH_SEPARATOR_STR "Roboto-Regular.ttf"), {});
+#else
 	{
 		const std::string roboto_path =
 			EmuFolders::GetOverridableResourcePath("fonts" FS_OSPATH_SEPARATOR_STR "Roboto-Regular.ttf");
@@ -190,6 +217,7 @@ bool GSRunner::InitializeConfig()
 
 		ImGuiManager::SetFonts(std::move(fonts));
 	}
+#endif
 
 	// don't provide an ini path, or bother loading. we'll store everything in memory.
 	MemorySettingsInterface& si = s_settings_interface;
@@ -262,10 +290,12 @@ bool Host::CopyTextToClipboard(const std::string_view text)
 	return false;
 }
 
+#if !defined(PS2X_ARMSX2)
 std::string Host::GetTextFromClipboard()
 {
 	return std::string();
 }
+#endif
 
 void Host::BeginTextInput()
 {
@@ -294,9 +324,11 @@ void Host::SetMouseMode(bool relative_mode, bool hide_cursor)
 {
 }
 
+#if !defined(PS2X_ARMSX2)
 void Host::SetMouseLock(bool state)
 {
 }
+#endif
 
 std::optional<WindowInfo> Host::AcquireRenderWindow(bool recreate_window)
 {
@@ -338,9 +370,11 @@ void Host::BeginPresentFrame()
 		update_stat(GSPerfMon::TextureCopies, s_total_copies, s_last_copies);
 		update_stat(GSPerfMon::TextureUploads, s_total_uploads, s_last_uploads);
 		update_stat(GSPerfMon::Readbacks, s_total_readbacks, s_last_readbacks);
+#if !defined(PS2X_ARMSX2)
 		update_stat(GSPerfMon::TextureCopiesROV, s_total_copies_rov, s_last_depth_copies_rov);
 		update_stat(GSPerfMon::DrawCallsROV, s_total_draws_rov, s_last_draws_rov);
 		update_stat(GSPerfMon::BarriersROV, s_total_barriers_rov, s_last_barriers_rov);
+#endif
 
 		const bool idle_frame = s_total_frames && (last_draws == s_total_internal_draws && last_uploads == s_total_uploads);
 
@@ -396,6 +430,7 @@ namespace ps2xin
 	extern std::atomic<long long> menuZeigerMs;
 	extern std::atomic<bool> mausGefangen;
 	extern std::atomic<long long> padAktivMs;
+	extern std::atomic<int> mausDX, mausDY;
 	long long jetztMs();
 	bool menuMausAn();
 }
@@ -521,6 +556,7 @@ void Host::OpenHostFileSelectorAsync(std::string_view title, bool select_directo
 	callback(std::string());
 }
 
+#if !defined(PS2X_ARMSX2)
 int Host::LocaleSensitiveCompare(std::string_view lhs, std::string_view rhs)
 {
 	const int res = std::strncmp(lhs.data(), rhs.data(), std::min(lhs.size(), rhs.size()));
@@ -528,6 +564,7 @@ int Host::LocaleSensitiveCompare(std::string_view lhs, std::string_view rhs)
 		return res;
 	return lhs.size() > rhs.size() ? 1 : (lhs.size() < rhs.size() ? -1 : 0);
 }
+#endif
 
 std::optional<u32> InputManager::ConvertHostKeyboardStringToCode(const std::string_view str)
 {
@@ -1020,7 +1057,11 @@ static void CPUThreadMain(VMBootParameters* params, std::atomic<int>* ret)
 		VMManager::ApplySettings();
 		GSDumpReplayer::SetIsDumpRunner(true);
 
+#if defined(PS2X_ARMSX2)
+		if (VMManager::Initialize(*params))
+#else
 		if (VMManager::Initialize(*params) == VMBootResult::StartupSuccess)
+#endif
 		{
 			// run until end
 			GSDumpReplayer::SetLoopCount(s_loop_count);
@@ -1151,6 +1192,28 @@ enum : KeySym { XK_BackSpace = 0xff08, XK_Tab = 0xff09, XK_Return = 0xff0d, XK_E
 	XK_R = 'R', XK_S = 'S', XK_V = 'V', XK_W = 'W', XK_X = 'X', XK_Y = 'Y', XK_Z = 'Z',
 	XK_a = 'a', XK_c = 'c', XK_d = 'd', XK_e = 'e', XK_f = 'f', XK_g = 'g', XK_i = 'i', XK_j = 'j', XK_k = 'k', XK_l = 'l', XK_q = 'q',
 	XK_r = 'r', XK_s = 's', XK_v = 'v', XK_w = 'w', XK_x = 'x', XK_y = 'y', XK_z = 'z' };
+#elif defined(__ANDROID__)
+// ps2x Android (4 Dec 2026): no X11. The window is the ANativeWindow of the runtime's NativeActivity (ps2xgs_android_window);
+// the shared menu/input logic stays, keys come as X11 symbol values like on Windows.
+#include <sys/stat.h>
+#include <android/native_window.h>
+using Display = void;
+using Window = ANativeWindow*;
+using KeySym = unsigned long;
+#ifndef None
+#define None nullptr
+#endif
+static Display* s_display = nullptr; // = window exists (points to the ANativeWindow)
+static Window s_window = None;
+static int ps2x_mkdir(const char* p, int m) { return mkdir(p, static_cast<mode_t>(m)); }
+static int ps2x_setenv(const char* k, const char* v, int ow) { return setenv(k, v, ow); }
+enum : KeySym { XK_BackSpace = 0xff08, XK_Tab = 0xff09, XK_Return = 0xff0d, XK_Escape = 0xff1b, XK_Left = 0xff51, XK_Up = 0xff52,
+	XK_Right = 0xff53, XK_Down = 0xff54, XK_Print = 0xff61, XK_KP_Enter = 0xff8d, XK_F1 = 0xffbe, XK_F7 = 0xffc4, XK_F8 = 0xffc5, XK_F9 = 0xffc6, XK_F10 = 0xffc7,
+	XK_F11 = 0xffc8, XK_F12 = 0xffc9, XK_Shift_L = 0xffe1, XK_Shift_R = 0xffe2, XK_space = 0x20,
+	XK_A = 'A', XK_C = 'C', XK_D = 'D', XK_E = 'E', XK_F = 'F', XK_G = 'G', XK_I = 'I', XK_J = 'J', XK_K = 'K', XK_L = 'L', XK_Q = 'Q',
+	XK_R = 'R', XK_S = 'S', XK_V = 'V', XK_W = 'W', XK_X = 'X', XK_Y = 'Y', XK_Z = 'Z',
+	XK_a = 'a', XK_c = 'c', XK_d = 'd', XK_e = 'e', XK_f = 'f', XK_g = 'g', XK_i = 'i', XK_j = 'j', XK_k = 'k', XK_l = 'l', XK_q = 'q',
+	XK_r = 'r', XK_s = 's', XK_v = 'v', XK_w = 'w', XK_x = 'x', XK_y = 'y', XK_z = 'z' };
 #else
 #include <sys/stat.h>
 static Display* s_display = nullptr;
@@ -1164,6 +1227,11 @@ static std::atomic<bool> s_shutdown_requested{false};
 // ---- ps2x: game menu (ImGui in the game window, gamepad/keyboard/mouse), settings in ~/.config/<name> ----
 #include "imgui.h"
 #include "imgui_internal.h"
+#if defined(PS2X_ARMSX2)
+// ARMSX2's ImGui is older: PushFont(font) only. The size goes through the font scale of the window.
+namespace ImGui { inline void PushFont(ImFont* f, float) { PushFont(f); } }
+#endif
+
 
 // Per-window text scale for the settings menu. Newer Dear ImGui (1.92, Linux build) drops SetWindowFontScale when
 // obsolete functions are disabled, so set the window field directly there.
@@ -1434,6 +1502,174 @@ struct ps2xImSpiel
 	}
 	~ps2xImSpiel() { for (int i = v0; i < dl->VtxBuffer.Size; ++i) { dl->VtxBuffer[i].pos.x += o.x; dl->VtxBuffer[i].pos.y += o.y; } }
 };
+#if defined(__ANDROID__)
+// Android touch controls (4 Dec 2026): on-screen PS2 pad drawn over the game (ImGui foreground) when no gamepad is used.
+// The runtime forwards the raw touch points (normalised 0..1) via ps2xgs_android_touch; hit tests, the floating sticks and
+// the drawing all live here, so layout and look stay in one place. Bits as ps2xin: SELECT 0x1, L3 0x2, R3 0x4, START 0x8,
+// UP 0x10, RIGHT 0x20, DOWN 0x40, LEFT 0x80, L2 0x100, R2 0x200, L1 0x400, R1 0x800, TRI 0x1000, CIRCLE 0x2000,
+// CROSS 0x4000, SQUARE 0x8000. Left half: floating move stick, right half: floating look stick, buttons on top of both.
+namespace ps2xtouch
+{
+	struct Knopf { float x, y, r; u32 bit; const char* text; };
+	// x as a fraction of the width, y and r as fractions of the height (keeps circles round on every aspect ratio)
+	static const Knopf kKnoepfe[] = {
+		{0.07f, 0.13f, 0.060f, 0x0100, "L2"}, {0.07f, 0.30f, 0.060f, 0x0400, "L1"},
+		{0.93f, 0.13f, 0.060f, 0x0200, "R2"}, {0.93f, 0.30f, 0.075f, 0x0800, "R1"},
+		{0.84f, 0.52f, 0.058f, 0x1000, "#tri"}, {0.84f, 0.84f, 0.058f, 0x4000, "#x"},
+		{0.78f, 0.68f, 0.058f, 0x8000, "#sq"}, {0.90f, 0.68f, 0.058f, 0x2000, "#ci"},
+		{0.10f, 0.47f, 0.036f, 0x0010, "#up"}, {0.10f, 0.63f, 0.036f, 0x0040, "#dn"},
+		{0.06f, 0.55f, 0.036f, 0x0080, "#le"}, {0.14f, 0.55f, 0.036f, 0x0020, "#ri"},
+		{0.43f, 0.07f, 0.038f, 0x0001, "SELECT"}, {0.57f, 0.07f, 0.038f, 0x0008, "START"},
+		{0.50f, 0.07f, 0.038f, 0x0009, "#menu"},   // menu: Select + Start together
+		{0.27f, 0.92f, 0.034f, 0x0002, "L3"}, {0.73f, 0.92f, 0.034f, 0x0004, "R3"},
+	};
+	constexpr int kN = sizeof(kKnoepfe) / sizeof(kKnoepfe[0]);
+	constexpr float kStickR = 0.13f;   // full deflection after this distance (fraction of the height)
+	struct Finger { int id; float x, y, x0, y0; int ziel; };   // ziel: button index, -1 left stick, -2 right stick
+	static std::mutex s_m;
+	static Finger s_f[10]; static int s_n = 0;
+	static float s_seitenverh = 16.0f / 9.0f;   // width / height of the window
+	static std::atomic<long long> s_zuletztMs{0};
+	static u32 s_nachhalt = 0; static long long s_nachhaltBis = 0;   // short taps stay pressed >= 120 ms (the game polls per frame)
+	static long long s_downMs[10] = {};
+	static long long jetzt() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+	static int treffer(float x, float y)
+	{
+		// distance in height units: dx scaled by the aspect ratio
+		int best = -1; float bd = 1e9f;
+		for (int i = 0; i < kN; ++i)
+		{
+			const float dx = (x - kKnoepfe[i].x) * s_seitenverh, dy = y - kKnoepfe[i].y, d = std::sqrt(dx * dx + dy * dy);
+			if (d < kKnoepfe[i].r * 1.25f && d < bd) { bd = d; best = i; }
+		}
+		if (best >= 0) return best;
+		return x < 0.5f ? -1 : -2;
+	}
+
+	// Look input in height units (touch) -> mouse counts. ~120 deg per screen height at the default mouse sensitivity
+	// (game side: 0.022 deg per count). PS2X_TOUCH_LOOK scales it (1 = default).
+	static float s_restX = 0.f, s_restY = 0.f;
+	std::atomic<int> s_lookPct{100}, s_gyroPct{100};   // from the settings menu (Controls, Touch screen), copied in ps2xin::pollPad
+	static float lookFaktor() { static const float f = [] { const char* e = std::getenv("PS2X_TOUCH_LOOK"); const float v = (e && *e) ? std::strtof(e, nullptr) : 1.0f; return v > 0.05f ? v : 1.0f; }(); return f * s_lookPct.load() / 100.0f; }
+	void schwenkZaehler(float cx, float cy)
+	{
+		s_restX += cx; s_restY += cy;
+		const int ix = static_cast<int>(s_restX), iy = static_cast<int>(s_restY);
+		s_restX -= ix; s_restY -= iy;
+		if (ix || iy) { ps2xin::mausDX.fetch_add(ix); ps2xin::mausDY.fetch_add(iy); }
+		ps2xin::mausGefangen.store(true);
+	}
+	static void schwenk(float dx, float dy) { const float k = 5400.f * lookFaktor(); schwenkZaehler(dx * k, dy * k); }
+
+	// Runtime side: n points (id, x, y) that are down right now
+	void setzen(int n, const float* p, float seitenverh)
+	{
+		std::lock_guard<std::mutex> lk(s_m);
+		if (seitenverh > 0.1f) s_seitenverh = seitenverh;
+		Finger neu[10]; int nn = 0;
+		for (int i = 0; i < n && nn < 10; ++i)
+		{
+			const int id = static_cast<int>(p[i * 3]); const float x = p[i * 3 + 1], y = p[i * 3 + 2];
+			Finger f{id, x, y, x, y, 0};
+			bool alt = false;
+			for (int k = 0; k < s_n; ++k) if (s_f[k].id == id)
+			{
+				// Swipe look (4 Dec): the right half and a finger held on R1 (fire while aiming) turn the view through the
+				// same path as the PC mouse (ps2xgs_mouse -> fixed crosshair, direct view turn), not as a stick deflection.
+				if (s_f[k].ziel == -2 || (s_f[k].ziel >= 0 && kKnoepfe[s_f[k].ziel].bit == 0x0800)) schwenk((x - s_f[k].x) * s_seitenverh, y - s_f[k].y);
+				f = s_f[k]; f.x = x; f.y = y; alt = true; break;
+			}
+			if (!alt) f.ziel = treffer(x, y);
+			neu[nn++] = f;
+		}
+		const long long t = jetzt();
+		for (int k = 0; k < s_n; ++k)
+		{
+			bool weg = true; for (int i = 0; i < nn; ++i) if (neu[i].id == s_f[k].id) weg = false;
+			if (weg && s_f[k].ziel >= 0 && t - s_downMs[k] < 120) { s_nachhalt |= kKnoepfe[s_f[k].ziel].bit; s_nachhaltBis = s_downMs[k] + 120; }
+		}
+		long long dms[10] = {};
+		for (int i = 0; i < nn; ++i) { dms[i] = t; for (int k = 0; k < s_n; ++k) if (s_f[k].id == neu[i].id) dms[i] = s_downMs[k]; }
+		std::copy(dms, dms + nn, s_downMs);
+		std::copy(neu, neu + nn, s_f); s_n = nn;
+		if (n > 0) s_zuletztMs.store(jetzt());
+	}
+
+	static u8 achse(float v) { const int i = static_cast<int>(std::lround(128.0f + std::clamp(v, -1.0f, 1.0f) * 127.0f)); return static_cast<u8>(std::clamp(i, 0, 255)); }
+
+	// Pad state from the fingers; returns true when touch is in use (sticks then override the gamepad's)
+	bool zustand(u32& btns, u32& axes)
+	{
+		std::lock_guard<std::mutex> lk(s_m);
+		if (s_nachhalt && jetzt() < s_nachhaltBis) btns |= s_nachhalt; else s_nachhalt = 0;
+		if (s_n == 0) return s_nachhalt != 0;
+		float lx = 0, ly = 0, rx = 0, ry = 0; bool l = false, r = false;
+		for (int i = 0; i < s_n; ++i)
+		{
+			const Finger& f = s_f[i];
+			if (f.ziel >= 0) { btns |= kKnoepfe[f.ziel].bit; continue; }
+			const float dx = (f.x - f.x0) * s_seitenverh / kStickR, dy = (f.y - f.y0) / kStickR;
+			if (f.ziel == -1) { lx = dx; ly = dy; l = true; }   // right half: swipe look (schwenk), no stick
+		}
+		if (l || r)
+		{
+			const u32 a = axes;
+			axes = (l ? achse(lx) : (a & 0xFF)) | ((l ? achse(ly) : ((a >> 8) & 0xFF)) << 8) |
+				   ((r ? achse(rx) : ((a >> 16) & 0xFF)) << 16) | (static_cast<u32>(r ? achse(ry) : ((a >> 24) & 0xFF)) << 24);
+		}
+		return true;
+	}
+
+	extern std::atomic<long long> s_padMs;   // last real gamepad input (ps2xin)
+	void zeichnen()
+	{
+		// hidden while a gamepad was used more recently than the touch screen (it comes back on the next touch)
+		const long long tz = s_zuletztMs.load(), tp = s_padMs.load();
+		if (tp > tz && tp > 0) return;
+		ImDrawList* dl = ImGui::GetForegroundDrawList();
+		const ImVec2 ds = ImGui::GetIO().DisplaySize; const float H = ds.y, W = ds.x;
+		std::lock_guard<std::mutex> lk(s_m);
+		u32 gedrueckt = 0; for (int i = 0; i < s_n; ++i) if (s_f[i].ziel >= 0) gedrueckt |= 1u << s_f[i].ziel;
+		for (int i = 0; i < kN; ++i)
+		{
+			const Knopf& k = kKnoepfe[i]; const ImVec2 c(k.x * W, k.y * H); const float r = k.r * H; const bool an = gedrueckt & (1u << i);
+			dl->AddCircleFilled(c, r, an ? IM_COL32(94, 200, 224, 120) : IM_COL32(10, 16, 28, 70), 40);
+			dl->AddCircle(c, r, IM_COL32(220, 235, 245, an ? 200 : 110), 40, std::max(1.5f, H * 0.003f));
+			const ImU32 fc = IM_COL32(235, 245, 250, an ? 230 : 160); const float lw = std::max(2.0f, r * 0.11f), q = r * 0.42f;
+			const std::string t = k.text;
+			if (t == "#tri") dl->AddTriangle(ImVec2(c.x, c.y - q), ImVec2(c.x + q * 0.95f, c.y + q * 0.6f), ImVec2(c.x - q * 0.95f, c.y + q * 0.6f), IM_COL32(80, 220, 170, an ? 255 : 200), lw);
+			else if (t == "#x") { const ImU32 cc = IM_COL32(120, 170, 255, an ? 255 : 200); dl->AddLine(ImVec2(c.x - q, c.y - q), ImVec2(c.x + q, c.y + q), cc, lw); dl->AddLine(ImVec2(c.x - q, c.y + q), ImVec2(c.x + q, c.y - q), cc, lw); }
+			else if (t == "#sq") dl->AddRect(ImVec2(c.x - q * 0.8f, c.y - q * 0.8f), ImVec2(c.x + q * 0.8f, c.y + q * 0.8f), IM_COL32(240, 140, 220, an ? 255 : 200), 0.0f, 0, lw);
+			else if (t == "#ci") dl->AddCircle(c, q * 0.9f, IM_COL32(255, 110, 110, an ? 255 : 200), 32, lw);
+			else if (t == "#up" || t == "#dn" || t == "#le" || t == "#ri")
+			{
+				const float a = (t == "#up") ? -1.5708f : (t == "#dn") ? 1.5708f : (t == "#le") ? 3.14159f : 0.0f; const float z = q * 0.9f;
+				auto pt = [&](float w, float d) { return ImVec2(c.x + std::cos(a + w) * d, c.y + std::sin(a + w) * d); };
+				dl->AddTriangleFilled(pt(0.0f, z), pt(2.3f, z), pt(-2.3f, z), fc);
+			}
+			else if (t == "#menu") { for (int l = -1; l <= 1; ++l) dl->AddLine(ImVec2(c.x - q, c.y + l * q * 0.6f), ImVec2(c.x + q, c.y + l * q * 0.6f), fc, lw * 0.8f); }
+			else
+			{
+				const float fs = t.size() > 3 ? r * 0.42f : r * 0.75f;
+				const ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, 0.0f, k.text);
+				dl->AddText(ImGui::GetFont(), fs, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), fc, k.text);
+			}
+		}
+		for (int i = 0; i < s_n; ++i)
+		{
+			const Finger& f = s_f[i]; if (f.ziel != -1) continue;
+			const ImVec2 o(f.x0 * W, f.y0 * H); const float R = kStickR * H;
+			float dx = (f.x - f.x0) * W, dy = (f.y - f.y0) * H; const float d = std::sqrt(dx * dx + dy * dy);
+			if (d > R) { dx *= R / d; dy *= R / d; }
+			dl->AddCircleFilled(o, R, IM_COL32(10, 16, 28, 60), 48);
+			dl->AddCircle(o, R, IM_COL32(220, 235, 245, 90), 48, std::max(1.5f, H * 0.003f));
+			dl->AddCircleFilled(ImVec2(o.x + dx, o.y + dy), R * 0.42f, IM_COL32(94, 200, 224, 140), 40);
+		}
+	}
+}
+#endif
+
 namespace ps2xmenu
 {
 	std::atomic<bool> open{false};
@@ -1487,6 +1723,8 @@ namespace ps2xmenu
 			{"Original haze overlay (double image in the distance)", "Original-Dunstschleier (Doppelbild in der Ferne)"},
 			{"Red tint when hit", "Rote Tönung bei Treffern"},
 			{"Health arc when hit", "Lebensbogen bei Treffern"},
+			{"Muzzle flash", "Mündungsfeuer"}, {"Explosions", "Explosionen"}, {"Lower = softer explosion flash and fireballs (low stimulus). 100 % = original.", "Weniger = sanfterer Explosionsblitz und Feuerbälle (reizarm). 100 % = Original."},
+			{"0 % = no bright flash at the gun when you shoot (low stimulus). 100 % = original.", "0 % = kein heller Blitz an der Waffe beim Schießen (reizarm). 100 % = Original."},
 			{"Soft scene cuts", "Weiche Szenenwechsel"},
 			{"Hard camera cuts fade in from dark over a moment instead of jumping in one frame (low stimulus).", "Harte Kameraschnitte blenden kurz aus dem Dunklen ein, statt in einem Bild zu springen (reizarm)."},
 			{"0 % = no red flash over the picture when you get hit (calmer, low stimulus). 100 % = original.", "0 % = kein roter Schleier über dem Bild bei Treffern (ruhiger, reizarm). 100 % = Original."},
@@ -1640,7 +1878,7 @@ namespace ps2xmenu
 	{
 		int autoMax = 0;         // learned upper limit of the auto resolution (frame rate guard, kept between sessions; 0 = none)
 		int upscale = 9 /* auto: fits the screen, steps down when the PC cannot hold the frame rate */, aspect = 4, cas = 1, casSharp = 25, tv = 0, filter = 2, aniso = 16, dither = 2;   /* dither 2 = PCSX2 default "Unscaled" (kb/03, 3 Dec): no grid at high resolution, as the original */
-		int sbB = 50, sbC = 50, sbS = 50, rumblePct = 100, hz = 50, volume = 100, camBlur = 0, nachzieh = 0, reizarm = 100, lebensbogen = 100, weichSchnitt = 0, mmHilfe = 1;   // camBlur: haze overlay (off = clear picture)
+		int sbB = 50, sbC = 50, sbS = 50, rumblePct = 100, hz = 50, volume = 100, camBlur = 0, nachzieh = 0, reizarm = 100, lebensbogen = 100, muendung = 100, explosion = 100, weichSchnitt = 0, mmHilfe = 1;   // camBlur: haze overlay (off = clear picture)
 		bool fxaa = false, shadeboost = false, fullscreen = false, showFps = false, rumble = true, vsync = false, startMenu = false;   // start menu: the launcher already did the setup
 		int tri = 2;             // Trilinear filtering: 0 automatic (PCSX2 default), 1 as PS2, 2 forced (uses the mipmaps of replacement textures)
 		int fx = 0;              // Effects (vkBasalt): 0 off, 1 original-plus, 2 clear, 3 cinematic - applies on the next start
@@ -1664,6 +1902,8 @@ namespace ps2xmenu
 		int fadenkreuz = 0;      // own crosshair when playing with the mouse: 0 cross, 1 dot, 2 circle, 3 off
 		int fadenkreuzImmer = 0; // issue #54: the same crosshair also in hip fire with classic gamepad controls (0 = off, as on the PS2)
 		int padSens = 100;       // TS2 modern gamepad aiming: turn speed in percent
+		int touchLook = 100;     // Android: swipe look speed in percent
+		int gyro = 100;          // Android: gyro aiming strength in percent, 0 = off
 		int fov = 60;            // TS2: field of view of the normal first-person view in degrees (60 = original; aiming and scopes keep their zoom)
 		int cheatHealth = 0, cheatArmor = 0, cheatAmmo = 0; // TS2 single player helpers: infinite health / armor / reserve ammo (off by default, never in Online+)
 		int autoAim = 0;         // TS2 mouse aiming: keep the game's auto-aim (pulls the aim to enemies); off = shots go to the crosshair
@@ -1716,7 +1956,7 @@ namespace ps2xmenu
 		{"aufloesung", "resolution"}, {"aufloesung_auto_max", "resolution_auto_max"}, {"bildformat", "aspect"}, {"cas_staerke", "cas_strength"}, {"farbe", "color_adjust"},
 		{"helligkeit", "brightness"}, {"kontrast", "contrast"}, {"saettigung", "saturation"}, {"texturfilter", "texture_filter"},
 		{"anisotrop", "anisotropic"}, {"vollbild", "fullscreen"}, {"fps_anzeige", "show_fps"}, {"vibration_staerke", "vibration_strength"},
-		{"startmenue", "start_menu"}, {"bildrate", "refresh_rate"}, {"lautstaerke", "volume"}, {"kamera_unschaerfe", "camera_blur"}, {"treffer_toenung", "hit_tint"}, {"lebensbogen", "health_arc"}, {"mapmaker_tastenhilfe", "mapmaker_key_help"}, {"weiche_schnitte", "soft_cuts"},
+		{"startmenue", "start_menu"}, {"bildrate", "refresh_rate"}, {"lautstaerke", "volume"}, {"kamera_unschaerfe", "camera_blur"}, {"treffer_toenung", "hit_tint"}, {"lebensbogen", "health_arc"}, {"explosionen", "explosions"}, {"muendungsfeuer", "muzzle_flash"}, {"mapmaker_tastenhilfe", "mapmaker_key_help"}, {"weiche_schnitte", "soft_cuts"},
 		{"nachzieheffekt", "motion_trail"}, {"maus_zielen", "mouse_aim"}, {"maus_empfindlichkeit", "mouse_sensitivity"},
 		{"maus_invertiert", "mouse_invert"}, {"maus_zielmodus_dauer", "aim_mode_hold"}, {"sprache", "language"},
 		{"eingabeanzeige", "show_input"}, {"maus_mit_pad", "mouse_with_gamepad"}, {"zoom_empfindlichkeit", "zoom_sensitivity"}, {"belegung_version", "bindings_version"},
@@ -1793,6 +2033,8 @@ namespace ps2xmenu
 			else if (k == "kamera_unschaerfe") cfg.camBlur = v != 0 ? 1 : 0;
 			else if (k == "treffer_toenung") cfg.reizarm = std::clamp(v, 0, 100);
 			else if (k == "lebensbogen") cfg.lebensbogen = std::clamp(v, 0, 100);
+			else if (k == "muendungsfeuer") cfg.muendung = std::clamp(v, 0, 100);   // muzzle flash (low stimulus, 4 Dec)
+			else if (k == "explosionen") cfg.explosion = std::clamp(v, 0, 100);   // explosion flash and fireballs (low stimulus, 5 Dec)
 			else if (k == "weiche_schnitte") cfg.weichSchnitt = v != 0 ? 1 : 0;
 			else if (k == "mapmaker_tastenhilfe") cfg.mmHilfe = v != 0 ? 1 : 0;
 			else if (k == "nachzieheffekt") cfg.nachzieh = v != 0 ? 1 : 0;
@@ -1825,6 +2067,8 @@ namespace ps2xmenu
 			else if ([&] { for (int i = 0; i < kAnzCc; ++i) if (k == kCc[i].key) { cfg.cc[i] = v != 0 ? 1 : 0; return true; } return false; }()) {}
 			else if (k == "pad_modern") cfg.padModern = v != 0 ? 1 : 0;
 			else if (k == "pad_tempo") cfg.padSens = std::clamp(v, 20, 300);
+			else if (k == "touch_umschauen") cfg.touchLook = std::clamp(v, 20, 300);
+			else if (k == "gyro") cfg.gyro = std::clamp(v, 0, 300);
 			else if (k == "auto_ziel") cfg.autoAim = v != 0 ? 1 : 0;
 			else if (k == "ruhiges_fadenkreuz") cfg.ruhigZiel = v != 0 ? 1 : 0;
 			else if (k == "leben_unendlich") cfg.cheatHealth = v != 0 ? 1 : 0;
@@ -1898,7 +2142,7 @@ namespace ps2xmenu
 		case 1: // Original (PS2): the game as it shipped
 			for (int i = 0; i < kAnzCc; ++i) c.cc[i] = 0;
 			c.leichtPlus = 0; c.fruehStimmen = 0; c.mmGegner = 0; c.unlockAll = 0;
-			c.nachzieh = 1; c.camBlur = 1; c.reizarm = 100; c.lebensbogen = 100; c.weichSchnitt = 0;
+			c.nachzieh = 1; c.camBlur = 1; c.reizarm = 100; c.lebensbogen = 100; c.muendung = 100; c.explosion = 100; c.weichSchnitt = 0;
 			break;
 		case 2: // Steam Deck 60 fps: 2x internal (1280x800), cheap filters, no post effects, frame limiter by V-Sync
 			c.upscale = 2; c.fxaa = false; c.cas = 1; c.casSharp = 25; c.aniso = 4; c.tv = 0; c.fx = 0; c.dither = 0; c.vsync = true; c.aspect = 4;
@@ -1907,7 +2151,7 @@ namespace ps2xmenu
 			c.upscale = 1; c.autoMax = 0; c.aniso = 0; c.filter = 2; c.cas = 0; c.fxaa = false; c.tv = 0; c.shadeboost = false; c.fx = 0; c.dither = 0;
 			break;
 		case 4: // Low stimulus: no red flash, no camera kick, soft cuts, clear picture
-			c.reizarm = 0; c.lebensbogen = 0; c.weichSchnitt = 1; c.nachzieh = 0; c.camBlur = 0; c.rumblePct = 40; c.impactKick = 0; c.impactRand = 0; c.impactAnsage = 0;
+			c.reizarm = 0; c.lebensbogen = 0; c.muendung = 25; c.explosion = 30; c.weichSchnitt = 1; c.nachzieh = 0; c.camBlur = 0; c.rumblePct = 40; c.impactKick = 0; c.impactRand = 0; c.impactAnsage = 0;
 			break;
 		}
 	}
@@ -1921,7 +2165,7 @@ namespace ps2xmenu
 		  << "\ncas_staerke=" << c.casSharp << "\ndithering=" << c.dither << "\ntv_shader=" << c.tv << "\nfarbe=" << c.shadeboost << "\nhelligkeit=" << c.sbB
 		  << "\nkontrast=" << c.sbC << "\nsaettigung=" << c.sbS << "\ntexturfilter=" << c.filter << "\nanisotrop=" << c.aniso
 		  << "\nvollbild=" << c.fullscreen << "\nfps_anzeige=" << c.showFps << "\nvibration=" << c.rumble
-		  << "\nvibration_staerke=" << c.rumblePct << "\nvsync=" << c.vsync << "\nbildrate=" << c.hz << "\nlautstaerke=" << c.volume << "\nkamera_unschaerfe=" << c.camBlur << "\nnachzieheffekt=" << c.nachzieh << "\ntreffer_toenung=" << c.reizarm << "\nlebensbogen=" << c.lebensbogen << "\nweiche_schnitte=" << c.weichSchnitt << "\nmapmaker_tastenhilfe=" << c.mmHilfe << "\nstartmenue=" << c.startMenu << "\neffekte=" << (c.fx == 1 ? "original-plus" : c.fx == 2 ? "klar" : c.fx == 3 ? "filmisch" : "aus") << "\ntrilinear=" << c.tri << "\nhd_text=" << c.hdText << "\nmaus_zielen=" << c.maus << "\nmaus_empfindlichkeit=" << c.mausSens << "\nmaus_invertiert=" << c.mausInvert << "\nmaus_zielmodus_dauer=" << c.mausZielmodus << "\nsprache=" << c.lang << "\neingabeanzeige=" << c.showInput << "\nmaus_mit_pad=" << (c.mausMitPad ? 1 : 0) << "\nbelegung_version=" << c.belVersion << "\nzoom_empfindlichkeit=" << c.zoomSens << "\nfadenkreuz=" << c.fadenkreuz << "\nfadenkreuz_immer=" << c.fadenkreuzImmer << "\nzielfernrohr=" << c.scope << "\nonline_plus_effekte=" << c.impact << "\nschaden_stoss=" << c.impactKick << "\ntreffermarker=" << c.impactMarker << "\ntreffer_klang=" << c.impactSound << "\nrueckstoss=" << c.impactRecoil << "\nansager=" << c.impactAnsage << "\nschaden_rand=" << c.impactRand << "\nblickwinkel_max=" << c.nickMax << "\nmenue_taste=" << c.menuTaste << "\nalles_frei=" << c.unlockAll << "\nleicht_plus=" << c.leichtPlus << "\nfruehere_stimmen=" << c.fruehStimmen << "\nmapmaker_gegner=" << c.mmGegner << "\npad_modern=" << c.padModern << "\npad_tempo=" << c.padSens << "\nauto_ziel=" << c.autoAim << "\nruhiges_fadenkreuz=" << c.ruhigZiel << "\nleben_unendlich=" << c.cheatHealth << "\nruestung_unendlich=" << c.cheatArmor << "\nmunition_unendlich=" << c.cheatAmmo << "\nsichtfeld=" << c.fov << ccZeilen(c) << "\ntexturpakete=" << c.packs << "\nonline_server=" << c.onlineServer << "\nonline_name=" << c.onlineName << "\nonline_passwort=" << c.onlinePw << "\nonline_favoriten=" << c.onlineFavs << "\n";
+		  << "\nvibration_staerke=" << c.rumblePct << "\nvsync=" << c.vsync << "\nbildrate=" << c.hz << "\nlautstaerke=" << c.volume << "\nkamera_unschaerfe=" << c.camBlur << "\nnachzieheffekt=" << c.nachzieh << "\ntreffer_toenung=" << c.reizarm << "\nlebensbogen=" << c.lebensbogen << "\nmuendungsfeuer=" << c.muendung << "\nexplosionen=" << c.explosion << "\nweiche_schnitte=" << c.weichSchnitt << "\nmapmaker_tastenhilfe=" << c.mmHilfe << "\nstartmenue=" << c.startMenu << "\neffekte=" << (c.fx == 1 ? "original-plus" : c.fx == 2 ? "klar" : c.fx == 3 ? "filmisch" : "aus") << "\ntrilinear=" << c.tri << "\nhd_text=" << c.hdText << "\nmaus_zielen=" << c.maus << "\nmaus_empfindlichkeit=" << c.mausSens << "\nmaus_invertiert=" << c.mausInvert << "\nmaus_zielmodus_dauer=" << c.mausZielmodus << "\nsprache=" << c.lang << "\neingabeanzeige=" << c.showInput << "\nmaus_mit_pad=" << (c.mausMitPad ? 1 : 0) << "\nbelegung_version=" << c.belVersion << "\nzoom_empfindlichkeit=" << c.zoomSens << "\nfadenkreuz=" << c.fadenkreuz << "\nfadenkreuz_immer=" << c.fadenkreuzImmer << "\nzielfernrohr=" << c.scope << "\nonline_plus_effekte=" << c.impact << "\nschaden_stoss=" << c.impactKick << "\ntreffermarker=" << c.impactMarker << "\ntreffer_klang=" << c.impactSound << "\nrueckstoss=" << c.impactRecoil << "\nansager=" << c.impactAnsage << "\nschaden_rand=" << c.impactRand << "\nblickwinkel_max=" << c.nickMax << "\nmenue_taste=" << c.menuTaste << "\nalles_frei=" << c.unlockAll << "\nleicht_plus=" << c.leichtPlus << "\nfruehere_stimmen=" << c.fruehStimmen << "\nmapmaker_gegner=" << c.mmGegner << "\npad_modern=" << c.padModern << "\npad_tempo=" << c.padSens << "\ntouch_umschauen=" << c.touchLook << "\ngyro=" << c.gyro << "\nauto_ziel=" << c.autoAim << "\nruhiges_fadenkreuz=" << c.ruhigZiel << "\nleben_unendlich=" << c.cheatHealth << "\nruestung_unendlich=" << c.cheatArmor << "\nmunition_unendlich=" << c.cheatAmmo << "\nsichtfeld=" << c.fov << ccZeilen(c) << "\ntexturpakete=" << c.packs << "\nonline_server=" << c.onlineServer << "\nonline_name=" << c.onlineName << "\nonline_passwort=" << c.onlinePw << "\nonline_favoriten=" << c.onlineFavs << "\n";
 		for (int i = 0; i < kAnzAktionen; ++i)
 			f << "taste_" << i << "=" << c.bel[i][0] << "," << c.bel[i][1] << "   # " << kAktionen[i].name << "\n";
 		std::ofstream aus(iniPath(), std::ios::trunc);
@@ -1988,9 +2232,9 @@ namespace ps2xmenu
 	{
 		return a.upscale == b.upscale && a.autoMax == b.autoMax && a.aspect == b.aspect && a.cas == b.cas && a.casSharp == b.casSharp && a.tv == b.tv && a.filter == b.filter &&
 		       a.aniso == b.aniso && a.dither == b.dither && a.sbB == b.sbB && a.sbC == b.sbC && a.sbS == b.sbS && a.rumblePct == b.rumblePct &&
-		       a.hz == b.hz && a.volume == b.volume && a.camBlur == b.camBlur && a.nachzieh == b.nachzieh && a.reizarm == b.reizarm && a.lebensbogen == b.lebensbogen && a.weichSchnitt == b.weichSchnitt && a.mmHilfe == b.mmHilfe && a.fxaa == b.fxaa && a.shadeboost == b.shadeboost &&
+		       a.hz == b.hz && a.volume == b.volume && a.camBlur == b.camBlur && a.nachzieh == b.nachzieh && a.reizarm == b.reizarm && a.lebensbogen == b.lebensbogen && a.muendung == b.muendung && a.explosion == b.explosion && a.weichSchnitt == b.weichSchnitt && a.mmHilfe == b.mmHilfe && a.fxaa == b.fxaa && a.shadeboost == b.shadeboost &&
 		       a.fullscreen == b.fullscreen && a.showFps == b.showFps && a.rumble == b.rumble && a.vsync == b.vsync && a.startMenu == b.startMenu &&
-		       a.hdText == b.hdText && a.unlockAll == b.unlockAll && a.leichtPlus == b.leichtPlus && a.mmGross == b.mmGross && a.fruehStimmen == b.fruehStimmen && a.mmGegner == b.mmGegner && std::memcmp(a.cc, b.cc, sizeof(a.cc)) == 0 && a.padModern == b.padModern && a.padSens == b.padSens && a.autoAim == b.autoAim && a.ruhigZiel == b.ruhigZiel && a.cheatHealth == b.cheatHealth && a.cheatArmor == b.cheatArmor && a.cheatAmmo == b.cheatAmmo && a.fov == b.fov && a.maus == b.maus && a.mausSens == b.mausSens && a.mausInvert == b.mausInvert && a.mausZielmodus == b.mausZielmodus && a.fadenkreuz == b.fadenkreuz && a.fadenkreuzImmer == b.fadenkreuzImmer && a.scope == b.scope && a.impact == b.impact && a.impactKick == b.impactKick && a.impactMarker == b.impactMarker && a.impactSound == b.impactSound && a.impactRecoil == b.impactRecoil && a.impactAnsage == b.impactAnsage && a.impactRand == b.impactRand && a.nickMax == b.nickMax && a.menuTaste == b.menuTaste && a.lang == b.lang && a.showInput == b.showInput && a.mausMitPad == b.mausMitPad &&
+		       a.hdText == b.hdText && a.unlockAll == b.unlockAll && a.leichtPlus == b.leichtPlus && a.mmGross == b.mmGross && a.fruehStimmen == b.fruehStimmen && a.mmGegner == b.mmGegner && std::memcmp(a.cc, b.cc, sizeof(a.cc)) == 0 && a.padModern == b.padModern && a.padSens == b.padSens && a.touchLook == b.touchLook && a.gyro == b.gyro && a.autoAim == b.autoAim && a.ruhigZiel == b.ruhigZiel && a.cheatHealth == b.cheatHealth && a.cheatArmor == b.cheatArmor && a.cheatAmmo == b.cheatAmmo && a.fov == b.fov && a.maus == b.maus && a.mausSens == b.mausSens && a.mausInvert == b.mausInvert && a.mausZielmodus == b.mausZielmodus && a.fadenkreuz == b.fadenkreuz && a.fadenkreuzImmer == b.fadenkreuzImmer && a.scope == b.scope && a.impact == b.impact && a.impactKick == b.impactKick && a.impactMarker == b.impactMarker && a.impactSound == b.impactSound && a.impactRecoil == b.impactRecoil && a.impactAnsage == b.impactAnsage && a.impactRand == b.impactRand && a.nickMax == b.nickMax && a.menuTaste == b.menuTaste && a.lang == b.lang && a.showInput == b.showInput && a.mausMitPad == b.mausMitPad &&
 		       a.zoomSens == b.zoomSens && std::memcmp(a.bel, b.bel, sizeof(a.bel)) == 0 && a.packs == b.packs && a.fx == b.fx && a.tri == b.tri &&
 		       a.onlineServer == b.onlineServer && a.onlineName == b.onlineName && a.onlinePw == b.onlinePw && a.onlineFavs == b.onlineFavs;
 	}
@@ -2072,7 +2316,15 @@ namespace ps2xmenu
 		// the pack wins; our re-typeset pages only fill pages no active pack covers.
 		std::set<std::string> keys;
 		for (const auto& name : activePacks(pk)) linkTree(q / name, dst, n, keys);
-		if (hd) linkTree(q / "hd-text", dst, n, keys, true);
+		if (hd)
+		{
+			// TS2 HD text (5 Dec): the re-rendered font pages ship with the game in <approot>/hd-text (tools/hdtext); a
+			// user folder texture_sources/hd-text still takes precedence (SotC keeps its own there).
+			std::filesystem::path h = q / "hd-text";
+			if (!std::filesystem::exists(h, ec))
+				if (const char* ar = std::getenv("PS2XGS_APPROOT"); ar && *ar) h = std::filesystem::path(ar) / "hd-text";
+			linkTree(h, dst, n, keys, true);
+		}
 		return n;
 	}
 	// transfer into the PCSX2 settings (CPU thread or before the start)
@@ -3562,6 +3814,9 @@ static const int kBotSetsN = 9;
 				}
 			}
 		}
+#if defined(__ANDROID__)
+		ps2xtouch::zeichnen();
+#endif
 		if (const double at = applyAt.load(); at > 0.0 && (ImGui::GetTime() >= at || !open.load()))
 		{
 			applyAt.store(0.0);
@@ -4164,10 +4419,8 @@ static const int kBotSetsN = 9;
 				{
 					// FOV slider (back 2 Dec): held back since 1.3.3 because the lamp stars vanished at higher values (flareGfx
 					// 0x30A0D0 tested the depth with its own 60 degree projection); the game side now scales that projection.
-					// 3 Dec (user test, FOV 110: world parts shifting against each other while turning): the game computes parts of
-					// the scene (room visibility, objects, weapon) with its built-in 60 degrees. Slider held back until all of them
-					// follow; 60 for everyone (also old settings files with 90/110).
-					ImGui::TextDisabled("%s", tr("Field of view: 60 (original). The slider comes back in a later update."));
+					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
+					ImGui::SliderInt(tr("Field of view"), &c.fov, 60, 110, c.fov == 60 ? tr("60 (original)") : "%d");
 				}
 				if (c.aspect != before.aspect)
 					ImGui::TextDisabled("%s", tr("Takes full effect after the next area change or restart."));
@@ -4217,6 +4470,12 @@ static const int kBotSetsN = 9;
 					ImGui::TextDisabled("%s", tr("0 % = no red flash over the picture when you get hit (calmer, low stimulus). 100 % = original."));
 					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
 					ImGui::SliderInt(tr("Health arc when hit"), &c.lebensbogen, 0, 100, "%d %%");
+					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
+					ImGui::SliderInt(tr("Muzzle flash"), &c.muendung, 0, 100, "%d %%");
+					ImGui::TextDisabled("%s", tr("0 % = no bright flash at the gun when you shoot (low stimulus). 100 % = original."));
+					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
+					ImGui::SliderInt(tr("Explosions"), &c.explosion, 0, 100, "%d %%");
+					ImGui::TextDisabled("%s", tr("Lower = softer explosion flash and fireballs (low stimulus). 100 % = original."));
 					bool ws = c.weichSchnitt != 0;
 					if (ImGui::Checkbox(tr("Soft scene cuts"), &ws)) c.weichSchnitt = ws ? 1 : 0;
 					ImGui::TextDisabled("%s", tr("Hard camera cuts fade in from dark over a moment instead of jumping in one frame (low stimulus)."));
@@ -4300,6 +4559,13 @@ static const int kBotSetsN = 9;
 				}
 				if (std::strcmp(cfgName(), "ts2-recomp") == 0)
 				{
+#if defined(__ANDROID__)
+					head(tr("Touch screen"));
+					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14); ImGui::SliderInt(tr("Swipe look speed"), &c.touchLook, 20, 300, "%d %%");
+					ImGui::TextDisabled("%s", tr("Swipe on the right half to look around. Hold R1 and drag to shoot and aim."));
+					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14); ImGui::SliderInt(tr("Gyro aiming"), &c.gyro, 0, 300, c.gyro == 0 ? tr("Off") : "%d %%");
+					ImGui::TextDisabled("%s", tr("Turn the phone to aim. 0 = off. A connected controller always aims with its own stick."));
+#endif
 					head(tr("Gamepad"));
 					bool pm = c.padModern != 0;
 					if (ImGui::Checkbox(tr("Modern aiming (right stick turns the view, crosshair fixed in the centre)"), &pm)) c.padModern = pm ? 1 : 0;
@@ -4576,7 +4842,7 @@ static const int kBotSetsN = 9;
 
 // ---- ps2x: input directly in the game window (keyboard) + gamepad through SDL3 (also without focus) ----------------
 #include <SDL3/SDL.h>
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__ANDROID__)
 #include <X11/keysym.h>
 #include <X11/XKBlib.h>
 #include <X11/Xatom.h>
@@ -4680,7 +4946,7 @@ namespace ps2xin
 			if ((a & (1u << i)) && ps2xmenu::kAktionen[i].wirkung == ps2xmenu::W_ZOOM) return true;
 		return false;
 	}
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__ANDROID__)
 	Atom wmDelete = None;
 #endif
 	bool fullscreen = false;
@@ -4721,7 +4987,7 @@ namespace ps2xin
 		code(c, down);
 	}
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__ANDROID__)
 	void toggleFullscreen(Display* d, Window w)
 	{
 		fullscreen = !fullscreen;
@@ -4738,6 +5004,8 @@ namespace ps2xin
 		XFlush(d);
 	}
 
+#elif defined(__ANDROID__)
+	void toggleFullscreen(Display*, Window) { fullscreen = !fullscreen; }   // Android: always full screen
 #else
 	WINDOWPLACEMENT wpPrev{sizeof(WINDOWPLACEMENT)};
 	LONG stylePrev = 0;
@@ -4766,6 +5034,51 @@ namespace ps2xin
 #endif
 
 	void pollExtraPads();
+#if defined(__ANDROID__)
+	// Android (4 Dec 2026): no SDL there (NativeActivity, no Java side). The runtime reads the Android gamepad events and hands
+	// over the PS2 buttons (same bit layout as above) and the four sticks (lx, ly, rx, ry, 0x80 = centre) via ps2xgs_android_pad.
+	std::atomic<u32> androidBtns{0}, androidAxes{0x80808080u};
+	std::atomic<bool> androidDa{false};
+}
+namespace ps2xtouch { std::atomic<long long> s_padMs{0}; }
+namespace ps2xin
+{
+	void pollPad()
+	{
+		u32 m = androidBtns.load();
+		u32 a = androidAxes.load();
+		if (m || a != 0x80808080u) { ps2xtouch::s_padMs.store(jetztMs()); mausGefangen.store(false); }   // a real gamepad aims with its own stick
+		{ std::lock_guard<std::mutex> lk(ps2xmenu::m); ps2xtouch::s_lookPct.store(ps2xmenu::cfg.touchLook); ps2xtouch::s_gyroPct.store(ps2xmenu::cfg.gyro); }
+		const bool touch = ps2xtouch::zustand(m, a);   // touch buttons and sticks on top of the gamepad
+		const int lx = static_cast<int>(a & 0xFF) - 128, ly = static_cast<int>((a >> 8) & 0xFF) - 128;
+		{
+			static bool s_prevToggle = false;   // menu: Select + Start
+			const bool tog = (m & SELECT) && (m & START);
+			if (tog && !s_prevToggle) ps2xmenu::toggle();
+			s_prevToggle = tog;
+			if (ps2xmenu::open.load())
+			{
+				u32 nb = 0;
+				if ((m & UP) || ly < -80) nb |= 1;
+				if ((m & DOWN) || ly > 80) nb |= 2;
+				if ((m & LEFT) || lx < -80) nb |= 4;
+				if ((m & RIGHT) || lx > 80) nb |= 8;
+				if (m & CROSS) nb |= 16;
+				if (m & CIRCLE) nb |= 32;
+				static u32 s_prevPadNav = 0;
+				const u32 chg = nb ^ s_prevPadNav;
+				if (chg) { ps2xmenu::nav.fetch_or(nb & chg); ps2xmenu::nav.fetch_and(~(s_prevPadNav & chg & ~nb)); }
+				s_prevPadNav = nb;
+				m = 0;
+			}
+		}
+		if (m || a != 0x80808080u) padAktivMs.store(jetztMs());
+		padBtns.store(m);
+		padAxes.store(a);
+		padOn.store(androidDa.load() || touch);
+	}
+	void pollExtraPads() {}
+#else
 	void pollPad()
 	{
 		if (!sdlOk)
@@ -4920,6 +5233,7 @@ namespace ps2xin
 			xOn[i].store(true);
 		}
 	}
+#endif
 }
 
 namespace ps2xmenu
@@ -5003,6 +5317,12 @@ static void ps2xKey(KeySym ks, bool down, bool alt)
 				       (mt == 5 && (ks == 0x60 || ks == 0x5e || ks == 0xfe52));
 			}())
 			ps2xmenu::toggle();
+		else if ((ks == XK_Escape || ks == XK_BackSpace) && ps2xin::menuModus.load() && !ps2xmenu::open.load())
+		{
+			// Back in the game's own menus (user request 5 Dec): Esc and Backspace = Triangle while the game shows a menu
+			// (the port reports "no first-person view" through ps2xgs_menu_mode). In a level Backspace stays Circle.
+			if (down) ps2xin::menuBtns.fetch_or(ps2xin::TRI); else ps2xin::menuBtns.fetch_and(~static_cast<u32>(ps2xin::TRI));
+		}
 		else if (down && ks == XK_F9)
 		{
 			bool on;
@@ -5434,6 +5754,63 @@ void GSRunner::StopPlatformMessagePump()
 {
 	s_shutdown_requested.store(true);
 }
+#elif defined(__ANDROID__)
+// Android: the runtime hands over its NativeActivity window (ps2xgs_android_window) before ps2xgs_start
+static std::atomic<ANativeWindow*> s_androidFenster{nullptr};
+static std::atomic<int> s_androidB{0}, s_androidH{0};
+bool GSRunner::CreatePlatformWindow()
+{
+	for (int i = 0; i < 500 && !s_androidFenster.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	s_window = s_androidFenster.load();
+	if (!s_window) { Console.Error("[ps2x] Android: no window from the runtime"); return false; }
+	s_display = s_window;
+	s_wi.type = WindowInfo::Type::Android;
+	s_wi.window_handle = s_window;
+	s_wi.surface_width = static_cast<u32>(s_androidB.load() > 0 ? s_androidB.load() : ANativeWindow_getWidth(s_window));
+	s_wi.surface_height = static_cast<u32>(s_androidH.load() > 0 ? s_androidH.load() : ANativeWindow_getHeight(s_window));
+	s_wi.surface_scale = 1.0f;
+	Console.WriteLn(fmt::format("[ps2x] Android window {}x{}", s_wi.surface_width, s_wi.surface_height));
+	return true;
+}
+
+void GSRunner::DestroyPlatformWindow()
+{
+	s_display = nullptr;
+	s_window = None;
+}
+
+std::optional<WindowInfo> GSRunner::GetPlatformWindowInfo()
+{
+	WindowInfo wi;
+	if (s_window)
+		wi = s_wi;
+	else
+		wi.type = WindowInfo::Type::Surfaceless;
+	return wi;
+}
+
+void GSRunner::PumpPlatformMessages(bool forever)
+{
+	// the runtime's activity loop reads the Android events; here only the pads (handed over by the runtime)
+	do
+	{
+		ps2xin::pollPad();
+		if (forever) std::this_thread::sleep_for(std::chrono::milliseconds(4));
+	} while (forever && !s_shutdown_requested.load());
+}
+void ps2xAndroidFenster(void* window, int w, int h) { s_androidB.store(w); s_androidH.store(h); s_androidFenster.store(static_cast<ANativeWindow*>(window)); }
+void GSRunner::StopPlatformMessagePump()
+{
+	s_shutdown_requested.store(true);
+}
+#if defined(PS2X_ARMSX2)
+// ARMSX2's PCSX2 expects these from its Java/JNI host (main.cpp). The TS2 runtime has no Java side: the resources lie in the
+// app's files folder already, content:// URIs are not used, vibration goes through the runtime later.
+void Host::Internal::EnsureAndroidResourceSubdirCopied(const char*) {}
+bool Host::ConfirmMessage(const std::string_view, const std::string_view) { return true; }
+int FileSystem::OpenFDFileContent(const char*) { return -1; }
+void AndroidUpdatePadVibration(u32, float, float) {}
+#endif
 #else
 bool GSRunner::CreatePlatformWindow()
 {
@@ -5928,9 +6305,69 @@ static std::string ps2xStarkeGrafikkarte()
 }
 #endif
 
+#if defined(__ANDROID__)
+// Android: a crash in the bridge only shows the binary translator's frames in logcat (emulator) or none with a reason.
+// This handler writes the caller frames of the faulting thread (module + offset, symbol if exported) to logcat first.
+#include <android/log.h>
+#include <unwind.h>
+#include <csignal>
+#include <dlfcn.h>
+namespace ps2xabsturz
+{
+	static _Unwind_Reason_Code schritt(_Unwind_Context* c, void* arg)
+	{
+		int& n = *static_cast<int*>(arg);
+		const uintptr_t pc = _Unwind_GetIP(c);
+		if (!pc || n >= 40) return _URC_END_OF_STACK;
+		Dl_info i{};
+		if (dladdr(reinterpret_cast<void*>(pc), &i) && i.dli_fname)
+			__android_log_print(ANDROID_LOG_ERROR, "ps2xgs", "  #%02d %s+0x%zx (%s)", n, i.dli_fname,
+				static_cast<size_t>(pc - reinterpret_cast<uintptr_t>(i.dli_fbase)), i.dli_sname ? i.dli_sname : "?");
+		else
+			__android_log_print(ANDROID_LOG_ERROR, "ps2xgs", "  #%02d 0x%zx", n, static_cast<size_t>(pc));
+		++n;
+		return _URC_NO_REASON;
+	}
+	static void handler(int sig, siginfo_t* si, void*)
+	{
+		__android_log_print(ANDROID_LOG_ERROR, "ps2xgs", "signal %d (addr %p), call stack:", sig, si ? si->si_addr : nullptr);
+		int n = 0;
+		_Unwind_Backtrace(schritt, &n);
+		signal(sig, SIG_DFL);
+		raise(sig);
+	}
+	static void installieren()
+	{
+		struct sigaction sa{};
+		sa.sa_sigaction = handler;
+		sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+		// SIGSEGV/SIGBUS stay with PCSX2's page fault handler (fastmem/vtlb)
+		for (int sig : {SIGABRT, SIGILL, SIGFPE, SIGTRAP})
+			sigaction(sig, &sa, nullptr);
+	}
+}
+#endif
+
 // Texture cache key salt (part of the cache hash layout; do not change)
 static const volatile unsigned char kPs2xCacheSalz[11] = {0x78, 0x59, 0x4F, 0x48, 0x55, 0x52, 0x55, 0x48, 0x45, 0x0D, 0x0F};
 static std::atomic<unsigned> g_ps2xCacheSalzSumme{0};
+#if defined(__ANDROID__)
+// Android: window + pads from the runtime (NativeActivity), see GSRunner::CreatePlatformWindow and ps2xin::pollPad
+PS2XGS_API void ps2xgs_android_window(void* window, int w, int h) { ps2xAndroidFenster(window, w, h); }
+PS2XGS_API void ps2xgs_android_touch(int n, const float* punkte, float seitenverh) { ps2xtouch::setzen(n, punkte, seitenverh); }
+// Gyro aiming (4 Dec): view turn in mouse counts from the runtime's gyroscope (only while no gamepad is in use)
+PS2XGS_API void ps2xgs_android_look(float zx, float zy)
+{
+	if (ps2xin::androidBtns.load() || ps2xin::androidAxes.load() != 0x80808080u) return;
+	if (ps2xin::jetztMs() - ps2xtouch::s_padMs.load() < 3000) return;
+	const int g = ps2xtouch::s_gyroPct.load(); if (g <= 0) return;
+	ps2xtouch::schwenkZaehler(zx * g / 100.0f, zy * g / 100.0f);
+}
+PS2XGS_API void ps2xgs_android_pad(unsigned int btns, unsigned int axes, int connected)
+{
+	ps2xin::androidBtns.store(btns); ps2xin::androidAxes.store(axes); ps2xin::androidDa.store(connected != 0);
+}
+#endif
 PS2XGS_API int ps2xgs_start(const char* live_path, int renderer, float upscale, int widescreen)
 {
 	{ unsigned h = 2166136261u; for (unsigned i = 0; i < sizeof(kPs2xCacheSalz); ++i) h = (h ^ kPs2xCacheSalz[i]) * 16777619u; g_ps2xCacheSalzSumme.store(h); }
@@ -5942,6 +6379,9 @@ PS2XGS_API int ps2xgs_start(const char* live_path, int renderer, float upscale, 
 	std::atexit([] { std::fflush(nullptr); TerminateProcess(GetCurrentProcess(), 0); });
 #endif
 	CrashHandler::Install(); // Absturz-Aufrufstapel ins Log (libbacktrace)
+#if defined(__ANDROID__)
+	ps2xabsturz::installieren();   // after PCSX2's handler, so this one sees the signal first
+#endif
 	GSRunner::InitializeConsole();
 #ifdef _WIN32
 	if (!ps2xdiag::s_log.empty()) Log::SetFileOutputLevel(LOGLEVEL_DEBUG, ps2xdiag::s_log + ".pcsx2");
@@ -6617,6 +7057,8 @@ PS2XGS_API int ps2xgs_option(int id, int fallback)
 	switch (id)
 	{
 		case 0: return ps2xmenu::cfg.camBlur;
+		case 63: return ps2xmenu::cfg.explosion;   // explosion flash and fireballs (low stimulus, GSState texture fingerprints, 5 Dec)
+		case 46: return ps2xmenu::cfg.muendung;   // muzzle flash opacity (low stimulus, GSState texture fingerprint), 100 = original
 		case 41: return ps2xmenu::cfg.lebensbogen;   // health arc opacity when hit (low stimulus), 100 = original
 		case 40: return ps2xmenu::cfg.reizarm;   // red screen tint when hit (low stimulus), 100 = original
 		case 1: return ps2xmenu::cfg.nachzieh;
@@ -6638,7 +7080,7 @@ PS2XGS_API int ps2xgs_option(int id, int fallback)
 		case 35: return ps2xmenu::onlinePlus() ? 0 : ps2xmenu::cfg.cheatHealth;
 		case 36: return ps2xmenu::onlinePlus() ? 0 : ps2xmenu::cfg.cheatArmor;
 		case 37: return ps2xmenu::onlinePlus() ? 0 : ps2xmenu::cfg.cheatAmmo;
-		case 38: return 60;   // held back 3 Dec (see the settings page), cfg.fov stays in the file for later   // field of view, 60 = original (slider back 2 Dec, lamp stars fixed on the game side)
+		case 38: return ps2xmenu::cfg.fov;   // field of view, 60 = original (slider back 2 Dec, lamp stars fixed on the game side)
 		case 39: return ps2xin::waffenTaste.exchange(0);
 		case 12: return ps2xmenu::cfg.scope;
 		case 15: return ps2xmenu::onlinePlus() ? ps2xmenu::cfg.impact : 0;

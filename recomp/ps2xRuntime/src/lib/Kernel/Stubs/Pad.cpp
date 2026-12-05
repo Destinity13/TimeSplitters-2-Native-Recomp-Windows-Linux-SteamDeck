@@ -14,6 +14,7 @@ int ps2xPadPlayer(int port, int slot);
 // gs_frontend.cpp: called on the game thread when the game reads pad 1 (port 0, slot 0), the moment the original takes its
 // input for the frame. The TS2 override puts mouse / modern pad aiming there instead of on the VBlank thread (issue #32).
 extern std::atomic<void (*)(uint8_t *)> g_ps2xPadLeseHaken;
+extern std::atomic<uint64_t> g_ps2xInputTick;   // gs_frontend.cpp (TS2_LESELOG)
 #include <set>
 #include <string>
 
@@ -693,6 +694,15 @@ namespace ps2_stubs
 
         ps2TraceGuestRangeWrite(rdram, dataAddr, 32u, "scePadRead", ctx);
         if (port == 0 && slot == 0) if (auto h = g_ps2xPadLeseHaken.load(std::memory_order_relaxed)) h(rdram);
+        {   // TS2_LESELOG=1 (5 Dec, stick stutter): game pad reads (pad 1) per 250 VBlanks = game logic frames per second
+            static const bool ll = std::getenv("TS2_LESELOG") != nullptr;
+            if (ll && port == 0 && slot == 0)
+            {
+                static uint64_t t0 = 0, n = 0, doppelt = 0, letzt = 0; const uint64_t t = g_ps2xInputTick.load(std::memory_order_relaxed);
+                if (!t0) t0 = t; ++n; if (letzt && t - letzt >= 2) ++doppelt; letzt = t;
+                if (t - t0 >= 250) { std::fprintf(stderr, "[lesen] %llu pad reads / %llu VBlanks, %llu gaps of 2+\n", (unsigned long long)n, (unsigned long long)(t - t0), (unsigned long long)doppelt); t0 = t; n = 0; doppelt = 0; }
+            }
+        }
         if (!readPadPortData(port, slot, runtime, data, dataAddr))
         {
             ps2xPadLogOnce("Read", port, slot, 0);

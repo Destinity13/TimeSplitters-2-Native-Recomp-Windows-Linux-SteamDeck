@@ -7535,7 +7535,7 @@ index a44f07a..c18933d 100644
  	if (!s_backtrace_state)
  		return false;
 diff --git a/pcsx2/GS/GS.cpp b/pcsx2/GS/GS.cpp
-index 8291c3b..4095d48 100644
+index 8291c3b..95c9e44 100644
 --- a/pcsx2/GS/GS.cpp
 +++ b/pcsx2/GS/GS.cpp
 @@ -436,6 +436,18 @@ void GSgifTransfer3(u8* mem, u32 size)
@@ -7557,6 +7557,18 @@ index 8291c3b..4095d48 100644
  void GSvsync(u32 field, bool registers_written)
  {
  	// Update this here because we need to check if the pending draw affects the current frame, so our regs need to be updated.
+@@ -1001,7 +1013,10 @@ void* GSAllocateWrappedMemory(size_t size, size_t repeat)
+ {
+ 	pxAssert(s_shm_fd == -1);
+ 
+-	const char* file_name = "/GS.mem";
++	// ps2x: the name was the same for every process ("/GS.mem"), so two instances starting at the same moment (online lobby
++	// tests, several players on one PC) hit O_EXCL and aborted. One name per process.
++	char file_name[64];
++	snprintf(file_name, sizeof(file_name), "/GS.mem.%d", static_cast<int>(getpid()));
+ 	s_shm_fd = shm_open(file_name, O_RDWR | O_CREAT | O_EXCL, 0600);
+ 	if (s_shm_fd != -1)
+ 	{
 diff --git a/pcsx2/GS/GS.h b/pcsx2/GS/GS.h
 index 892f406..864878d 100644
 --- a/pcsx2/GS/GS.h
@@ -7583,18 +7595,142 @@ index 231f3ad..7c6a706 100644
  	}
  
 diff --git a/pcsx2/GS/GSState.cpp b/pcsx2/GS/GSState.cpp
-index e8b9f37..71fb744 100644
+index e8b9f37..61cbcc3 100644
 --- a/pcsx2/GS/GSState.cpp
 +++ b/pcsx2/GS/GSState.cpp
-@@ -2,6 +2,7 @@
+@@ -2,6 +2,12 @@
  // SPDX-License-Identifier: GPL-3.0+
  
  #include "GS/GSState.h"
++#include <cstdio>
++#include <string>
++#include <vector>
++#include <mutex>
++#include <unordered_map>
 +#include "fmt/format.h"
  #include "GS/GSDump.h"
  #include "GS/GSGL.h"
  #include "GS/GSPerfMon.h"
-@@ -2915,6 +2916,14 @@ void GSState::Write(const u8* mem, int len)
+@@ -2504,12 +2510,118 @@ u32 GSState::CalcMask(int exp, int max_exp)
+ 	return (1 << std::min(amount, 23)) - 1;
+ }
+ 
++// ps2x (4 Dec 2026, low stimulus mode 2): texture fingerprints. Every EE->GS upload that arrives complete gets an FNV-1a hash,
++// kept per destination block. A draw is then recognised by what its texture IS (e.g. the muzzle flash), wherever a level put it,
++// and its vertex colour can be scaled (with modulate the sprite fades the same way; 100 % = original, nothing touched).
++//   PS2X_TEXLOG=<n>        log n finished uploads (DBP, size, hash)
++//   PS2X_TBPLOG=<tbp hex>  log every draw with that TEX0.TBP0 and the hash of what lies there
++//   PS2X_DIMM="hash:pct,"  research: scale draws of these textures to pct %
++// Fixed list: texture hash -> bridge option (46 muzzle flash) asked through ps2xgs_option every 256 draws.
++extern "C" int ps2xgs_option(int id, int fallback);
++namespace ps2xtex
++{
++	static std::mutex m;
++	static std::unordered_map<u32, u64> hashes;
++	static u64 fnv(const u8* p, size_t n) { u64 h = 1469598103934665603ull; for (size_t i = 0; i < n; ++i) { h ^= p[i]; h *= 1099511628211ull; } return h; }
++	static void merke(u32 dbp, const u8* p, size_t n)
++	{
++		const u64 h = fnv(p, n);
++		{ std::lock_guard<std::mutex> l(m); hashes[dbp] = h; }
++		static long logN = [] { const char* e = std::getenv("PS2X_TEXLOG"); return e ? std::atol(e) : 0L; }();
++		if (logN > 0) { --logN; std::fprintf(stderr, "[TEX] dbp %05x bytes %zu hash %016llx\n", dbp, n, static_cast<unsigned long long>(h)); }
++	}
++	static u64 bei(u32 tbp) { std::lock_guard<std::mutex> l(m); auto it = hashes.find(tbp); return it == hashes.end() ? 0 : it->second; }
++	struct Regel { u64 h; int opt; int pct; };
++	static std::vector<Regel> regeln()
++	{
++		std::vector<Regel> r;
++		if (const char* e = std::getenv("PS2X_DIMM"))
++		{
++			std::string s(e); size_t a = 0;
++			while (a < s.size())
++			{
++				size_t b = s.find(',', a); if (b == std::string::npos) b = s.size();
++				const std::string t = s.substr(a, b - a); const size_t k = t.find(':');
++				if (k != std::string::npos) r.push_back({std::strtoull(t.substr(0, k).c_str(), nullptr, 16), -1, std::atoi(t.c_str() + k + 1)});
++				a = b + 1;
++			}
++		}
++		// fixed list (found 4 Dec with PS2X_DRAWLOG, deathmatch, dual pistols): the muzzle flash sprite, bridge option 46
++		r.push_back({0xefd007cd778ef1b1ull, 46, 100});   // deathmatch test arena, dual pistols
++		r.push_back({0xbe236604a0063f3eull, 46, 100});   // story Chicago, start weapon (j3085: one draw per shot, 60 frames apart)
++		// explosions (5 Dec, Robot Factory barrels j3218, PS2X_DRAWLOG: only drawn with the explosion), bridge option 63:
++		// the full-screen flash and the fireball / smoke clouds
++		for (const u64 h : {0x548d568eeb00ea82ull, 0x3d1d039ce90ae5c3ull, 0x96093c7bd618b32cull, 0xd85513b8f6d1a82bull, 0x51dc455dbc467edfull,
++			 0x87993a6f849552f0ull, 0xd45e886e2c865792ull, 0xa720b0844efd241dull, 0x3bacdc9f38875fb9ull})
++			r.push_back({h, 63, 100});
++		return r;
++	}
++	// returns the percentage for this texture, 100 = leave alone
++	static int prozent(u32 tbp)
++	{
++		static std::vector<Regel> rg = regeln();
++		if (rg.empty()) return 100;
++		static u32 n = 0;
++		if ((n++ & 255) == 0)
++			for (auto& x : rg)
++				if (x.opt >= 0)
++				{
++					const int v = std::clamp(ps2xgs_option(x.opt, 100), 0, 100);
++					if (v != x.pct) std::fprintf(stderr, "[ps2xtex] option %d: %d %% -> %d %%\n", x.opt, x.pct, v);
++					x.pct = v;
++				}
++		static bool alle100 = true;
++		if ((n & 255) == 1) { alle100 = true; for (const auto& x : rg) if (x.pct < 100) alle100 = false; }
++		if (alle100) return 100;   // original: no lookup per draw
++		const u64 h = bei(tbp); if (!h) return 100;
++		for (const auto& x : rg)
++			if (x.h == h)
++			{
++				static u32 dimmed = 0;
++				if (x.pct < 100 && (dimmed++ % 300) == 0) std::fprintf(stderr, "[ps2xtex] %u draws dimmed (texture %016llx, %d %%)\n", dimmed, static_cast<unsigned long long>(h), x.pct);
++				return x.pct;
++			}
++		return 100;
++	}
++} // namespace ps2xtex
++
+ void GSState::FlushPrim()
+ {
+ 	if (m_index->tail > 0)
+ 	{
+ 		GL_REG("FlushPrim ctxt %d", PRIM->CTXT);
+ 
++		if (PRIM->TME)
++		{	// ps2x: low stimulus dimming by texture fingerprint (see ps2xtex)
++			const u32 tbp = m_context->TEX0.TBP0;
++			static const long tbpLog = [] { const char* e = std::getenv("PS2X_TBPLOG"); return e ? std::strtol(e, nullptr, 16) : -1L; }();
++			if (tbpLog >= 0 && static_cast<long>(tbp) == tbpLog)
++				std::fprintf(stderr, "[TBP] draw tbp %05x hash %016llx verts %u alpha %016llx\n", tbp, static_cast<unsigned long long>(ps2xtex::bei(tbp)), m_vertex->tail, static_cast<unsigned long long>(m_context->ALPHA.U64));
++			{	// PS2X_DRAWLOG="from:to" (GS frames): every textured draw with frame, TBP, hash, prim, alpha, colour, screen box
++				static const std::pair<u64, u64> fenster = [] { const char* e = std::getenv("PS2X_DRAWLOG"); u64 a = 0, b = 0; if (e) std::sscanf(e, "%llu:%llu", reinterpret_cast<unsigned long long*>(&a), reinterpret_cast<unsigned long long*>(&b)); return std::make_pair(a, b); }();
++				const u64 f = g_perfmon.GetFrame();
++				if (fenster.second && f >= fenster.first && f <= fenster.second && m_vertex->tail)
++				{
++					int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1;
++					for (u32 i = 0; i < m_vertex->tail; ++i) { const int x = m_vertex->buff[i].XYZ.X, y = m_vertex->buff[i].XYZ.Y; x0 = std::min(x0, x); y0 = std::min(y0, y); x1 = std::max(x1, x); y1 = std::max(y1, y); }
++					const GIFRegRGBAQ& c = m_vertex->buff[0].RGBAQ;
++					std::fprintf(stderr, "[DRAW] f=%llu tbp %05x hash %016llx prim %u alpha %02llx rgba %02x%02x%02x%02x n %u box %d,%d-%d,%d\n", static_cast<unsigned long long>(f), tbp,
++						static_cast<unsigned long long>(ps2xtex::bei(tbp)), static_cast<u32>(m_env.PRIM.PRIM), static_cast<unsigned long long>(m_context->ALPHA.U64 & 0xFF), c.R, c.G, c.B, c.A, m_vertex->tail,
++						(x0 - static_cast<int>(m_context->XYOFFSET.OFX)) / 16, (y0 - static_cast<int>(m_context->XYOFFSET.OFY)) / 16, (x1 - static_cast<int>(m_context->XYOFFSET.OFX)) / 16, (y1 - static_cast<int>(m_context->XYOFFSET.OFY)) / 16);
++				}
++			}
++			const int pz = ps2xtex::prozent(tbp);
++			if (pz < 100)
++				for (u32 i = 0; i < m_vertex->tail; ++i)
++				{
++					// blended with the source alpha (ALPHA.C = As): fade through alpha, the sprite becomes see-through (scaling the
++					// colour would turn it into a dark star). Otherwise (additive with a fixed factor) scale the colour.
++					GIFRegRGBAQ& c = m_vertex->buff[i].RGBAQ;
++					if (PRIM->ABE && m_context->ALPHA.C == 0) c.A = static_cast<u8>(c.A * pz / 100);
++					else { c.R = static_cast<u8>(c.R * pz / 100); c.G = static_cast<u8>(c.G * pz / 100); c.B = static_cast<u8>(c.B * pz / 100); }
++				}
++		}
++
+ 		// clear texture cache flushed flag, since we're reading from it
+ 		m_texflush_flag = PRIM->TME ? false : m_texflush_flag;
+ 
+@@ -2915,6 +3027,14 @@ void GSState::Write(const u8* mem, int len)
  
  	if (m_tr.end == 0)
  	{
@@ -7609,7 +7745,26 @@ index e8b9f37..71fb744 100644
  		GSVector4i r;
  
  		r = m_tr.rect;
-@@ -3390,6 +3399,10 @@ void GSState::Transfer(const u8* mem, u32 size)
+@@ -2944,6 +3064,7 @@ void GSState::Write(const u8* mem, int len)
+ 		if (len >= m_tr.total)
+ 		{
+ 			// received all data in one piece, no need to buffer it
++			ps2xtex::merke(blit.DBP, mem, m_tr.total);   // ps2x: texture fingerprint
+ 			InvalidateVideoMem(blit, r);
+ 
+ 			psm.wi(m_mem, m_tr.x, m_tr.y, mem, m_tr.total, blit, m_tr.m_pos, m_tr.m_reg);
+@@ -2962,7 +3083,10 @@ void GSState::Write(const u8* mem, int len)
+ 	m_tr.end += len;
+ 
+ 	if (m_tr.end >= m_tr.total)
++	{
++		if (m_tr.start == 0) ps2xtex::merke(m_tr.m_blit.DBP, m_tr.buff, m_tr.total);   // ps2x: texture fingerprint
+ 		FlushWrite();
++	}
+ }
+ 
+ void GSState::InitReadFIFO(u8* mem, int len)
+@@ -3390,6 +3514,10 @@ void GSState::Transfer(const u8* mem, u32 size)
  							mem += sizeof(GIFPackedReg);
  							size--;
  						} while (path.StepReg() && size > 0 && path.reg != 0);
@@ -7644,6 +7799,66 @@ index 1d77040..39d0d63 100644
  float GSRenderer::GetModXYOffset()
  {
  	if (GSConfig.UserHacks_HalfPixelOffset == GSHalfPixelOffset::Normal)
+diff --git a/pcsx2/GS/Renderers/HW/GSTextureCache.cpp b/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
+index 440e279..5366e65 100644
+--- a/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
++++ b/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
+@@ -10,6 +10,8 @@
+ #include "GS/GSUtil.h"
+ #include "GS/GSXXH.h"
+ 
++#include <map>
++#include "common/Timer.h"
+ #include "common/Console.h"
+ #include "common/BitUtils.h"
+ #include "common/HashCombine.h"
+@@ -4941,6 +4943,22 @@ void GSTextureCache::InvalidateLocalMem(const GSOffset& off, const GSVector4i& r
+ 	[[maybe_unused]] const u32 bw = off.bw();
+ 	const u32 read_start = GSLocalMemory::m_psm[psm].info.bn(r.x, r.y, bp, bw);
+ 	const u32 read_end = GSLocalMemory::m_psm[psm].info.bn(r.z - 1, r.w - 1, bp, bw);
++	{   // ps2x PS2XGS_RBLOG=1: what the game asks for (GS->EE download requests), every 5 s
++		static const bool rblog = std::getenv("PS2XGS_RBLOG") != nullptr;
++		if (rblog)
++		{
++			static u64 n = 0; static Common::Timer::Value t0 = Common::Timer::GetCurrentValue(); static std::map<u64, u32> wo;
++			++n; ++wo[(u64(bp) << 48) | (u64(psm) << 40) | (u64(bw) << 32) | (u64(r.width()) << 16) | u64(r.height())];
++			if (Common::Timer::ConvertValueToSeconds(Common::Timer::GetCurrentValue() - t0) >= 5.0)
++			{
++				std::fprintf(stderr, "[rbreq] %llu requests in 5 s:", static_cast<unsigned long long>(n));
++				int k = 0;
++				for (const auto& [key, c] : wo) { if (++k > 8) break; std::fprintf(stderr, " bp %x psm %x bw %u %ux%u x%u%s;", unsigned(key >> 48), unsigned((key >> 40) & 0xFF), unsigned((key >> 32) & 0xFF), unsigned((key >> 16) & 0xFFFF), unsigned(key & 0xFFFF), c, full_flush ? " full" : ""); }
++				std::fprintf(stderr, " (last at %d,%d)\n", r.left, r.top);
++				n = 0; wo.clear(); t0 = Common::Timer::GetCurrentValue();
++			}
++		}
++	}
+ 
+ 	GL_CACHE("TC: InvalidateLocalMem off(0x%x, %u, %s) r(%d, %d => %d, %d)",
+ 		bp,
+@@ -7341,6 +7359,23 @@ void GSTextureCache::Read(Target* t, const GSVector4i& r)
+ {
+ 	if ((!t->m_dirty.empty() && !t->m_dirty.GetTotalRect(t->m_TEX0, t->m_unscaled_size).rintersect(r).rempty()) || r.width() == 0 || r.height() == 0)
+ 		return;
++	// ps2x (PS2XGS_RBLOG=1, research): GPU->CPU readbacks per second with size and address, every 5 s on stderr
++	{
++		static const bool rblog = std::getenv("PS2XGS_RBLOG") != nullptr;
++		if (rblog)
++		{
++			static u64 n = 0, px = 0; static Common::Timer::Value t0 = Common::Timer::GetCurrentValue();
++			static std::map<u32, u32> wo;
++			++n; px += static_cast<u64>(r.width()) * r.height(); ++wo[(t->m_TEX0.TBP0 << 8) | t->m_TEX0.PSM];
++			if (Common::Timer::ConvertValueToSeconds(Common::Timer::GetCurrentValue() - t0) >= 5.0)
++			{
++				std::fprintf(stderr, "[rblog] %llu readbacks, %llu px in 5 s:", static_cast<unsigned long long>(n), static_cast<unsigned long long>(px));
++				for (const auto& [k, c] : wo) std::fprintf(stderr, " tbp %x psm %x x%u", k >> 8, k & 0xFF, c);
++				std::fprintf(stderr, " (last %dx%d at %d,%d)\n", r.width(), r.height(), r.left, r.top);
++				n = px = 0; wo.clear(); t0 = Common::Timer::GetCurrentValue();
++			}
++		}
++	}
+ 
+ 	const GIFRegTEX0& TEX0 = t->m_TEX0;
+ 	const bool is_depth = (t->m_type == DepthStencil);
 diff --git a/pcsx2/GS/Renderers/HW/GSTextureReplacements.cpp b/pcsx2/GS/Renderers/HW/GSTextureReplacements.cpp
 index 41c98ca..eae3919 100644
 --- a/pcsx2/GS/Renderers/HW/GSTextureReplacements.cpp

@@ -13,7 +13,13 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/mman.h>
+#if defined(__ANDROID__) && __ANDROID_API__ < 33
+// Android before API 33 has no execinfo: the backtraces are diagnostics only (hang reports, write watch), so they stay empty
+static inline int backtrace(void **, int) { return 0; }
+static inline void backtrace_symbols_fd(void *const *, int, int) {}
+#else
 #include <execinfo.h>
+#endif
 #include <dirent.h>
 #endif
 #include <cstring>
@@ -24,6 +30,7 @@
 #include <cerrno>
 #include <ctime>
 #include <vector>
+#include <filesystem>
 #include <cmath>
 // Shadow of the Colossus (PAL, SCES-53326) – game override for PS2Recomp.
 //
@@ -56,6 +63,17 @@ bool ps2xGsBridgePad(uint16_t &pressed, uint8_t axes[4]);   // gs_frontend.cpp
 #include <atomic>
 #include <cstdint>
 extern std::atomic<uint64_t> g_ps2xInputTick;                 // gs_frontend.cpp (input recording / jump)
+
+// TS2_SKIP_FN / TS2_SKIP_FN_AB (diagnosis): fixed slots so a skipped function can still run its original before the start tick
+namespace ts2skip {
+inline PS2Runtime::RecompiledFunction orig[8] = {};
+inline uint64_t ab = 0;
+template <int I> void fn(uint8_t *r, R5900Context *c, PS2Runtime *rt)
+{
+    if (orig[I] && g_ps2xInputTick.load(std::memory_order_relaxed) < ab) { orig[I](r, c, rt); return; }
+    c->pc = GPR_U32(c, 31);
+}
+}
 extern std::atomic<uint64_t> g_ps2xKoopVersteckTick;          // ps2_memory.cpp: hidden co-op views drawn this frame (scissor fix)
 bool ps2xInputReplaying();                                    // gs_frontend.cpp
 int ps2xRecAnchor(uint64_t t, float *v);                       // gs_frontend.cpp
@@ -270,7 +288,22 @@ static void ts2OptLaden()
 {
     std::map<std::string, std::string> neu;
     const std::string pfad = ts2OptPfad();
-    for (const std::string &f : {pfad, pfad.substr(0, pfad.find_last_of("/\\") + 1) + "settings.ini"})
+    // 5 Dec (Discord reports: restored content switches had no effect after updating): packages with English settings
+    // (PS2XGS_CFG_EN=1) write settings.ini from the launcher and the bridge menu, but this reader took einstellungen.ini
+    // first and its keys won. Players who ran an older German-key version still have that file, so its old values
+    // (e.g. more_characters=0) overrode every new tick. Now the same rule as the bridge (iniPath/load): with English
+    // settings, settings.ini is the file; einstellungen.ini only counts while settings.ini does not exist yet.
+    const std::string ordner = pfad.substr(0, pfad.find_last_of("/\\") + 1);
+    std::vector<std::string> dateien;
+    const char *en = std::getenv("PS2XGS_CFG_EN"); const char *cfg = std::getenv("PS2XGS_CFG");
+    if (en && *en == '1' && !(cfg && *cfg))
+    {
+        std::error_code ec;
+        if (std::filesystem::exists(ordner + "settings.ini", ec)) dateien = {ordner + "settings.ini"};
+        else dateien = {pfad};
+    }
+    else dateien = {pfad, ordner + "settings.ini"};
+    for (const std::string &f : dateien)
         if (std::FILE *d = std::fopen(f.c_str(), "r"))
         {
             char z[512];
@@ -1062,7 +1095,11 @@ namespace sotc_prof
     {
         const size_t i = g_n.fetch_add(1, std::memory_order_relaxed);
         if (i >= kMax) return;
+#if defined(__aarch64__)   // profiler sample: program counter (Android / ARM64)
+        g_rip[i] = static_cast<uint64_t>(static_cast<ucontext_t *>(uc)->uc_mcontext.pc);
+#else
         g_rip[i] = static_cast<uint64_t>(static_cast<ucontext_t *>(uc)->uc_mcontext.gregs[REG_RIP]);
+#endif
         g_tid[i] = static_cast<uint32_t>(syscall(SYS_gettid));
     }
     static int phdrCb(struct dl_phdr_info *info, size_t, void *) { if (!g_base) g_base = info->dlpi_addr; return 1; }
@@ -3111,6 +3148,7 @@ namespace
     // comparing RAM (right stick turns/tilts): player pointer 0x59DC0C, pitch limit 0x59DC1C (40 degrees).
     // Last pad state from SOTC_INPUT (test runs): the free camera reads it instead of the real pad
     static uint16_t g_skriptPad = 0; static uint8_t g_skriptAx[4] = {0x80, 0x80, 0x80, 0x80}; static bool g_skriptPadDa = false; static uint16_t g_skriptPadRoh = 0; static uint8_t g_skriptRStickRoh[2] = {0x80, 0x80};
+    bool g_ts2MiniAktiv = false;   // an uplink minigame draws right now (mouse layer, same thread)
     std::atomic<bool> g_ts2EigenesZiel{false};   // mouse aim mode active: the game's aim HUD is hidden, the port draws its crosshair
 static std::atomic<bool> g_ts2EgoAktiv{false};   // first-person view in a running level (mouse layer, issue #28 flame words)
 static int g_ts2UseRuhe = 0;   // VBlanks after a use (X) press in which the mouse / modern aiming leaves the view to the game
@@ -3183,6 +3221,36 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
             // 3 Dec: cap 8 (was 4, lost movement when the game read the pad late). A second call in the same VBlank (pad read and
             // VBlank thread, or two pad reads in one frame) turns by 0 VBlanks: before, it counted 1 and the stick / test mouse turned twice.
             s_schritte = s_letzterTick == 0 ? 1 : tick <= s_letzterTick ? 0 : static_cast<int>(std::min<uint64_t>(tick - s_letzterTick, 8u));
+            // 5 Dec (Discord: "slight stuttering when looking around with the right stick, the mouse is smooth"): the game reads
+            // pad 1 once per frame at a steady 60 (TS2_LESELOG: 250 reads / 250 VBlanks), but the read lands sometimes just
+            // before and sometimes just after a VBlank, so the VBlank count between reads went 1,1,0,2,1 (35-43 of 250). The
+            // read in the same VBlank returned without turning and the next one turned double: the view stood still for a frame,
+            // then jumped (PCSX2 j3213: the same spot turns by an equal step every frame). While the reads come about one per
+            // VBlank, every read is one frame now (one step), the difference is carried over and paid back one VBlank at a time.
+            // Two reads per frame (ratio below 0.75, mounted guns) keep the old rule. TS2_PAD_GLATT=0 = old behaviour.
+            {
+                static const bool glatt = [] { const char *e = std::getenv("TS2_PAD_GLATT"); return !(e && *e == '0'); }();
+                static uint64_t ring[16] = {}; static unsigned ri = 0, rn = 0; static int schuld = 0;
+                const uint64_t alt = ring[ri]; ring[ri] = tick; ri = (ri + 1) & 15u; if (rn < 16) ++rn;
+                const float takt = rn >= 16 ? static_cast<float>(tick - alt) / 16.0f : 1.0f;   // VBlanks per read over the last 16 reads
+                const uint64_t roh = s_letzterTick == 0 ? 1u : (tick <= s_letzterTick ? 0u : tick - s_letzterTick);
+                // only for modern gamepad aiming with the right stick out of its centre, not while zooming and not with the scripted
+                // test mouse: a second pass in the same VBlank let go of the tap zoom (regression scopetap, pc893)
+                static const int envMod = [] { const char *e = std::getenv("TS2_PAD_MODERN"); return (e && *e == '1') ? 1 : 0; }();
+                static const bool testMaus = [] { const char *e = std::getenv("TS2_MAUS_TEST"); return e && *e; }();
+                static int modC = 0; static unsigned modN = 0; if ((modN++ & 31u) == 0u) modC = ::ps2xGsBridgeOption(32, envMod);
+                const unsigned ach = g_ps2xPadAchsenRoh.load(std::memory_order_relaxed);
+                const int sx = static_cast<int>((ach >> 16) & 0xFFu) - 128, sy = static_cast<int>((ach >> 24) & 0xFFu) - 128;
+                const bool stickAn = modC != 0 && !g_skriptPadDa ? (sx * sx + sy * sy > 30 * 30) : (modC != 0 && g_skriptPadDa);
+                if (glatt && stickAn && !testMaus && !g_ts2ZoomAktiv.load(std::memory_order_relaxed) &&
+                    s_ausPad && s_letzterTick != 0 && roh <= 2u && takt >= 0.75f && takt <= 1.25f)
+                {
+                    schuld += static_cast<int>(roh) - 1; s_schritte = 1;
+                    if (schuld >= 2) { ++s_schritte; --schuld; }
+                    if (schuld < -2) schuld = -2;
+                }
+                else schuld = 0;
+            }
             // A second call in the same VBlank (the game read pad 1 twice in one frame) changes nothing: the first call already
             // set view, stick and state. Running it again with no new movement released the mounted gun (j2984, pc859: roof MG
             // "mounted gun left", view jumped) and, with the scripted mouse, let go of the zoom (scopetap, j2970).
@@ -3459,6 +3527,14 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
             // Mouse aiming: the game's aim mode (L2) is held all the time - only it shoots exactly where the crosshair is
             // (without it the game adds a random spread around its free-aim point). Its own wobbling aim HUD is hidden
             // (hook 0x2E18E8 below), the port's centre crosshair is the only one. TS2_MAUS_ZIELMODUS=0 = old behaviour.
+            // 5 Dec (Discord: modern aiming crosshair stays on screen in the Anaconda minigame): while an uplink minigame
+            // draws (g_ps2xMinispielTick, #43) the bridge gets no crosshair (options 9 and 61). The rest stays as it is (first try
+            // with ego = false lost the X presses in the minigame menu, j3208/j3209). TS2_MINI_EGO=0 = old behaviour.
+            {
+                static const bool miniAus = [] { const char *e = std::getenv("TS2_MINI_EGO"); return !(e && *e == '0'); }();
+                const uint64_t mt = g_ps2xMinispielTick.load(std::memory_order_relaxed);
+                g_ts2MiniAktiv = miniAus && mt && tick >= mt && tick - mt < 20u;
+            }
             static const bool immerZiel = [] { const char *e = std::getenv("TS2_MAUS_ZIELMODUS"); return !(e && *e == '0'); }();
             bool dauer = gefangen && ego && (immerZiel || ::ps2xGsBridgeOption(5, 0) != 0);
             const bool dauerBasis = dauer;   // permanent aim mode wanted (before scope locks / weapon change pauses)
@@ -3756,7 +3832,7 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
             }
             // The bridge hides its own crosshair only while the zoom key is held. With the tap latch the scope stays open
             // after the key is released and the crosshair lay over the scope picture (report 17 Nov, sniper rifle only).
-            ::ps2xGsBridgeOption(9, (gefangen && ego && !padL2 && !scopeOffen) ? 1 : 0);   // while zooming with the gamepad the game shows its own aim HUD / scope
+            ::ps2xGsBridgeOption(9, (gefangen && ego && !padL2 && !scopeOffen && !g_ts2MiniAktiv) ? 1 : 0);   // while zooming with the gamepad the game shows its own aim HUD / scope
             // Issue #54 (3 Dec, "always-on sight for classic controls"): first-person view WITHOUT the mouse layer, not in the
             // game's own aim mode (player +0x0C bit 2: then the game draws its moving crosshair), not zooming, not on a turret or
             // camera terminal. The bridge draws its crosshair there only when the player turned on "crosshair always" (default
@@ -3766,7 +3842,7 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
                 if (pq >= 0x100000u && pq < (PS2_RAM_SIZE - 0x1000u)) std::memcpy(&st, r + pq + 0x0Cu, 4);
                 const bool klassisch = !gefangen && ego && !padL2 && !scopeOffen && (st & 0x2u) == 0 &&
                                        !g_ts2Geschuetz.load(std::memory_order_relaxed) && !g_ts2KameraTerminal.load(std::memory_order_relaxed);
-                ::ps2xGsBridgeOption(61, klassisch ? 1 : 0);
+                ::ps2xGsBridgeOption(61, (klassisch && !g_ts2MiniAktiv) ? 1 : 0);
             }
             // Use button (X) with the permanent aim mode (modern gamepad aiming, mouse aiming), 1 Dec: the game ignores X
             // while L2 (aim) is held, so the player could not mount a turret, take a control stick or press a switch; R1
@@ -3795,7 +3871,9 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
             // Mouse in the game's menus: outside the first-person view the bridge leaves the pointer free and turns
             // left click / right click / wheel into Cross / Triangle / D-pad (new bridges only, older ones ignore it)
             { static const bool menueMaus = [] { const char *e = std::getenv("TS2_MENUE_MAUS"); return e && *e == '1'; }(); /*RC8MM*/
-              static int alt = -1; const int menu = (menueMaus && !ego) ? 1 : 0; if (menu != alt || (tick & 63u) == 0u) { alt = menu; ::ps2xGsBridgeMenuMode(menu != 0); } }
+              // 5 Dec: the menu state is always sent now (keyboard back key Esc/Backspace in the game's menus); the bridge still
+              // turns on the mouse in menus only with PS2X_MENUE_MAUS=1, so nothing else changes.
+              static int alt = -1; (void)menueMaus; const int menu = !ego ? 1 : 0; if (menu != alt || (tick & 63u) == 0u) { alt = menu; ::ps2xGsBridgeMenuMode(menu != 0); } }
             // diagnosis in play.log (every ~10 s): mouse state for crosshair / aim mode problems
             if (tick % 600u == 0u)
                 std::fprintf(stderr, "[maus] gefangen=%d ego=%d dauer=%d zoom=%d (opt10=%d opt7=%d) hudAus=%d korr=%u halt=%u\n", gefangen ? 1 : 0, ego ? 1 : 0, dauer ? 1 : 0, zoomt ? 1 : 0,
@@ -7106,7 +7184,15 @@ namespace
             while (p0 < all.size())
             {
                 const size_t q = all.find(',', p0); const uint32_t a = static_cast<uint32_t>(std::strtoul(all.substr(p0, q == std::string::npos ? std::string::npos : q - p0).c_str(), nullptr, 16));
-                if (a) { runtime.registerFunction(a, [](uint8_t *, R5900Context *c, PS2Runtime *) { c->pc = GPR_U32(c, 31); }); std::fprintf(stderr, "[skip] %08x\n", a); }
+                if (a)
+                {   // TS2_SKIP_FN_AB=<tick> (4 Dec): skip only from that tick on (functions also used while loading), up to 8
+                    static int n = 0;
+                    static const PS2Runtime::RecompiledFunction tab[8] = {ts2skip::fn<0>, ts2skip::fn<1>, ts2skip::fn<2>, ts2skip::fn<3>,
+                                                                          ts2skip::fn<4>, ts2skip::fn<5>, ts2skip::fn<6>, ts2skip::fn<7>};
+                    if (const char *e2 = std::getenv("TS2_SKIP_FN_AB")) ts2skip::ab = std::strtoull(e2, nullptr, 10);
+                    if (n < 8) { ts2skip::orig[n] = runtime.lookupFunction(a); runtime.registerFunction(a, tab[n]); ++n; }
+                    std::fprintf(stderr, "[skip] %08x from tick %llu\n", a, (unsigned long long)ts2skip::ab);
+                }
                 if (q == std::string::npos) break; p0 = q + 1;
             }
         }
@@ -12007,10 +12093,16 @@ namespace ts2profil
         const size_t i = s_n.fetch_add(1, std::memory_order_relaxed);
         if (i >= kMax) return;
         const ucontext_t *uc = static_cast<const ucontext_t *>(ctx);
+#if defined(__aarch64__)   // Android / ARM64: pc, and the link register stands in for the return address
+        s_pc[i] = static_cast<uintptr_t>(uc->uc_mcontext.pc);
+        s_tid[i] = static_cast<int>(syscall(SYS_gettid));
+        s_ret[i] = static_cast<uintptr_t>(uc->uc_mcontext.regs[30]);
+#else
         s_pc[i] = static_cast<uintptr_t>(uc->uc_mcontext.gregs[REG_RIP]);
         s_tid[i] = static_cast<int>(syscall(SYS_gettid));
         // word at the stack pointer: the return address for leaf functions (vdso clock_gettime, memcpy) -> who calls them
         s_ret[i] = *reinterpret_cast<const uintptr_t *>(uc->uc_mcontext.gregs[REG_RSP]);
+#endif
         s_iop[i] = g_ts2IopPc;
     }
     static void dumpNach(bool stoppen)

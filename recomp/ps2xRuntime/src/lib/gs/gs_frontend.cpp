@@ -193,6 +193,14 @@ extern thread_local int g_ps2xCurrentGifPath;
 extern thread_local bool g_ps2xBridgeStripTag;
 extern std::atomic<bool> g_ps2xSkipDraws;
 extern std::atomic<bool> g_ps2xOwnRasterOff;
+#if defined(__ANDROID__)
+void *ps2xAndroidFenster(int &, int &);   // ps2_android_runtime.cpp (global namespace)
+void ps2xAndroidPadZiel(void *);
+void ps2xAndroidTouchZiel(void *);
+void ps2xAndroidLookZiel(void *);
+void ps2xAndroidVblankHint();
+#endif
+
 namespace ps2xbridge
 {
     using StartFn = int (*)(const char *, int, float, int);
@@ -290,6 +298,18 @@ namespace ps2xbridge
         }().string();
         std::fprintf(stderr, "[ps2xgs] live file: %s\n", livePath.c_str());
         if (FILE *f = std::fopen(livePath.c_str(), "ab")) std::fclose(f);   // Datei muss existieren (VMManager)
+#if defined(__ANDROID__)
+        {   // Android: the bridge draws on the NativeActivity window; the runtime reads the gamepad and passes it on
+            using WinFn = void (*)(void *, int, int);
+            const auto win = reinterpret_cast<WinFn>(dlsym(h, "ps2xgs_android_window"));
+            int b = 0, hh = 0; void *fenster = ps2xAndroidFenster(b, hh);
+            if (!win || !fenster) { std::fprintf(stderr, "[ps2xgs] Android: no window for the bridge\n"); return false; }
+            win(fenster, b, hh);
+            ps2xAndroidPadZiel(dlsym(h, "ps2xgs_android_pad"));
+            ps2xAndroidTouchZiel(dlsym(h, "ps2xgs_android_touch"));
+            ps2xAndroidLookZiel(dlsym(h, "ps2xgs_android_look"));   // gyro aiming (nullptr with an older bridge)
+        }
+#endif
         if (!s_start(livePath.c_str(), renderer, upscale, wide))
         {
             std::fprintf(stderr, "[ps2xgs] start failed (renderer %d)\n", renderer);
@@ -607,6 +627,9 @@ std::atomic<uint64_t> g_ps2xBildwechsel{0};
 void ps2xGsBridgeVsync(GSRegisters &r)
 {
     if (!ps2xbridge::init()) return;
+#if defined(__ANDROID__)
+    ps2xAndroidVblankHint();   // frame pacing hint for the scheduler (ADPF)
+#endif
     // MTVU pipeline: capture the registers now, but send the VSync only after this frame's GIF packets on the
     // VU1 worker. Meanwhile the EE already computes the next frame (at most one frame ahead).
     extern bool ps2xMtvuPipeVsync(std::function<void()> fn);
