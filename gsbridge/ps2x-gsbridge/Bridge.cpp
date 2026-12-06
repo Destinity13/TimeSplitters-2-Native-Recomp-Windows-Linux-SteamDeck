@@ -1712,7 +1712,7 @@ namespace ps2xmenu
 	{
 		if (sprache.load() != 1) return en;
 		static const std::unordered_map<std::string_view, const char*> de = {
-			{"Settings", "Einstellungen"}, {"Gamepad", "Gamepad"}, {"Turn speed", "Drehgeschwindigkeit"}, {"Modern aiming (right stick turns the view, crosshair fixed in the centre)", "Modernes Zielen (rechter Stick dreht die Sicht, Fadenkreuz fest in der Mitte)"}, {"Off = the original PS2 controls. On: L2 zooms, shots land on the crosshair.", "Aus = die Original-PS2-Steuerung. An: L2 zoomt, Schuesse treffen das Fadenkreuz."}, {"Unlock everything (levels, characters, cheats)", "Alles freischalten (Level, Charaktere, Cheats)"}, {"Only while this is on. Your own progress and save data stay untouched.", "Nur solange dies an ist. Eigener Fortschritt und Spielstand bleiben unveraendert."}, {"Extended Easy Mode (full levels on Easy)", "Erweiterter Leicht-Modus (volle Level auf Leicht)"}, {"Normal and Hard do not change.", "Normal und Schwer bleiben unveraendert."}, {"Earlier voice takes (found on the disc)", "Fruehere Sprachaufnahmen (auf der Disc gefunden)"}, {"MapMaker enemy spawns (0 = original 10)", "MapMaker-Gegnerspawns (0 = Original 10)"}, {"Louie Bignose uses the voice recorded for him first. Takes effect on the next match.", "Louie Bignose spricht mit seiner zuerst aufgenommenen Stimme. Wirkt ab dem naechsten Match."}, {"Saving works in the game as on the PS2.", "Gespeichert wird im Spiel wie auf der PS2."}, {"Saving works in the game as on the PS2 (profile, options and progress).", "Gespeichert wird im Spiel wie auf der PS2 (Profil, Optionen und Fortschritt)."}, {"Display", "Anzeige"}, {"Picture", "Bild"}, {"Audio", "Ton"}, {"Controls", "Steuerung"}, {"F1 only", "Nur F1"}, {"Extra menu key (besides F1)", "Zusaetzliche Menuetaste (neben F1)"}, {"Crystal Cut", "Crystal Cut"}, {"Presets", "Voreinstellungen"}, {"A preset changes only the settings it is about. Everything can be changed afterwards.", "Eine Voreinstellung aendert nur die Einstellungen, um die es ihr geht. Alles laesst sich danach weiter anpassen."}, {"Crystal Cut (everything on)", "Crystal Cut (alles an)"}, {"Original (PS2)", "Original (PS2)"}, {"Steam Deck 60 fps", "Steam Deck 60 fps"}, {"Low stimulus", "Reizarm"}, {"Restored content", "Wiederhergestellte Inhalte"}, {"Content cut from the game, found on the disc and brought back. (restart) = takes effect after a restart.", "Aus dem Spiel geschnittene Inhalte, auf der Disc gefunden und zurueckgeholt. (Neustart) = wirkt nach einem Neustart."}, {"(restart)", "(Neustart)"}, {"All restored content", "Alle wiederhergestellten Inhalte"}, {"More arcade maps", "Mehr Arcade-Karten"}, {"Chicago, Atom Smasher, NeoTokyo, Spacestation and Robot Factory join the arcade map list.", "Chicago, Atom Smasher, NeoTokyo, Spacestation und Robot Factory kommen in die Arcade-Kartenliste."}, {"Planet X in arcade", "Planet X im Arcade"}, {"Planet X can be played in Deathmatch modes.", "Planet X ist in den Deathmatch-Modi spielbar."}, {"Chicago spawn points", "Chicago-Spawnpunkte"}, {"Chicago uses the 19 spawn points of its story setup in arcade.", "Chicago nutzt im Arcade die 19 Spawnpunkte aus seinem Story-Aufbau."}, {"More characters", "Mehr Figuren"}, {"25 extra characters in the character select, John Vattic included.", "25 zusaetzliche Figuren in der Auswahl, John Vattic eingeschlossen."}, {"Restored names", "Wiederhergestellte Namen"}, {"Cut characters and items get their proper names.", "Gestrichene Figuren und Gegenstaende bekommen ihre richtigen Namen."}, {"More modes", "Mehr Modi"}, {"One on One, plus Dam and Wild West in Flame Tag and Virus.", "One on One, dazu Dam und Wild West in Flame Tag und Virus."}, {"Thief with teams", "Thief mit Teams"}, {"Thief can be played with or without teams.", "Thief geht mit oder ohne Teams."}, {"Skating cheat", "Skating-Cheat"}, {"The cut Skating cheat can be unlocked again.", "Der gestrichene Skating-Cheat laesst sich wieder freischalten."}, {"Gothic tile set", "Gothic-Kachelsatz"}, {"The cut Gothic tile set in the MapMaker.", "Der gestrichene Gothic-Kachelsatz im MapMaker."}, {"Desert Eagle texture", "Desert-Eagle-Textur"}, {"Levels without the Desert Eagle texture get it delivered, no more white gun.", "Level ohne Desert-Eagle-Textur bekommen sie nachgeliefert, keine weisse Waffe mehr."}, {"Cut story enemies", "Gestrichene Story-Gegner"}, {"Lean Molly and Ample Sally in Wild West, Marco the Snitch and the Reaper Splitter in Notre Dame.", "Lean Molly und Ample Sally in Wild West, Marco the Snitch und der Reaper Splitter in Notre Dame."}, {"MapMaker Story co-op", "MapMaker-Story-Koop"}, {"MapMaker story maps are played by every connected controller (2 to 4 players). One controller = solo.", "MapMaker-Storykarten spielt jeder angeschlossene Controller mit (2 bis 4 Spieler). Ein Controller = solo."}, {"How many enemy spawn points a MapMaker map may hold.", "Wie viele Gegner-Spawnpunkte eine MapMaker-Karte haben darf."}, {"Profiles", "Profile"}, {"A profile keeps every setting (picture, controls, sound, restored content). Load it any time.", "Ein Profil merkt sich alle Einstellungen (Bild, Steuerung, Ton, wiederhergestellte Inhalte). Jederzeit ladbar."}, {"Profile name", "Profilname"}, {"Save as profile", "Als Profil speichern"}, {"Load", "Laden"}, {"Overwrite", "Ueberschreiben"}, {"Delete", "Loeschen"}, {"Saved: ", "Gespeichert: "}, {"Loaded: ", "Geladen: "}, {"Deleted: ", "Geloescht: "}, {"Could not save the profile.", "Profil konnte nicht gespeichert werden."}, {"Restored content, presets and profiles: Crystal Cut tab.", "Wiederhergestellte Inhalte, Voreinstellungen und Profile: Reiter Crystal Cut."},
+			{"Settings", "Einstellungen"}, {"Gamepad", "Gamepad"}, {"Turn speed", "Drehgeschwindigkeit"}, {"Modern aiming (right stick turns the view, crosshair fixed in the centre)", "Modernes Zielen (rechter Stick dreht die Sicht, Fadenkreuz fest in der Mitte)"}, {"Off = the original PS2 controls. On: L2 zooms, shots land on the crosshair.", "Aus = die Original-PS2-Steuerung. An: L2 zoomt, Schuesse treffen das Fadenkreuz."}, {"Unlock everything (levels, characters, cheats)", "Alles freischalten (Level, Charaktere, Cheats)"}, {"Only while this is on. Your own progress and save data stay untouched.", "Nur solange dies an ist. Eigener Fortschritt und Spielstand bleiben unveraendert."}, {"Extended Easy Mode (full levels on Easy)", "Erweiterter Leicht-Modus (volle Level auf Leicht)"}, {"Normal and Hard do not change.", "Normal und Schwer bleiben unveraendert."}, {"Earlier voice takes (found on the disc)", "Fruehere Sprachaufnahmen (auf der Disc gefunden)"}, {"MapMaker enemy spawns (0 = original 10)", "MapMaker-Gegnerspawns (0 = Original 10)"}, {"Louie Bignose uses the voice recorded for him first. Takes effect on the next match.", "Louie Bignose spricht mit seiner zuerst aufgenommenen Stimme. Wirkt ab dem naechsten Match."}, {"Saving works in the game as on the PS2.", "Gespeichert wird im Spiel wie auf der PS2."}, {"Saving works in the game as on the PS2 (profile, options and progress).", "Gespeichert wird im Spiel wie auf der PS2 (Profil, Optionen und Fortschritt)."}, {"Display", "Anzeige"}, {"Picture", "Bild"}, {"Audio", "Ton"}, {"Controls", "Steuerung"}, {"F1 only", "Nur F1"}, {"Extra menu key (besides F1)", "Zusaetzliche Menuetaste (neben F1)"}, {"Crystal Cut", "Crystal Cut"}, {"Presets", "Voreinstellungen"}, {"A preset changes only the settings it is about. Everything can be changed afterwards.", "Eine Voreinstellung aendert nur die Einstellungen, um die es ihr geht. Alles laesst sich danach weiter anpassen."}, {"Crystal Cut (everything on)", "Crystal Cut (alles an)"}, {"Original (PS2)", "Original (PS2)"}, {"Steam Deck 60 fps", "Steam Deck 60 fps"}, {"Low stimulus", "Reizarm"}, {"Restored content", "Wiederhergestellte Inhalte"}, {"Content cut from the game, found on the disc and brought back. (restart) = takes effect after a restart.", "Aus dem Spiel geschnittene Inhalte, auf der Disc gefunden und zurueckgeholt. (Neustart) = wirkt nach einem Neustart."}, {"(restart)", "(Neustart)"}, {"All restored content", "Alle wiederhergestellten Inhalte"}, {"Game modes", "Spielmodi"}, {"Changes to the game modes and their rules.", "Aenderungen an den Spielmodi und ihren Regeln."}, {"All game mode changes", "Alle Spielmodus-Aenderungen"}, {"Game extensions", "Spielerweiterungen"}, {"Additions of this port that were never in the game: bigger MapMaker, co-op, comfort.", "Erweiterungen dieses Ports, die nie im Spiel waren: groesserer MapMaker, Koop, Komfort."}, {"All game extensions", "Alle Spielerweiterungen"}, {"More arcade maps", "Mehr Arcade-Karten"}, {"Chicago, Atom Smasher, NeoTokyo, Spacestation and Robot Factory join the arcade map list.", "Chicago, Atom Smasher, NeoTokyo, Spacestation und Robot Factory kommen in die Arcade-Kartenliste."}, {"Planet X in arcade", "Planet X im Arcade"}, {"Planet X can be played in Deathmatch modes.", "Planet X ist in den Deathmatch-Modi spielbar."}, {"Chicago spawn points", "Chicago-Spawnpunkte"}, {"Chicago uses the 19 spawn points of its story setup in arcade.", "Chicago nutzt im Arcade die 19 Spawnpunkte aus seinem Story-Aufbau."}, {"More characters", "Mehr Figuren"}, {"25 extra characters in the character select, John Vattic included.", "25 zusaetzliche Figuren in der Auswahl, John Vattic eingeschlossen."}, {"Restored names", "Wiederhergestellte Namen"}, {"Cut characters and items get their proper names.", "Gestrichene Figuren und Gegenstaende bekommen ihre richtigen Namen."}, {"More modes", "Mehr Modi"}, {"One on One, plus Dam and Wild West in Flame Tag and Virus.", "One on One, dazu Dam und Wild West in Flame Tag und Virus."}, {"Thief with teams", "Thief mit Teams"}, {"Thief can be played with or without teams.", "Thief geht mit oder ohne Teams."}, {"Skating cheat", "Skating-Cheat"}, {"The cut Skating cheat can be unlocked again.", "Der gestrichene Skating-Cheat laesst sich wieder freischalten."}, {"Gothic tile set", "Gothic-Kachelsatz"}, {"The cut Gothic tile set in the MapMaker.", "Der gestrichene Gothic-Kachelsatz im MapMaker."}, {"Desert Eagle texture", "Desert-Eagle-Textur"}, {"Levels without the Desert Eagle texture get it delivered, no more white gun.", "Level ohne Desert-Eagle-Textur bekommen sie nachgeliefert, keine weisse Waffe mehr."}, {"Cut story enemies", "Gestrichene Story-Gegner"}, {"Lean Molly and Ample Sally in Wild West, Marco the Snitch and the Reaper Splitter in Notre Dame.", "Lean Molly und Ample Sally in Wild West, Marco the Snitch und der Reaper Splitter in Notre Dame."}, {"MapMaker Story co-op", "MapMaker-Story-Koop"}, {"MapMaker story maps are played by every connected controller (2 to 4 players). One controller = solo.", "MapMaker-Storykarten spielt jeder angeschlossene Controller mit (2 bis 4 Spieler). Ein Controller = solo."}, {"How many enemy spawn points a MapMaker map may hold.", "Wie viele Gegner-Spawnpunkte eine MapMaker-Karte haben darf."}, {"Profiles", "Profile"}, {"A profile keeps every setting (picture, controls, sound, restored content). Load it any time.", "Ein Profil merkt sich alle Einstellungen (Bild, Steuerung, Ton, wiederhergestellte Inhalte). Jederzeit ladbar."}, {"Profile name", "Profilname"}, {"Save as profile", "Als Profil speichern"}, {"Load", "Laden"}, {"Overwrite", "Ueberschreiben"}, {"Delete", "Loeschen"}, {"Saved: ", "Gespeichert: "}, {"Loaded: ", "Geladen: "}, {"Deleted: ", "Geloescht: "}, {"Could not save the profile.", "Profil konnte nicht gespeichert werden."}, {"Restored content, presets and profiles: Crystal Cut tab.", "Wiederhergestellte Inhalte, Voreinstellungen und Profile: Reiter Crystal Cut."},
 			{"Textures", "Texturen"}, {"Online", "Online"}, {"Save data", "Speicherstand"}, {"Language", "Sprache"},
 			{"Preset", "Voreinstellung"}, {"Remaster (sharp)", "Remaster (scharf)"}, {"Original look", "Original-Look"}, {"Performance", "Leistung"},
 			{"Internal resolution", "Interne Aufloesung"}, {"Aspect ratio", "Bildformat"}, {"Takes full effect after the next area change or restart.", "Wirkt ab dem naechsten Bereichswechsel bzw. Neustart voll."},
@@ -1858,20 +1858,21 @@ namespace ps2xmenu
 
 	// Crystal Cut (TS2): restored content, every piece with its own switch, all off by default (1:1 original). The keys are the ones the port
 	// reads (ts2Opt in ts2_override.cpp); same spelling in both settings file languages.
-	struct CcOpt { const char* key; const char* name; const char* info; bool neustart; };
+	// 6 Dec: three groups in the menu (user): 0 = restored content from the disc, 1 = game mode changes, 2 = game extensions of the port
+	struct CcOpt { const char* key; const char* name; const char* info; bool neustart; int gruppe; };
 	static constexpr CcOpt kCc[] = {
-		{"more_arcade_maps", "More arcade maps", "Chicago, Atom Smasher, NeoTokyo, Spacestation and Robot Factory join the arcade map list.", true},
-		{"planet_x_arcade", "Planet X in arcade", "Planet X can be played in Deathmatch modes.", true},
-		{"chicago_spawns", "Chicago spawn points", "Chicago uses the 19 spawn points of its story setup in arcade.", true},
-		{"more_characters", "More characters", "25 extra characters in the character select, John Vattic included.", true},
-		{"restored_names", "Restored names", "Cut characters and items get their proper names.", true},
-		{"more_modes", "More modes", "One on One, plus Dam and Wild West in Flame Tag and Virus.", true},
-		{"thief_teams", "Thief with teams", "Thief can be played with or without teams.", true},
-		{"skating", "Skating cheat", "The cut Skating cheat can be unlocked again.", true},
-		{"gothic_tileset", "Gothic tile set", "The cut Gothic tile set in the MapMaker.", false},
-		{"deagle_texture", "Desert Eagle texture", "Levels without the Desert Eagle texture get it delivered, no more white gun.", true},
-		{"story_enemies", "Cut story enemies", "Lean Molly and Ample Sally in Wild West, Marco the Snitch and the Reaper Splitter in Notre Dame.", true},
-		{"mapmaker_story_coop", "MapMaker Story co-op", "MapMaker story maps are played by every connected controller (2 to 4 players). One controller = solo.", false},
+		{"more_arcade_maps", "More arcade maps", "Chicago, Atom Smasher, NeoTokyo, Spacestation and Robot Factory join the arcade map list.", true, 0},
+		{"planet_x_arcade", "Planet X in arcade", "Planet X can be played in Deathmatch modes.", true, 0},
+		{"chicago_spawns", "Chicago spawn points", "Chicago uses the 19 spawn points of its story setup in arcade.", true, 0},
+		{"more_characters", "More characters", "25 extra characters in the character select, John Vattic included.", true, 0},
+		{"restored_names", "Restored names", "Cut characters and items get their proper names.", true, 0},
+		{"more_modes", "More modes", "One on One, plus Dam and Wild West in Flame Tag and Virus.", true, 1},
+		{"thief_teams", "Thief with teams", "Thief can be played with or without teams.", true, 1},
+		{"skating", "Skating cheat", "The cut Skating cheat can be unlocked again.", true, 0},
+		{"gothic_tileset", "Gothic tile set", "The cut Gothic tile set in the MapMaker.", false, 0},
+		{"deagle_texture", "Desert Eagle texture", "Levels without the Desert Eagle texture get it delivered, no more white gun.", true, 2},
+		{"story_enemies", "Cut story enemies", "Lean Molly and Ample Sally in Wild West, Marco the Snitch and the Reaper Splitter in Notre Dame.", true, 0},
+		{"mapmaker_story_coop", "MapMaker Story co-op", "MapMaker story maps are played by every connected controller (2 to 4 players). One controller = solo.", false, 2},
 	};
 	static constexpr int kAnzCc = static_cast<int>(sizeof(kCc) / sizeof(kCc[0]));
 	struct Cfg
@@ -4705,34 +4706,57 @@ static const int kBotSetsN = 9;
 				ImGui::TextDisabled("%s", tr("A preset changes only the settings it is about. Everything can be changed afterwards."));
 				static const char* kPre[] = {"Crystal Cut (everything on)", "Original (PS2)", "Steam Deck 60 fps", "Weak PC", "Low stimulus"};
 				for (int i = 0; i < 5; ++i) { if (i) ImGui::SameLine(); if (ImGui::Button(tr(kPre[i]))) preset(c, i); }
-				head(tr("Restored content"));
-				ImGui::TextDisabled("%s", tr("Content cut from the game, found on the disc and brought back. (restart) = takes effect after a restart."));
-				bool alle = true; for (int i = 0; i < kAnzCc; ++i) alle = alle && c.cc[i];
-				if (ImGui::Checkbox(tr("All restored content"), &alle)) for (int i = 0; i < kAnzCc; ++i) c.cc[i] = alle ? 1 : 0;
-				ImGui::Separator();
-				if (ImGui::BeginTable("##cc", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg))
+				// three groups (6 Dec, user): restored content / game modes / game extensions; each with its own "all" switch
+				static const char* kGrKopf[3] = {"Restored content", "Game modes", "Game extensions"};
+				static const char* kGrInfo[3] = {"Content cut from the game, found on the disc and brought back. (restart) = takes effect after a restart.",
+					"Changes to the game modes and their rules.", "Additions of this port that were never in the game: bigger MapMaker, co-op, comfort."};
+				static const char* kGrAlle[3] = {"All restored content", "All game mode changes", "All game extensions"};
+				for (int gr = 0; gr < 3; ++gr)
 				{
-					for (int i = 0; i < kAnzCc; ++i)
+					head(tr(kGrKopf[gr]));
+					ImGui::TextDisabled("%s", tr(kGrInfo[gr]));
+					bool alle = true;
+					for (int i = 0; i < kAnzCc; ++i) if (kCc[i].gruppe == gr) alle = alle && c.cc[i];
+					if (gr == 0) alle = alle && c.fruehStimmen;
+					if (gr == 2) alle = alle && c.leichtPlus;
+					if (ImGui::Checkbox((std::string(tr(kGrAlle[gr])) + "##ccalle" + std::to_string(gr)).c_str(), &alle))
 					{
-						ImGui::TableNextRow(); ImGui::TableNextColumn();
-						bool on = c.cc[i] != 0;
-						std::string lab = std::string(tr(kCc[i].name)) + (kCc[i].neustart ? std::string(" ") + tr("(restart)") : std::string()) + "##cc" + std::to_string(i);
-						if (ImGui::Checkbox(lab.c_str(), &on)) c.cc[i] = on ? 1 : 0;
-						ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr(kCc[i].info));
+						for (int i = 0; i < kAnzCc; ++i) if (kCc[i].gruppe == gr) c.cc[i] = alle ? 1 : 0;
+						if (gr == 0) c.fruehStimmen = alle ? 1 : 0;
+						if (gr == 2) c.leichtPlus = alle ? 1 : 0;
 					}
-					ImGui::TableNextRow(); ImGui::TableNextColumn();
-					{ bool lp = c.leichtPlus != 0; if (ImGui::Checkbox(tr("Extended Easy Mode (full levels on Easy)"), &lp)) c.leichtPlus = lp ? 1 : 0; }
-					ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr("Normal and Hard do not change."));
-					ImGui::TableNextRow(); ImGui::TableNextColumn();
-					{ bool fs = c.fruehStimmen != 0; if (ImGui::Checkbox(tr("Earlier voice takes (found on the disc)"), &fs)) c.fruehStimmen = fs ? 1 : 0; }
-					ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr("Louie Bignose uses the voice recorded for him first. Takes effect on the next match."));
-					ImGui::TableNextRow(); ImGui::TableNextColumn();
-					{ bool mg = c.mmGross != 0; if (ImGui::Checkbox(tr("Big MapMaker memory"), &mg)) c.mmGross = mg ? 1 : 0; }
-					ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr("Four times the MapMaker budget and the extra arcade maps that need it. Off = original memory layout. Restart needed."));
-					ImGui::TableNextRow(); ImGui::TableNextColumn();
-					{ int g = c.mmGegner; ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.f); if (ImGui::SliderInt(tr("MapMaker enemy spawns (0 = original 10)"), &g, 0, 1000)) c.mmGegner = g; }
-					ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr("How many enemy spawn points a MapMaker map may hold."));
-					ImGui::EndTable();
+					ImGui::Separator();
+					if (ImGui::BeginTable((std::string("##cc") + std::to_string(gr)).c_str(), 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg))
+					{
+						for (int i = 0; i < kAnzCc; ++i)
+						{
+							if (kCc[i].gruppe != gr) continue;
+							ImGui::TableNextRow(); ImGui::TableNextColumn();
+							bool on = c.cc[i] != 0;
+							std::string lab = std::string(tr(kCc[i].name)) + (kCc[i].neustart ? std::string(" ") + tr("(restart)") : std::string()) + "##cc" + std::to_string(i);
+							if (ImGui::Checkbox(lab.c_str(), &on)) c.cc[i] = on ? 1 : 0;
+							ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr(kCc[i].info));
+						}
+						if (gr == 0)
+						{
+							ImGui::TableNextRow(); ImGui::TableNextColumn();
+							{ bool fs = c.fruehStimmen != 0; if (ImGui::Checkbox(tr("Earlier voice takes (found on the disc)"), &fs)) c.fruehStimmen = fs ? 1 : 0; }
+							ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr("Louie Bignose uses the voice recorded for him first. Takes effect on the next match."));
+						}
+						if (gr == 2)
+						{
+							ImGui::TableNextRow(); ImGui::TableNextColumn();
+							{ bool lp = c.leichtPlus != 0; if (ImGui::Checkbox(tr("Extended Easy Mode (full levels on Easy)"), &lp)) c.leichtPlus = lp ? 1 : 0; }
+							ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr("Normal and Hard do not change."));
+							ImGui::TableNextRow(); ImGui::TableNextColumn();
+							{ bool mg = c.mmGross != 0; if (ImGui::Checkbox(tr("Big MapMaker memory"), &mg)) c.mmGross = mg ? 1 : 0; }
+							ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr("Four times the MapMaker budget and the extra arcade maps that need it. Off = original memory layout. Restart needed."));
+							ImGui::TableNextRow(); ImGui::TableNextColumn();
+							{ int g = c.mmGegner; ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.f); if (ImGui::SliderInt(tr("MapMaker enemy spawns (0 = original 10)"), &g, 0, 1000)) c.mmGegner = g; }
+							ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr("How many enemy spawn points a MapMaker map may hold."));
+						}
+						ImGui::EndTable();
+					}
 				}
 				head(tr("Profiles"));
 				ImGui::TextDisabled("%s", tr("A profile keeps every setting (picture, controls, sound, restored content). Load it any time."));
