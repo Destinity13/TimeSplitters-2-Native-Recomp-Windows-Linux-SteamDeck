@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-12-06T19:00:00Z",
+    "title": "Crystal Cut 1.5.4: smooth turning, Android build, achievements",
+    "tag": "Update",
+    "body": "**Press Update to get it.**\n- **Smooth turning:** about every 7th game frame was skipped while turning (65 of 466 in Siberia). Now 0 of 660\n- **TS2 on Android:** your PC builds the app for your phone from the game you set up (Linux and Steam Deck for now). No ready APK to download, because that would be the game itself. Steps are in the patch notes\n- **Achievements** for RecompLauncher: 13 story achievements, solo and co-op\n- **Virus until everyone is infected:** new switch in Crystal Cut, Game modes\n- **Fix:** setting up again after an update could stop with a precompiled header error",
+    "url": "https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/blob/main/news/2026-12-06-patch-notes-1-5-4.md"
+  },
+  {
     "date": "2026-12-06T10:00:00Z",
     "title": "Crystal Cut 1.5.3: fixes and a tidier Crystal Cut menu",
     "tag": "Update",
