@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-12-06T10:00:00Z",
+    "title": "Crystal Cut 1.5.3: fixes and a tidier Crystal Cut menu",
+    "tag": "Update",
+    "body": "**Fixes from your reports.** Press Update to get them.\n- **Restored content on Windows:** the game read its settings from the wrong folder. Fixed\n- **No freeze on the Chicago hotel stairs** after using the free camera (#57)\n- **No crash on start** on Linux systems with a small /dev/shm (#55)\n- **Muzzle flash slider** now covers shotgun, rifles, dual SMGs, sci-fi rifle, plasma pistol and tracers\n- **Crystal Cut menu** split into Restored content, Game modes and Game extensions\nLukas asked for a mode where he wins. Still working on that one, Lukas.",
+    "url": "https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/blob/main/news/2026-12-06-patch-notes-1-5-3.md"
+  },
+  {
     "date": "2026-12-05T23:30:00Z",
     "title": "Crystal Cut 1.5.2: Windows gets its Crystal Cut back",
     "tag": "Update",
