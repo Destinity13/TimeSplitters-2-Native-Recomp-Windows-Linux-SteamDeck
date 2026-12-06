@@ -56,6 +56,10 @@ const L = {
     "s.keys": "Tastenbelegung und Controller stellst du direkt im Spiel ein (ESC / F1 / Guide-Taste).",
     "s.lang": "Sprache (Launcher + Spielmenü)", "s.gamelang": "Spielsprache (PAL-Disc, ab dem nächsten Start)", "s.renderer": "Grafik-API (Windows)",
     "s.setupAgain": "Neu einrichten", "s.setupAgain.s": "Andere Disc oder nach einem Update neu bauen",
+    "apk.btn": "Android-APK bauen", "apk.title": "Android-APK bauen",
+    "apk.intro": "Baut aus deinem eingerichteten Spiel eine App für dein eigenes Android-Gerät (64 Bit, ab Android 12). Dauert ein paar Minuten. Die App enthält Code aus deiner Disc: nur für dich, nicht weitergeben.",
+    "apk.start": "Bauen", "apk.done": "Fertig. Kopiere die APK auf dein Gerät und installiere sie dort (Installation aus unbekannten Quellen erlauben).",
+    "apk.fail": "Das APK konnte nicht gebaut werden.", "apk.open": "Ordner öffnen",
     "s.shortcut": "Verknüpfung anlegen", "s.folder": "Spielordner", "s.log": "Protokoll", "s.cfg": "Einstellungsordner",
     "su.title": "Ersteinrichtung", "su.intro": "Dieser Port enthält keine Spieldaten. Der Spielcode wird einmalig aus deiner eigenen Disc gebaut.",
     "su.1": "Disc-Abbild wählen: TimeSplitters 2, USA (SLUS-20314) oder Europa (SLES-50877)", "su.2": "Prüfen und entpacken (die ISO wird nur gelesen)", "su.3": "Rekompilieren und bauen, ca. 5–20 Minuten",
@@ -115,6 +119,10 @@ const L = {
     "s.keys": "Key bindings and controllers are set in game (ESC / F1 / Guide button).",
     "s.lang": "Language (launcher + in-game menu)", "s.gamelang": "Game language (PAL disc, from the next start)", "s.renderer": "Graphics API (Windows)",
     "s.setupAgain": "Set up again", "s.setupAgain.s": "Rebuild from another disc or after an update",
+    "apk.btn": "Build Android APK", "apk.title": "Build Android APK",
+    "apk.intro": "Builds an app for your own Android device (64 bit, Android 12 or newer) from your set-up game. Takes a few minutes. The app holds code made from your disc: it is for you only, do not share it.",
+    "apk.start": "Build", "apk.done": "Done. Copy the APK to your device and install it there (allow installing from unknown sources).",
+    "apk.fail": "The APK could not be built.", "apk.open": "Open folder",
     "s.shortcut": "Add shortcut", "s.folder": "Game folder", "s.log": "Log", "s.cfg": "Settings folder",
     "su.title": "First-time setup", "su.intro": "This port contains no game data. The game code is built once from your own disc.",
     "su.1": "Select your disc image: TimeSplitters 2, USA (SLUS-20314) or Europe (SLES-50877)", "su.2": "Verify and extract (the ISO is only read)", "su.3": "Recompile and build, about 5–20 minutes",
@@ -279,6 +287,36 @@ function openSetup() {
     clearInterval(P.timer); P.timer = setInterval(renderHome, 500); renderHome();
     try { await API.setup(iso); } catch (e) { setupEvent({ kind: "error", value: String(e) }); }
   };
+}
+// ---------------- Android APK (kit: the player's set-up game -> a personal APK for their own phone)
+const A = { log: "" };
+function openApk() {
+  $("#setupBox").innerHTML = `<h3>${t("apk.title")}</h3><p class="sub" style="margin:0">${t("apk.intro")}</p>
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px"><button class="btn ghost" id="apkCancel">${t("cancel")}</button><button class="btn hot" id="apkGo">${t("apk.start")}</button></div>`;
+  $("#setup").classList.add("on");
+  $("#apkCancel").onclick = () => $("#setup").classList.remove("on");
+  $("#apkGo").onclick = async () => {
+    A.log = ""; apkRender(0, "");
+    try { await API.androidApk(); } catch (e) { apkEvent({ kind: "error", value: String(e) }); }
+  };
+}
+function apkRender(pct, step) {
+  $("#setupBox").innerHTML = `<h3>${t("apk.title")}</h3><div>${esc(step || "")}</div>
+    <div class="logbox" style="max-height:60px;margin-top:10px">${pct} %</div>`;
+}
+function apkEvent(e) {
+  if (e.kind === "pct") { A.pct = parseInt(e.value, 10) || 0; apkRender(A.pct, A.step); }
+  else if (e.kind === "step") { A.step = e.value; apkRender(A.pct || 0, A.step); }
+  else if (e.kind === "line") A.log = (A.log + e.value + "\n").slice(-4000);
+  else if (e.kind === "done") {
+    $("#setupBox").innerHTML = `<h3>${t("apk.title")}</h3><div>${t("apk.done")}</div><div class="logbox" style="max-height:80px;margin-top:10px">${esc(e.value)}</div>
+      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px"><button class="btn ghost" id="apkOpen">${t("apk.open")}</button><button class="btn hot" id="apkOk">${t("su.close")}</button></div>`;
+    $("#apkOpen").onclick = () => API.open("android"); $("#apkOk").onclick = () => $("#setup").classList.remove("on");
+  } else if (e.kind === "error") {
+    $("#setupBox").innerHTML = `<h3 class="err">${t("apk.fail")}</h3><div>${esc(e.value)}</div><div class="logbox" style="max-height:220px">${esc(A.log)}</div>
+      <div style="display:flex;justify-content:flex-end;margin-top:14px"><button class="btn hot" id="apkOk">${t("su.close")}</button></div>`;
+    $("#apkOk").onclick = () => $("#setup").classList.remove("on");
+  }
 }
 function setupEvent(e) {
   if (e.kind === "pct") P.pct = Math.max(0, Math.min(100, parseInt(e.value, 10) || 0));
@@ -569,7 +607,7 @@ function field(f) {
   if (f.type === "note") return `<p class="note">${t(f.label)}</p>`;
   if (f.type === "actions") return `<div class="field"><div class="lab"><span>${t("s.setupAgain")}</span></div><small class="note">${t("s.setupAgain.s")}</small>
       <div class="seg" style="margin-top:10px"><button data-act="setup">${t("s.setupAgain")}</button>${S.status.platform !== "windows" ? `<button data-act="shortcut">${t("s.shortcut")}</button>` : ""}
-      <button data-act="folder">${t("s.folder")}</button><button data-act="config">${t("s.cfg")}</button><button data-act="log">${t("s.log")}</button></div></div>`;
+      <button data-act="folder">${t("s.folder")}</button><button data-act="config">${t("s.cfg")}</button><button data-act="log">${t("s.log")}</button>${S.status.android && S.status.ready ? `<button data-act="apk">${t("apk.btn")}</button>` : ""}</div></div>`;
   if (f.type === "tog") { const sub = L[lang][f.label + ".s"] && !f.nosub ? `<small>${t(f.label + ".s")}</small>` : "";
     return `<div class="tog ${isOn(f.k) ? "on" : ""}" data-k="${f.k}"><span class="t">${t(f.label)}${sub}</span><span class="sw"></span></div>`; }
   if (f.type === "seg") { const v = String(getV(f.k));
@@ -624,7 +662,7 @@ function wire() {
     const tb = e.target.closest("#setTabs button"); if (tb) { S.setTab = tb.dataset.tab; renderSettings(); return; }
     const tg = e.target.closest("#setBody .tog"); if (tg) { setV(tg.dataset.k, !isOn(tg.dataset.k)); renderSettings(); return; }
     const sg = e.target.closest("#setBody .seg[data-k] button"); if (sg) { const k = sg.parentElement.dataset.k; setV(k, sg.dataset.v); if (k === "sprache") { lang = detectLang(); applyLang(); } else renderSettings(); return; }
-    const ac = e.target.closest("[data-act]"); if (ac) { const a = ac.dataset.act; if (a === "setup") openSetup(); else if (a === "shortcut") API.shortcut().then(() => toast("✓")); else API.open(a); }
+    const ac = e.target.closest("[data-act]"); if (ac) { const a = ac.dataset.act; if (a === "setup") openSetup(); else if (a === "apk") openApk(); else if (a === "shortcut") API.shortcut().then(() => toast("✓")); else API.open(a); }
   });
   document.addEventListener("input", (e) => {
     const r = e.target.closest("#setBody input[type=range]");
@@ -651,6 +689,7 @@ function wire() {
     if (e.key === "Escape") $$(".overlay.on").forEach((o) => o.id !== "setup" && o.classList.remove("on"));
   });
   API.on("setup", setupEvent);
+  API.on("apk", apkEvent);
   API.on("game", (g) => {
     S.running = g.state === "running"; renderHome();
     if (g.state === "exited") reloadSettings();

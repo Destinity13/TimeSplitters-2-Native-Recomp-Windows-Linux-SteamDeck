@@ -24,6 +24,7 @@
       profileDelete: (name) => inv("profile_delete", { name }),
       pickIso: () => inv("pick_iso"),
       setup: (iso) => inv("setup_start", { iso }),
+      androidApk: () => inv("android_apk"),
       play: (lobby, browser) => inv("play", { lobby: lobby ?? null, browser: !!browser }),
       queryLobbies: (addr) => inv("query_lobbies", { addr }),
       queryServers: (addrs) => inv("query_servers", { addrs }),
@@ -67,7 +68,7 @@
   const profs = { "Steam Deck": {}, "Couch co-op": {} };   // browser preview only
   window.API = {
     real: false, URLS,
-    status: async () => ({ platform: /Win/.test(navigator.platform) ? "windows" : "linux", version: "1.2.0", ready: true, iso: "TimeSplitters 2 (USA).iso", build: "game" }),
+    status: async () => ({ platform: /Win/.test(navigator.platform) ? "windows" : "linux", version: "1.2.0", ready: true, android: true, iso: "TimeSplitters 2 (USA).iso", build: "game" }),
     settingsLoad: async () => ({ ini: { ...ini }, start: { ...start } }),
     settingsSave: async (i, s) => { ini = { ...ini, ...i }; start = { ...start, ...s }; return true; },
     profileList: async () => Object.keys(profs).sort(),
@@ -84,6 +85,16 @@
         emit("setup", { kind: "line", value: `[bau] Einheit ${p}/100` });
         if (p >= 100) { clearInterval(t); emit("setup", { kind: "done", value: "" }); }
       }, 160);
+      return true;
+    },
+    androidApk: async () => {
+      let p = 0;
+      const t = setInterval(() => {
+        p += 5; emit("apk", { kind: "pct", value: String(Math.min(p, 100)) });
+        if (p === 5) emit("apk", { kind: "step", value: "Building the Android game library" });
+        if (p === 95) emit("apk", { kind: "step", value: "Packing and signing the APK" });
+        if (p >= 100) { clearInterval(t); emit("apk", { kind: "done", value: "app/build/android/TS2-Crystal-Cut-usa.apk" }); }
+      }, 120);
       return true;
     },
     play: async () => { emit("game", { state: "running" }); setTimeout(() => emit("game", { state: "exited", code: 0 }), 4000); return true; },

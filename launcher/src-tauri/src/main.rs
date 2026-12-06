@@ -161,6 +161,7 @@ struct Status {
     launcher: String,
     stale: bool,
     region: String,
+    android: bool,
 }
 
 // files the game binary is linked from; when one of them is newer than the binary (an update replaced it) the game has
@@ -238,6 +239,7 @@ fn status(st: State<Launcher>) -> Status {
         launcher: env!("CARGO_PKG_VERSION").into(),
         stale: build_stale(&st.root),
         region: disc_region(&st.root),
+        android: st.root.join("prebuilt_android").join("vorlage.apk").is_file(),
     }
 }
 
@@ -543,6 +545,70 @@ fn setup_start(app: AppHandle, st: State<Launcher>, iso: String) -> Result<(), S
     Ok(())
 }
 
+// Android APK kit: builds a personal APK for the player's own phone from the game set up on this PC
+// (app/tools/release/android_apk.py: game code for arm64 Android with the package's Zig, packed and signed with a key
+// made once per user). Same line protocol as the setup; "APK <path>" names the result.
+#[tauri::command]
+fn android_apk(app: AppHandle, st: State<Launcher>) -> Result<(), String> {
+    {
+        let mut s = st.setup.lock().unwrap();
+        if *s {
+            return Err("setup already running".into());
+        }
+        *s = true;
+    }
+    let root = st.root.clone();
+    std::thread::spawn(move || {
+        let emit = |kind: &'static str, value: String| {
+            let _ = app.emit("apk", Ev { kind, value });
+        };
+        let mut c = if cfg!(windows) {
+            Command::new(root.join("toolchain").join("python").join("python.exe"))
+        } else {
+            Command::new("python3")
+        };
+        appimage_env(&mut c);
+        c.arg(root.join("tools").join("release").join("android_apk.py")).arg(&root);
+        c.current_dir(&root).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+        hide_console(&mut c);
+        let (mut ok, mut err, mut apk) = (false, String::new(), String::new());
+        match c.spawn() {
+            Ok(mut ch) => {
+                if let Some(out) = ch.stdout.take() {
+                    for line in BufReader::new(out).lines().map_while(Result::ok) {
+                        let l = line.trim_end();
+                        if let Some(v) = l.strip_prefix("PROGRESS ") {
+                            emit("pct", v.trim().into());
+                        } else if let Some(v) = l.strip_prefix("STEP ") {
+                            emit("step", v.into());
+                        } else if let Some(v) = l.strip_prefix("ERROR ") {
+                            err = v.into();
+                            emit("line", l.into());
+                        } else if let Some(v) = l.strip_prefix("APK ") {
+                            apk = v.into();
+                        } else if l == "DONE" {
+                            ok = true;
+                        } else if !l.is_empty() {
+                            emit("line", l.into());
+                        }
+                    }
+                }
+                let code = ch.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+                if !ok && err.is_empty() {
+                    err = format!("exit code {code}");
+                }
+            }
+            Err(e) => err = e.to_string(),
+        }
+        if ok {
+            emit("done", apk);
+        } else {
+            emit("error", err);
+        }
+        *app.state::<Launcher>().setup.lock().unwrap() = false;
+    });
+    Ok(())
+}
 
 // ---------------------------------------------------------------- Automatische Updates
 // Each release carries per platform update-<plat>.json (version, flags, every updatable file with SHA-256) and
@@ -1234,6 +1300,10 @@ fn open_path(app: AppHandle, st: State<Launcher>, what: String) -> Result<(), St
     let p = match what.as_str() {
         "folder" => st.root.parent().map(Path::to_path_buf).unwrap_or_else(|| st.root.clone()),
         "config" => cfg_dir(),
+        "android" => {
+            let a = st.root.join("build").join("android");
+            if a.is_dir() { a } else { st.root.join("build") }
+        }
         "log" => {
             let l = st.root.join("build").join("play.log");
             if l.is_file() { l } else { st.root.join("build") }
@@ -1386,7 +1456,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .manage(Launcher { root, host: Mutex::new(None), game: Mutex::new(false), setup: Mutex::new(false) })
         .invoke_handler(tauri::generate_handler![
-            status, settings_load, settings_save, pick_iso, setup_start, play, query_servers, query_board, query_lobbies, fetch_text,
+            status, settings_load, settings_save, pick_iso, setup_start, android_apk, play, query_servers, query_board, query_lobbies, fetch_text,
             host_start, host_stop, host_running, open_path, open_url, make_shortcut,
             update_check, update_install, last_iso, restart_launcher, quit_launcher,
             profile_list, profile_save, profile_load, profile_delete
