@@ -254,7 +254,7 @@ const KEYS: &[&str] = &[
     "zielfernrohr", "online_plus_effekte", "schaden_stoss", "treffermarker", "treffer_klang",
     "texturpakete", "online_server", "online_name", "online_passwort", "online_favoriten",
     // Crystal Cut (same keys as the game menu and the port): restored content, extended easy, voices, MapMaker spawns
-    "more_arcade_maps", "planet_x_arcade", "chicago_spawns", "more_characters", "restored_names", "more_modes", "thief_teams",
+    "more_arcade_maps", "planet_x_arcade", "chicago_spawns", "more_characters", "restored_names", "more_modes", "thief_teams", "virus_until_all",
     "skating", "gothic_tileset", "deagle_texture", "story_enemies", "mapmaker_story_coop", "leicht_plus", "fruehere_stimmen", "mapmaker_gegner", "menue_taste", "mapmaker_big_budget",
 ];
 
