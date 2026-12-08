@@ -14,6 +14,7 @@ Now online: lobbies, a server browser and Story co-op for up to 4 PCs.<br>
 And light enough for old laptops and handhelds.**
 
 [![Download](https://img.shields.io/github/v/release/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck?style=for-the-badge&label=download&color=2ea44f)](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/total?style=for-the-badge&label=downloads&color=2ea44f)](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases)
 [![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4?style=for-the-badge&logo=windows&logoColor=white)](#play-it)
 [![Linux](https://img.shields.io/badge/Linux-any%20distro-fcc624?style=for-the-badge&logo=linux&logoColor=black)](#play-it)
 [![Steam Deck](https://img.shields.io/badge/Steam%20Deck-plays-1a9fff?style=for-the-badge&logo=steamdeck&logoColor=white)](#play-it)
