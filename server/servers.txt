@@ -5,3 +5,7 @@
 # optionally followed by a comment. Running a server that is online most of the time? Open a pull request and add it.
 #
 # host[:port]                     # who runs it, region
+62.176.227.149:27713           # c0la, Germany (Wolfsburg)
+209.250.236.249:27713          # c0la, Germany (Frankfurt)
+216.128.131.220:27713          # c0la, USA (Dallas)
+45.76.144.132:27713            # c0la, Singapore
