@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-12-09T08:10:00Z",
+    "title": "Four new community servers",
+    "tag": "Community",
+    "body": "**c0la from our Discord set up four servers for TS2 Crystal Cut.** Thanks a lot for that!\n- **Germany, Wolfsburg:** 62.176.227.149:27713\n- **Germany, Frankfurt:** 209.250.236.249:27713\n- **USA, Dallas:** 216.128.131.220:27713\n- **Singapore:** 45.76.144.132:27713\n16 players each, Co-op and Arcade, no password. For now enter the address by hand: ESC menu > Online. With the next update they will be in the server list. Players in the US and Asia should get a much better ping now.",
+    "url": "https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/blob/main/news/2026-12-09-community-servers.md"
+  },
+  {
     "date": "2026-12-06T19:00:00Z",
     "title": "Crystal Cut 1.5.4: smooth turning, Android build, achievements",
     "tag": "Update",
