@@ -35,6 +35,10 @@
 #include "common/ProgressCallback.h"
 #include "common/SettingsWrapper.h"
 #include "common/StringUtil.h"
+#include "common/Threading.h"
+#if defined(_M_X86) || defined(__x86_64__)
+#include <immintrin.h>
+#endif
 
 #include "pcsx2/PrecompiledHeader.h"
 
@@ -1314,6 +1318,14 @@ static ImU32 ps2xRangFarbe(int lv)
 		IM_COL32(220, 120, 255, 255), IM_COL32(255, 120, 170, 255), IM_COL32(255, 150, 80, 255), IM_COL32(255, 200, 60, 255), IM_COL32(255, 230, 120, 255), IM_COL32(255, 245, 200, 255)};
 	return f[std::clamp(lv / 5, 0, 10)];
 }
+// Achievement popups (ps2xgs_text id 9, 6 Dec): the game side evaluates the achievement list and hands over every new
+// unlock as "title\tdescription\tpoints\tunlocked\ttotal". Shown one after another, 5.5 s each, top centre.
+namespace ps2xklang { void erfolg(int art, int vol); }   // achievement sound (defined with the Online+ sounds)
+namespace ps2xerfolg
+{
+	struct E { std::string titel, text; int punkte = 0, frei = 0, gesamt = 0; };
+	std::mutex m; std::deque<E> warte; E aktuell; long long seit = 0; bool da = false, klang = false;
+}
 // Online+ killfeed / scoreboard data from the game (ps2xgs_text)
 namespace ps2xfeed
 {
@@ -1508,6 +1520,7 @@ struct ps2xImSpiel
 // the drawing all live here, so layout and look stay in one place. Bits as ps2xin: SELECT 0x1, L3 0x2, R3 0x4, START 0x8,
 // UP 0x10, RIGHT 0x20, DOWN 0x40, LEFT 0x80, L2 0x100, R2 0x200, L1 0x400, R1 0x800, TRI 0x1000, CIRCLE 0x2000,
 // CROSS 0x4000, SQUARE 0x8000. Left half: floating move stick, right half: floating look stick, buttons on top of both.
+namespace ps2xin { extern std::atomic<bool> androidDa; }
 namespace ps2xtouch
 {
 	struct Knopf { float x, y, r; u32 bit; const char* text; };
@@ -1627,6 +1640,9 @@ namespace ps2xtouch
 		// hidden while a gamepad was used more recently than the touch screen (it comes back on the next touch)
 		const long long tz = s_zuletztMs.load(), tp = s_padMs.load();
 		if (tp > tz && tp > 0) return;
+		// handhelds with built-in controls (AYN Thor, Odin, Retroid) and phones with a paired gamepad: no overlay until the
+		// screen is touched for the first time
+		if (tz == 0 && ps2xin::androidDa.load()) return;
 		ImDrawList* dl = ImGui::GetForegroundDrawList();
 		const ImVec2 ds = ImGui::GetIO().DisplaySize; const float H = ds.y, W = ds.x;
 		std::lock_guard<std::mutex> lk(s_m);
@@ -1734,7 +1750,7 @@ namespace ps2xmenu
 			{"PS2 dithering", "PS2-Dithering"}, {"TV / CRT filter", "Bildfilter (TV/CRT)"}, {"Colour", "Farbe"}, {"Colour adjustment", "Farbanpassung"},
 			{"Brightness", "Helligkeit"}, {"Contrast", "Kontrast"}, {"Saturation", "Saettigung"}, {"Reset colours", "Farben zuruecksetzen"},
 			{"Post effects (vkBasalt)", "Effekte (vkBasalt)"}, {"Applies at the next start. Home key toggles the effects in game. Needs vkBasalt installed.", "Wirkt beim naechsten Spielstart. Pos1 schaltet die Effekte im Spiel an/aus. Benoetigt vkBasalt."},
-			{"Volume", "Lautstaerke"}, {"Original sound chip (SPU2) at 48 kHz. Sound is paused while this menu is open.", "Original-Soundchip (SPU2) mit 48 kHz. Im Menue ist der Ton angehalten."},
+			{"Volume", "Lautstaerke"}, {"Achievement sound", "Erfolgs-Sound"}, {"Play", "Abspielen"}, {"Plays when you unlock an achievement.", "Ertoent, wenn du einen Erfolg freischaltest."}, {"Original sound chip (SPU2) at 48 kHz. Sound is paused while this menu is open.", "Original-Soundchip (SPU2) mit 48 kHz. Im Menue ist der Ton angehalten."},
 			{"Gamepad", "Gamepad"}, {"Rumble", "Vibration"}, {"Rumble strength", "Vibrationsstaerke"},
 			{"Any modern gamepad is detected automatically (Xbox, PlayStation, Switch, Deck).", "Jedes moderne Gamepad wird automatisch erkannt (Xbox, PlayStation, Switch, Deck)."},
 			{"Mouse", "Maus"}, {"Mouse aiming", "Maus-Zielen"}, {"Mouse and gamepad together", "Maus und Gamepad zusammen"}, {"The gamepad (right stick, gyro) no longer releases the mouse. Both can aim at the same time.", "Das Gamepad (rechter Stick, Gyro) gibt die Maus nicht mehr frei. Beide können gleichzeitig zielen."}, {"Sensitivity", "Empfindlichkeit"}, {"Zoom sensitivity", "Zoom-Empfindlichkeit"},
@@ -1864,6 +1880,7 @@ namespace ps2xmenu
 		{"more_arcade_maps", "More arcade maps", "Chicago, Atom Smasher, NeoTokyo, Spacestation and Robot Factory join the arcade map list.", true, 0},
 		{"planet_x_arcade", "Planet X in arcade", "Planet X can be played in Deathmatch modes.", true, 0},
 		{"chicago_spawns", "Chicago spawn points", "Chicago uses the 19 spawn points of its story setup in arcade.", true, 0},
+		{"arcade_starts", "Spawn points on restored maps", "Planet X, Atom Smasher, NeoTokyo, Spacestation and Robot Factory get the spawn points of their story setup in arcade, so players no longer all start at the same spot. Not set = on together with More arcade maps.", true, 0},
 		{"more_characters", "More characters", "25 extra characters in the character select, John Vattic included.", true, 0},
 		{"restored_names", "Restored names", "Cut characters and items get their proper names.", true, 0},
 		{"more_modes", "More modes", "One on One, plus Dam and Wild West in Flame Tag and Virus.", true, 1},
@@ -1879,7 +1896,13 @@ namespace ps2xmenu
 	struct Cfg
 	{
 		int autoMax = 0;         // learned upper limit of the auto resolution (frame rate guard, kept between sessions; 0 = none)
-		int upscale = 9 /* auto: fits the screen, steps down when the PC cannot hold the frame rate */, aspect = 4, cas = 1, casSharp = 25, tv = 0, filter = 2, aniso = 16, dither = 2;   /* dither 2 = PCSX2 default "Unscaled" (kb/03, 3 Dec): no grid at high resolution, as the original */
+#if defined(__ANDROID__)
+		// Android (5 Dec, AYN Thor / Snapdragon 8 Gen 2): 2x holds 60 fps in the level, 3x drops to 54-58 (GPU readbacks).
+		int upscale = 2, aspect = 4,
+#else
+		int upscale = 9 /* auto: fits the screen, steps down when the PC cannot hold the frame rate */, aspect = 4,
+#endif
+			cas = 1, casSharp = 25, tv = 0, filter = 2, aniso = 16, dither = 2;   /* dither 2 = PCSX2 default "Unscaled" (kb/03, 3 Dec): no grid at high resolution, as the original */
 		int sbB = 50, sbC = 50, sbS = 50, rumblePct = 100, hz = 50, volume = 100, camBlur = 0, nachzieh = 0, reizarm = 100, lebensbogen = 100, muendung = 100, explosion = 100, weichSchnitt = 0, mmHilfe = 1;   // camBlur: haze overlay (off = clear picture)
 		bool fxaa = false, shadeboost = false, fullscreen = false, showFps = false, rumble = true, vsync = false, startMenu = false;   // start menu: the launcher already did the setup
 		int tri = 2;             // Trilinear filtering: 0 automatic (PCSX2 default), 1 as PS2, 2 forced (uses the mipmaps of replacement textures)
@@ -1898,6 +1921,7 @@ namespace ps2xmenu
 		int impactKick = 50;    // damage camera kick 0..100
 		int impactMarker = 1;   // hit markers on/off (with impact on)
 		int impactSound = 1;    // hit/kill sound on/off
+		int erfolgKlang = 1;    // achievement popup sound: 0 off, 1 chime, 2 retro, 3 soft
 		int impactRecoil = 40;  // recoil punch on own shots 0..100 (springs back)
 		int impactAnsage = 1;   // multi-kill / streak announcer
 		int impactRand = 1;     // red screen edge when hit
@@ -1962,7 +1986,7 @@ namespace ps2xmenu
 		{"nachzieheffekt", "motion_trail"}, {"maus_zielen", "mouse_aim"}, {"maus_empfindlichkeit", "mouse_sensitivity"},
 		{"maus_invertiert", "mouse_invert"}, {"maus_zielmodus_dauer", "aim_mode_hold"}, {"sprache", "language"},
 		{"eingabeanzeige", "show_input"}, {"maus_mit_pad", "mouse_with_gamepad"}, {"zoom_empfindlichkeit", "zoom_sensitivity"}, {"belegung_version", "bindings_version"},
-		{"effekte", "effects"}, {"alles_frei", "unlock_all"}, {"leicht_plus", "extended_easy"}, {"fruehere_stimmen", "earlier_voices"}, {"mapmaker_gegner", "mapmaker_spawns"}, {"menue_taste", "menu_key"}, {"pad_modern", "modern_gamepad_aim"}, {"pad_tempo", "gamepad_aim_speed"}, {"auto_ziel", "auto_aim"}, {"ruhiges_fadenkreuz", "steady_crosshair"}, {"leben_unendlich", "infinite_health"}, {"ruestung_unendlich", "infinite_armor"}, {"munition_unendlich", "infinite_ammo"}, {"sichtfeld", "field_of_view"}, {"fadenkreuz", "crosshair"}, {"fadenkreuz_immer", "crosshair_always"}, {"zielfernrohr", "scope"}, {"online_plus_effekte", "impact_effects"}, {"schaden_stoss", "damage_kick"}, {"treffermarker", "hit_markers"}, {"treffer_klang", "hit_sound"}, {"blickwinkel_max", "pitch_limit"}, {"texturpakete", "texture_packs"}, {"online_passwort", "online_password"}, {"online_favoriten", "online_favorites"}};
+		{"effekte", "effects"}, {"alles_frei", "unlock_all"}, {"leicht_plus", "extended_easy"}, {"fruehere_stimmen", "earlier_voices"}, {"mapmaker_gegner", "mapmaker_spawns"}, {"menue_taste", "menu_key"}, {"pad_modern", "modern_gamepad_aim"}, {"pad_tempo", "gamepad_aim_speed"}, {"auto_ziel", "auto_aim"}, {"ruhiges_fadenkreuz", "steady_crosshair"}, {"leben_unendlich", "infinite_health"}, {"ruestung_unendlich", "infinite_armor"}, {"munition_unendlich", "infinite_ammo"}, {"sichtfeld", "field_of_view"}, {"fadenkreuz", "crosshair"}, {"fadenkreuz_immer", "crosshair_always"}, {"zielfernrohr", "scope"}, {"online_plus_effekte", "impact_effects"}, {"schaden_stoss", "damage_kick"}, {"treffermarker", "hit_markers"}, {"treffer_klang", "hit_sound"}, {"erfolg_klang", "achievement_sound"}, {"blickwinkel_max", "pitch_limit"}, {"texturpakete", "texture_packs"}, {"online_passwort", "online_password"}, {"online_favoriten", "online_favorites"}};
 	static constexpr const char* kFxMap[][2] = {{"aus", "off"}, {"klar", "clear"}, {"filmisch", "cinematic"}};
 	// Line "key=value": translate the key (and the effects value) to the other language; nachEnglisch=false -> internal (German) names
 	std::string cfgZeile(const std::string& line, bool nachEnglisch)
@@ -2057,6 +2081,7 @@ namespace ps2xmenu
 			else if (k == "schaden_stoss") cfg.impactKick = std::clamp(v, 0, 100);
 			else if (k == "treffermarker") cfg.impactMarker = v != 0 ? 1 : 0;
 			else if (k == "treffer_klang") cfg.impactSound = v != 0 ? 1 : 0;
+			else if (k == "erfolg_klang") cfg.erfolgKlang = std::clamp(v, 0, 3);
 			else if (k == "rueckstoss") cfg.impactRecoil = std::clamp(v, 0, 100);
 			else if (k == "ansager") cfg.impactAnsage = v != 0 ? 1 : 0;
 			else if (k == "schaden_rand") cfg.impactRand = v != 0 ? 1 : 0;
@@ -2167,7 +2192,7 @@ namespace ps2xmenu
 		  << "\ncas_staerke=" << c.casSharp << "\ndithering=" << c.dither << "\ntv_shader=" << c.tv << "\nfarbe=" << c.shadeboost << "\nhelligkeit=" << c.sbB
 		  << "\nkontrast=" << c.sbC << "\nsaettigung=" << c.sbS << "\ntexturfilter=" << c.filter << "\nanisotrop=" << c.aniso
 		  << "\nvollbild=" << c.fullscreen << "\nfps_anzeige=" << c.showFps << "\nvibration=" << c.rumble
-		  << "\nvibration_staerke=" << c.rumblePct << "\nvsync=" << c.vsync << "\nbildrate=" << c.hz << "\nlautstaerke=" << c.volume << "\nkamera_unschaerfe=" << c.camBlur << "\nnachzieheffekt=" << c.nachzieh << "\ntreffer_toenung=" << c.reizarm << "\nlebensbogen=" << c.lebensbogen << "\nmuendungsfeuer=" << c.muendung << "\nexplosionen=" << c.explosion << "\nweiche_schnitte=" << c.weichSchnitt << "\nmapmaker_tastenhilfe=" << c.mmHilfe << "\nstartmenue=" << c.startMenu << "\neffekte=" << (c.fx == 1 ? "original-plus" : c.fx == 2 ? "klar" : c.fx == 3 ? "filmisch" : "aus") << "\ntrilinear=" << c.tri << "\nhd_text=" << c.hdText << "\nmaus_zielen=" << c.maus << "\nmaus_empfindlichkeit=" << c.mausSens << "\nmaus_invertiert=" << c.mausInvert << "\nmaus_zielmodus_dauer=" << c.mausZielmodus << "\nsprache=" << c.lang << "\neingabeanzeige=" << c.showInput << "\nmaus_mit_pad=" << (c.mausMitPad ? 1 : 0) << "\nbelegung_version=" << c.belVersion << "\nzoom_empfindlichkeit=" << c.zoomSens << "\nfadenkreuz=" << c.fadenkreuz << "\nfadenkreuz_immer=" << c.fadenkreuzImmer << "\nzielfernrohr=" << c.scope << "\nonline_plus_effekte=" << c.impact << "\nschaden_stoss=" << c.impactKick << "\ntreffermarker=" << c.impactMarker << "\ntreffer_klang=" << c.impactSound << "\nrueckstoss=" << c.impactRecoil << "\nansager=" << c.impactAnsage << "\nschaden_rand=" << c.impactRand << "\nblickwinkel_max=" << c.nickMax << "\nmenue_taste=" << c.menuTaste << "\nalles_frei=" << c.unlockAll << "\nleicht_plus=" << c.leichtPlus << "\nfruehere_stimmen=" << c.fruehStimmen << "\nmapmaker_gegner=" << c.mmGegner << "\npad_modern=" << c.padModern << "\npad_tempo=" << c.padSens << "\ntouch_umschauen=" << c.touchLook << "\ngyro=" << c.gyro << "\nauto_ziel=" << c.autoAim << "\nruhiges_fadenkreuz=" << c.ruhigZiel << "\nleben_unendlich=" << c.cheatHealth << "\nruestung_unendlich=" << c.cheatArmor << "\nmunition_unendlich=" << c.cheatAmmo << "\nsichtfeld=" << c.fov << ccZeilen(c) << "\ntexturpakete=" << c.packs << "\nonline_server=" << c.onlineServer << "\nonline_name=" << c.onlineName << "\nonline_passwort=" << c.onlinePw << "\nonline_favoriten=" << c.onlineFavs << "\n";
+		  << "\nvibration_staerke=" << c.rumblePct << "\nvsync=" << c.vsync << "\nbildrate=" << c.hz << "\nlautstaerke=" << c.volume << "\nkamera_unschaerfe=" << c.camBlur << "\nnachzieheffekt=" << c.nachzieh << "\ntreffer_toenung=" << c.reizarm << "\nlebensbogen=" << c.lebensbogen << "\nmuendungsfeuer=" << c.muendung << "\nexplosionen=" << c.explosion << "\nweiche_schnitte=" << c.weichSchnitt << "\nmapmaker_tastenhilfe=" << c.mmHilfe << "\nstartmenue=" << c.startMenu << "\neffekte=" << (c.fx == 1 ? "original-plus" : c.fx == 2 ? "klar" : c.fx == 3 ? "filmisch" : "aus") << "\ntrilinear=" << c.tri << "\nhd_text=" << c.hdText << "\nmaus_zielen=" << c.maus << "\nmaus_empfindlichkeit=" << c.mausSens << "\nmaus_invertiert=" << c.mausInvert << "\nmaus_zielmodus_dauer=" << c.mausZielmodus << "\nsprache=" << c.lang << "\neingabeanzeige=" << c.showInput << "\nmaus_mit_pad=" << (c.mausMitPad ? 1 : 0) << "\nbelegung_version=" << c.belVersion << "\nzoom_empfindlichkeit=" << c.zoomSens << "\nfadenkreuz=" << c.fadenkreuz << "\nfadenkreuz_immer=" << c.fadenkreuzImmer << "\nzielfernrohr=" << c.scope << "\nonline_plus_effekte=" << c.impact << "\nschaden_stoss=" << c.impactKick << "\ntreffermarker=" << c.impactMarker << "\ntreffer_klang=" << c.impactSound << "\nerfolg_klang=" << c.erfolgKlang << "\nrueckstoss=" << c.impactRecoil << "\nansager=" << c.impactAnsage << "\nschaden_rand=" << c.impactRand << "\nblickwinkel_max=" << c.nickMax << "\nmenue_taste=" << c.menuTaste << "\nalles_frei=" << c.unlockAll << "\nleicht_plus=" << c.leichtPlus << "\nfruehere_stimmen=" << c.fruehStimmen << "\nmapmaker_gegner=" << c.mmGegner << "\npad_modern=" << c.padModern << "\npad_tempo=" << c.padSens << "\ntouch_umschauen=" << c.touchLook << "\ngyro=" << c.gyro << "\nauto_ziel=" << c.autoAim << "\nruhiges_fadenkreuz=" << c.ruhigZiel << "\nleben_unendlich=" << c.cheatHealth << "\nruestung_unendlich=" << c.cheatArmor << "\nmunition_unendlich=" << c.cheatAmmo << "\nsichtfeld=" << c.fov << ccZeilen(c) << "\ntexturpakete=" << c.packs << "\nonline_server=" << c.onlineServer << "\nonline_name=" << c.onlineName << "\nonline_passwort=" << c.onlinePw << "\nonline_favoriten=" << c.onlineFavs << "\n";
 		for (int i = 0; i < kAnzAktionen; ++i)
 			f << "taste_" << i << "=" << c.bel[i][0] << "," << c.bel[i][1] << "   # " << kAktionen[i].name << "\n";
 		std::ofstream aus(iniPath(), std::ios::trunc);
@@ -2236,7 +2261,7 @@ namespace ps2xmenu
 		       a.aniso == b.aniso && a.dither == b.dither && a.sbB == b.sbB && a.sbC == b.sbC && a.sbS == b.sbS && a.rumblePct == b.rumblePct &&
 		       a.hz == b.hz && a.volume == b.volume && a.camBlur == b.camBlur && a.nachzieh == b.nachzieh && a.reizarm == b.reizarm && a.lebensbogen == b.lebensbogen && a.muendung == b.muendung && a.explosion == b.explosion && a.weichSchnitt == b.weichSchnitt && a.mmHilfe == b.mmHilfe && a.fxaa == b.fxaa && a.shadeboost == b.shadeboost &&
 		       a.fullscreen == b.fullscreen && a.showFps == b.showFps && a.rumble == b.rumble && a.vsync == b.vsync && a.startMenu == b.startMenu &&
-		       a.hdText == b.hdText && a.unlockAll == b.unlockAll && a.leichtPlus == b.leichtPlus && a.mmGross == b.mmGross && a.fruehStimmen == b.fruehStimmen && a.mmGegner == b.mmGegner && std::memcmp(a.cc, b.cc, sizeof(a.cc)) == 0 && a.padModern == b.padModern && a.padSens == b.padSens && a.touchLook == b.touchLook && a.gyro == b.gyro && a.autoAim == b.autoAim && a.ruhigZiel == b.ruhigZiel && a.cheatHealth == b.cheatHealth && a.cheatArmor == b.cheatArmor && a.cheatAmmo == b.cheatAmmo && a.fov == b.fov && a.maus == b.maus && a.mausSens == b.mausSens && a.mausInvert == b.mausInvert && a.mausZielmodus == b.mausZielmodus && a.fadenkreuz == b.fadenkreuz && a.fadenkreuzImmer == b.fadenkreuzImmer && a.scope == b.scope && a.impact == b.impact && a.impactKick == b.impactKick && a.impactMarker == b.impactMarker && a.impactSound == b.impactSound && a.impactRecoil == b.impactRecoil && a.impactAnsage == b.impactAnsage && a.impactRand == b.impactRand && a.nickMax == b.nickMax && a.menuTaste == b.menuTaste && a.lang == b.lang && a.showInput == b.showInput && a.mausMitPad == b.mausMitPad &&
+		       a.hdText == b.hdText && a.unlockAll == b.unlockAll && a.leichtPlus == b.leichtPlus && a.mmGross == b.mmGross && a.fruehStimmen == b.fruehStimmen && a.mmGegner == b.mmGegner && std::memcmp(a.cc, b.cc, sizeof(a.cc)) == 0 && a.padModern == b.padModern && a.padSens == b.padSens && a.touchLook == b.touchLook && a.gyro == b.gyro && a.autoAim == b.autoAim && a.ruhigZiel == b.ruhigZiel && a.cheatHealth == b.cheatHealth && a.cheatArmor == b.cheatArmor && a.cheatAmmo == b.cheatAmmo && a.fov == b.fov && a.maus == b.maus && a.mausSens == b.mausSens && a.mausInvert == b.mausInvert && a.mausZielmodus == b.mausZielmodus && a.fadenkreuz == b.fadenkreuz && a.fadenkreuzImmer == b.fadenkreuzImmer && a.scope == b.scope && a.impact == b.impact && a.impactKick == b.impactKick && a.impactMarker == b.impactMarker && a.impactSound == b.impactSound && a.erfolgKlang == b.erfolgKlang && a.impactRecoil == b.impactRecoil && a.impactAnsage == b.impactAnsage && a.impactRand == b.impactRand && a.nickMax == b.nickMax && a.menuTaste == b.menuTaste && a.lang == b.lang && a.showInput == b.showInput && a.mausMitPad == b.mausMitPad &&
 		       a.zoomSens == b.zoomSens && std::memcmp(a.bel, b.bel, sizeof(a.bel)) == 0 && a.packs == b.packs && a.fx == b.fx && a.tri == b.tri &&
 		       a.onlineServer == b.onlineServer && a.onlineName == b.onlineName && a.onlinePw == b.onlinePw && a.onlineFavs == b.onlineFavs;
 	}
@@ -4006,6 +4031,62 @@ static const int kBotSetsN = 9;
 					}
 				}
 			}
+			{
+				// ---- achievement popup (top centre of the game picture), styled like the game's own frontend boxes: dark
+				// panel with the blue glowing edge, menu font. Fades in, holds, fades out; queued unlocks follow ----
+				const long long jetzt = ps2xosd::jetztMs();
+				ps2xerfolg::E e; float alter = -1.0f; bool klingen = false;
+				{
+					std::lock_guard<std::mutex> lk(ps2xerfolg::m);
+					if (ps2xerfolg::da && jetzt - ps2xerfolg::seit > 5500) ps2xerfolg::da = false;
+					if (!ps2xerfolg::da && !ps2xerfolg::warte.empty()) { ps2xerfolg::aktuell = ps2xerfolg::warte.front(); ps2xerfolg::warte.pop_front(); ps2xerfolg::seit = jetzt; ps2xerfolg::da = true; ps2xerfolg::klang = true; std::fprintf(stderr, "[ps2xgs] achievement popup shown: %s (wall %.3f)\n", ps2xerfolg::aktuell.titel.c_str(), std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count()); }
+					if (ps2xerfolg::da) { e = ps2xerfolg::aktuell; alter = static_cast<float>(jetzt - ps2xerfolg::seit) / 1000.0f; klingen = ps2xerfolg::klang; ps2xerfolg::klang = false; }
+				}
+				if (klingen) { int art, vol; { std::lock_guard<std::mutex> lk(m); art = cfg.erfolgKlang; vol = cfg.volume; } ps2xklang::erfolg(art, vol); }
+				if (alter >= 0.0f)
+				{
+					ImDrawList* dl = ImGui::GetForegroundDrawList();
+					ps2xImSpiel spiel(dl); const ImVec2 ds = spiel.ds;
+					const float al = std::min(1.0f, alter / 0.25f) * (alter > 5.0f ? std::max(0.0f, (5.5f - alter) / 0.5f) : 1.0f);
+					const auto A = [&](int r, int g, int b2, int a2) { return IM_COL32(r, g, b2, static_cast<int>(a2 * al)); };
+					ImFont* kf = ps2xschrift::kopf(); if (!kf) kf = ImGui::GetFont();
+					ImFont* xf = ps2xschrift::text(); if (!xf) xf = ImGui::GetFont();
+					const float fs = std::max(14.0f, ds.y * 0.026f), klein = fs * 0.72f, pad = fs * 0.6f;
+					const float icon = fs * 2.2f;
+					const std::string kopfz = std::string(ps2xmenu::sprache.load() == 1 ? "ERFOLG" : "ACHIEVEMENT");
+					const std::string rechts = (e.gesamt > 0 ? std::to_string(e.frei) + "/" + std::to_string(e.gesamt) + "   " : std::string()) + std::to_string(e.punkte) + (e.punkte == 1 ? " pt" : " pts");
+					const ImVec2 st = kf->CalcTextSizeA(fs, FLT_MAX, 0, e.titel.c_str()), sx = xf->CalcTextSizeA(fs * 0.85f, FLT_MAX, 0, e.text.c_str());
+					const ImVec2 sk = kf->CalcTextSizeA(klein, FLT_MAX, 0, kopfz.c_str()), sr = xf->CalcTextSizeA(klein * 1.1f, FLT_MAX, 0, rechts.c_str());
+					const float inhalt = std::max({st.x, sx.x, sk.x + sr.x + pad * 2.0f});
+					const float w = std::min(icon + inhalt + pad * 3.2f, ds.x * 0.9f);
+					const float h = klein + fs * 0.25f + fs * 1.3f + fs * 0.85f + pad * 1.6f;
+					const float x = std::floor(ds.x * 0.5f - w * 0.5f), y = std::floor(ds.y * 0.04f - (1.0f - std::min(1.0f, alter / 0.25f)) * fs * 0.6f);
+					const float r = fs * 0.5f;
+					// panel and the glowing edge of the game's menu boxes
+					dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), A(14, 10, 34, 225), r);
+					dl->AddRect(ImVec2(x - 3, y - 3), ImVec2(x + w + 3, y + h + 3), A(70, 120, 255, 55), r + 3, 6.0f);
+					dl->AddRect(ImVec2(x - 1, y - 1), ImVec2(x + w + 1, y + h + 1), A(95, 150, 255, 120), r + 1, 3.0f);
+					dl->AddRect(ImVec2(x, y), ImVec2(x + w, y + h), A(185, 215, 255, 235), r, 1.5f);
+					// medal: gold disc with a ribbon, like the medal icons in the challenge menus
+					const ImVec2 c(x + pad + icon * 0.5f, y + h * 0.56f); const float mr = icon * 0.36f;
+					dl->AddTriangleFilled(ImVec2(c.x - mr * 0.9f, c.y - mr * 1.75f), ImVec2(c.x - mr * 0.1f, c.y - mr * 1.75f), ImVec2(c.x - mr * 0.05f, c.y - mr * 0.6f), A(60, 110, 230, 255));
+					dl->AddTriangleFilled(ImVec2(c.x + mr * 0.9f, c.y - mr * 1.75f), ImVec2(c.x + mr * 0.1f, c.y - mr * 1.75f), ImVec2(c.x + mr * 0.05f, c.y - mr * 0.6f), A(200, 40, 50, 255));
+					dl->AddCircleFilled(c, mr, A(214, 160, 30, 255), 32);
+					dl->AddCircleFilled(c, mr * 0.78f, A(250, 205, 70, 255), 32);
+					dl->AddCircle(c, mr * 0.78f, A(170, 110, 10, 255), 32, std::max(1.0f, fs * 0.05f));
+					dl->AddCircleFilled(ImVec2(c.x - mr * 0.25f, c.y - mr * 0.28f), mr * 0.18f, A(255, 245, 200, 200), 12);
+					// texts: small blue label (as the game's screen titles), title in the menu font, description
+					const float tx = x + pad * 2.0f + icon; float ty = y + pad * 0.75f;
+					dl->AddText(kf, klein, ImVec2(tx, ty), A(110, 165, 255, 255), kopfz.c_str());
+					dl->AddText(xf, klein * 1.1f, ImVec2(x + w - pad - sr.x, ty - klein * 0.05f), A(150, 160, 200, 255), rechts.c_str());
+					ty += klein + fs * 0.25f;
+					dl->AddText(kf, fs, ImVec2(tx + 1, ty + 1), A(0, 0, 0, 180), e.titel.c_str());
+					dl->AddText(kf, fs, ImVec2(tx, ty), A(245, 245, 255, 255), e.titel.c_str());
+					ty += fs * 1.3f;
+					dl->AddText(xf, fs * 0.85f, ImVec2(tx, ty), A(190, 195, 225, 255), e.text.c_str());
+					{ static int n = 0; if (std::getenv("PS2XGS_ERFOLG_LOG") && (n++ % 30) == 0) std::fprintf(stderr, "[ps2xgs] achievement popup draw t=%.2f x=%.0f y=%.0f w=%.0f h=%.0f\n", alter, x, y, w, h); }
+				}
+			}
 			if (onlinePlus() && !open.load())
 			{
 				// ---- Online+ killfeed (top right, under the game's radar) and scoreboard (hold Select / Tab) ----
@@ -4521,6 +4602,15 @@ static const int kBotSetsN = 9;
 			{
 				ImGui::SliderInt(tr("Volume"), &c.volume, 0, 200, "%d %%");
 				ImGui::TextDisabled("%s", tr("Original sound chip (SPU2) at 48 kHz. Sound is paused while this menu is open."));
+				{
+					const char* kKlEn[] = {"Off", "Chime", "Retro", "Soft"};
+					const char* kKlDe[] = {"Aus", "Glocke", "Retro", "Leise"};
+					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10);
+					ImGui::Combo(tr("Achievement sound"), &c.erfolgKlang, sprache.load() == 1 ? kKlDe : kKlEn, 4);
+					ImGui::SameLine();
+					if (ImGui::Button(tr("Play")) && c.erfolgKlang > 0) ps2xklang::erfolg(c.erfolgKlang, c.volume);
+					ImGui::TextDisabled("%s", tr("Plays when you unlock an achievement."));
+				}
 				ImGui::EndTabItem();
 			}
 			if (ImGui::BeginTabItem(tr("Controls")))
@@ -5968,6 +6058,23 @@ void GSRunner::PumpPlatformMessages(bool forever)
 	do
 	{
 		{ static bool einmal = false; if (!einmal) { einmal = true; ps2xraw::aktiv = ps2xraw::init(s_display); } }
+		{   // test only (PS2X_KEYPLAN="20:Return,48:Escape"): feeds keys into the same ps2xKey path as real X key events
+			static const char* plan = std::getenv("PS2X_KEYPLAN");
+			if (plan && *plan)
+			{
+				struct T { double t; KeySym ks; int st; };
+				static std::vector<T> v; static bool gelesen = false; static auto t0 = std::chrono::steady_clock::now();
+				if (!gelesen) { gelesen = true; std::string a(plan); size_t i = 0;
+					while (i < a.size()) { size_t k = a.find(',', i); if (k == std::string::npos) k = a.size(); std::string e = a.substr(i, k - i); size_t c = e.find(':');
+						if (c != std::string::npos) { KeySym ks = XStringToKeysym(e.substr(c + 1).c_str()); if (ks != NoSymbol) v.push_back({std::atof(e.substr(0, c).c_str()), ks, 0}); } i = k + 1; } }
+				const double jetzt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+				for (T& x : v)
+				{
+					if (x.st == 0 && jetzt >= x.t) { x.st = 1; std::fprintf(stderr, "[ps2x] keyplan %.1fs down %lx\n", jetzt, static_cast<unsigned long>(x.ks)); ps2xKey(x.ks, true, false); }
+					else if (x.st == 1 && jetzt >= x.t + 0.15) { x.st = 2; ps2xKey(x.ks, false, false); }
+				}
+			}
+		}
 		while (XPending(s_display) > 0)
 		{
 			XEvent event;
@@ -6492,7 +6599,14 @@ PS2XGS_API int ps2xgs_start(const char* live_path, int renderer, float upscale, 
 		// Sound: SPU2 output through Cubeb (PulseAudio/PipeWire), 48 kHz, time stretching against crackling
 		if (!cfgTest)
 		{
+#if defined(__ANDROID__)
+			// Android: Oboe (AAudio/OpenSL through Google's library) like ARMSX2. With Cubeb (and with no backend line) the
+			// SPU2 output was the Null stream on Android: no sound on OnePlus 13 and AYN Thor (5 Dec, log "Creating Null
+			// audio stream"). The name list of the Android tree got "Oboe" for this (pcsx2/Host/AudioStream.cpp).
+			s_settings_interface.SetStringValue("SPU2/Output", "Backend", "Oboe");
+#else
 			s_settings_interface.SetStringValue("SPU2/Output", "Backend", "Cubeb");
+#endif
 			s_settings_interface.SetIntValue("SPU2/Output", "BufferMS", 50);
 			s_settings_interface.SetIntValue("SPU2/Output", "OutputLatencyMS", 20);
 		}
@@ -6781,7 +6895,7 @@ namespace ps2xspu
 		}
 	}
 }
-PS2XGS_API void ps2xspu_write(unsigned int addr, unsigned short value, unsigned int cycle)
+static void ps2xspu_write_now(unsigned int addr, unsigned short value, unsigned int cycle)
 {
 	if (!ps2xspu::ready()) return;
 	ps2xspu::ensure();
@@ -6824,7 +6938,7 @@ PS2XGS_API void ps2xspu_write(unsigned int addr, unsigned short value, unsigned 
 		}
 	}
 }
-PS2XGS_API unsigned short ps2xspu_read(unsigned int addr, unsigned int cycle)
+static unsigned short ps2xspu_read_now(unsigned int addr, unsigned int cycle)
 {
 	if (!ps2xspu::ready()) return 0;
 	ps2xspu::ensure();
@@ -6844,7 +6958,7 @@ PS2XGS_API unsigned short ps2xspu_read(unsigned int addr, unsigned int cycle)
 	return r;
 }
 // DMA: core 0 = DMA4, 1 = DMA7; toSpu = 1 Speicher -> SPU2; halfwords = Anzahl 16-Bit-Woerter
-PS2XGS_API void ps2xspu_dma(int core, unsigned short* mem, unsigned int halfwords, int toSpu, unsigned int cycle)
+static void ps2xspu_dma_now(int core, unsigned short* mem, unsigned int halfwords, int toSpu, unsigned int cycle)
 {
 	if (!ps2xspu::ready()) { ps2xspu::irqs.fetch_or(core == 0 ? 2u : 4u); return; }
 	ps2xspu::ensure();
@@ -6886,15 +7000,213 @@ PS2XGS_API void ps2xspu_dma(int core, unsigned short* mem, unsigned int halfword
 		if (core == 0) SPU2readDMA4Mem(mem, halfwords); else SPU2readDMA7Mem(mem, halfwords);
 	}
 }
-PS2XGS_API void ps2xspu_async(unsigned int cycle)
+static void ps2xspu_async_now(unsigned int cycle)
 {
 	if (!ps2xspu::ready()) return;
 	ps2xspu::ensure();
 	psxRegs.cycle = cycle;
 	SPU2async();
 }
+
+// ---- SPU2 thread (PS2X_SPU2_THREAD=1, item 6 of the native plan) ----
+// The IOP (game thread) only queues what it does to the SPU2 (register writes, DMA into SPU2 memory, the clock ticks);
+// mixing runs on its own thread in exactly the same order with the same cycle stamps, so the SPU2 state and the sound
+// are bit-identical. The game thread waits for the queue to be empty only where it needs the SPU2's answer: register
+// reads and DMA out of SPU2 memory. While a core has its SPU2 interrupt or auto-DMA switched on, every call runs
+// synchronously as before (those deliver interrupts to the IOP on an exact cycle). The SPU2's own DMA-done message is
+// dropped by the port anyway (IopMemory::consumeSpuDmaIgnore), so it may arrive a little later.
+bool g_ps2xSpuHashOn = std::getenv("PS2X_SPUHASH") != nullptr;
+u64 g_ps2xSpuHash = 0xcbf29ce484222325ull, g_ps2xSpuHashN = 0;
+namespace ps2xspuT
+{
+	// v3: exactly the calls the IOP makes (every clock tick too), in order, but no wake-up per message: the SPU2 thread
+	// looks every 0.2 ms and works off what has come in. A register read takes the lock and does whatever is still
+	// queued itself, so it never waits for the other thread to wake up.
+	struct Cmd { u32 kind, addr, cycle, n; int core; u16 val; u16* data; };
+	constexpr u64 N = 1u << 16;
+	Cmd ring[N];
+	std::atomic<u64> head{0}, tail{0};
+	std::atomic<bool> stop{false};
+	std::atomic_flag lock = ATOMIC_FLAG_INIT;
+	std::thread th;
+	bool started = false;
+	// game-thread shadow of what forces synchronous mode: ATTR bit 6 (IRQ enable), ADMAS (auto DMA) per core
+	bool attrIrq[2] = {false, false}, adma[2] = {false, false};
+	std::atomic<u64> nHelp{0}, nHelped{0}, nSync{0};
+	// DMA-done interrupt timing: in the old way the SPU2 raises it inside the first call after the DMA whose cycle is
+	// later, and the IOP takes it right after that call. While such an interrupt is outstanding, ps2xspu_take_irqs
+	// therefore works off the queue itself, so the IOP sees the bit at exactly the same call as before.
+	u32 lastCycle = 0;          // cycle of the last message worked off (under the lock)
+	bool dmaOpen = false;       // game thread: a DMA is queued whose interrupt may still come
+	u32 dmaCycle = 0;
+	bool enabled()
+	{
+		// on by default since 10 Dec (exact, measured -9 to -11 % game thread); PS2X_SPU2_THREAD=0 = old way
+		static const bool e = [] { const char* v = std::getenv("PS2X_SPU2_THREAD"); return !(v && *v == '0'); }();
+		return e;
+	}
+	bool syncMode() { return attrIrq[0] || attrIrq[1] || adma[0] || adma[1]; }
+	void acquire()
+	{
+		while (lock.test_and_set(std::memory_order_acquire))
+		{
+#if defined(_M_X86) || defined(__x86_64__)
+			_mm_pause();
+#endif
+		}
+	}
+	void release() { lock.clear(std::memory_order_release); }
+	void exec(const Cmd& c)
+	{
+		switch (c.kind)
+		{
+			case 0: ps2xspu_write_now(c.addr, c.val, c.cycle); break;
+			case 1: ps2xspu_async_now(c.cycle); break;
+			case 2: ps2xspu_dma_now(c.core, c.data, c.n, 1, c.cycle); delete[] c.data; break;
+		}
+	}
+	// under the lock: work off the queue (at most max messages)
+	u64 workOff(u64 max)
+	{
+		u64 t = tail.load(std::memory_order_relaxed), done = 0;
+		const u64 h = head.load(std::memory_order_acquire);
+		while (t != h && done < max)
+		{
+			exec(ring[t & (N - 1)]);
+			lastCycle = ring[t & (N - 1)].cycle;
+			++t; ++done;
+		}
+		tail.store(t, std::memory_order_release);
+		return done;
+	}
+	void run()
+	{
+		while (!stop.load(std::memory_order_relaxed))
+		{
+			if (head.load(std::memory_order_acquire) == tail.load(std::memory_order_relaxed))
+			{
+				std::this_thread::sleep_for(std::chrono::microseconds(200));
+				continue;
+			}
+			bool got = true;
+			while (lock.test_and_set(std::memory_order_acquire))
+			{
+				if (stop.load(std::memory_order_relaxed)) { got = false; break; }
+#if defined(_M_X86) || defined(__x86_64__)
+				_mm_pause();
+#endif
+			}
+			if (!got) break;
+			workOff(32);
+			release();
+		}
+	}
+	void start()
+	{
+		if (started) return;
+		started = true;
+		th = std::thread([] { Threading::SetNameOfCurrentThread("SPU2"); run(); });
+		// program end without ps2xgs_stop: stop and join the thread before static objects go away (a joinable
+		// std::thread at exit would call std::terminate)
+		std::atexit([] { stop.store(true); if (th.joinable()) th.join(); });
+		Console.WriteLn("[SPU2] own thread for mixing active (PS2X_SPU2_THREAD=0 switches it off)");
+	}
+	void push(const Cmd& c)
+	{
+		start();
+		const u64 h = head.load(std::memory_order_relaxed);
+		if (h - tail.load(std::memory_order_acquire) >= N)
+		{
+			acquire(); workOff(N); release();
+		}
+		ring[h & (N - 1)] = c;
+		head.store(h + 1, std::memory_order_release);
+	}
+	// game thread: take the lock and do what is still queued; the caller then works on the SPU2 itself and calls release()
+	void own()
+	{
+		if (!started) return;
+		acquire();
+		if (head.load(std::memory_order_relaxed) != tail.load(std::memory_order_relaxed))
+		{
+			nHelp.fetch_add(1, std::memory_order_relaxed);
+			nHelped.fetch_add(workOff(N), std::memory_order_relaxed);
+		}
+	}
+	void unown() { if (started) release(); }
+	void halt()
+	{
+		if (!started) return;
+		stop.store(true);
+		if (th.joinable()) th.join();
+		acquire(); workOff(N); release();
+		started = false;
+		stop.store(false);
+	}
+	void shadowWrite(u32 addr, u16 value)
+	{
+		const u32 off = addr & 0x7FF;
+		if (off >= 0x760) return;
+		const int core = off >= 0x400 ? 1 : 0;
+		const u32 o = off & 0x3FF;
+		if (o == 0x19A) attrIrq[core] = (value >> 6) & 1;
+		else if (o == 0x1B0) adma[core] = (value & 3) != 0;
+	}
+}
+PS2XGS_API void ps2xspu_write(unsigned int addr, unsigned short value, unsigned int cycle)
+{
+	if (!ps2xspuT::enabled()) { ps2xspu_write_now(addr, value, cycle); return; }
+	if (!ps2xspu::ready()) return;
+	ps2xspuT::shadowWrite(addr, value);
+	if (ps2xspuT::syncMode()) { ps2xspuT::own(); ps2xspuT::nSync.fetch_add(1, std::memory_order_relaxed); ps2xspu_write_now(addr, value, cycle); ps2xspuT::unown(); return; }
+	ps2xspuT::push({0, addr, cycle, 0, 0, value, nullptr});
+}
+PS2XGS_API unsigned short ps2xspu_read(unsigned int addr, unsigned int cycle)
+{
+	ps2xspuT::own();
+	const unsigned short r = ps2xspu_read_now(addr, cycle);
+	ps2xspuT::unown();
+	if (g_ps2xSpuHashOn)
+	{
+		static u64 h = 0xcbf29ce484222325ull, n = 0;
+		h = (h ^ ((u64)(addr & 0x7FF) << 16 | r)) * 0x100000001B3ull;
+		if ((++n & 0x3FFFu) == 0)
+			Console.WriteLn(fmt::format("[SPU2-RHASH] n={} h={:016x} help={} helped={} sync={}", n, h, ps2xspuT::nHelp.load(), ps2xspuT::nHelped.load(), ps2xspuT::nSync.load()));
+	}
+	return r;
+}
+PS2XGS_API void ps2xspu_dma(int core, unsigned short* mem, unsigned int halfwords, int toSpu, unsigned int cycle)
+{
+	if (!ps2xspuT::enabled() || !toSpu || ps2xspuT::syncMode() || !ps2xspu::ready())
+	{
+		ps2xspuT::own();
+		ps2xspu_dma_now(core, mem, halfwords, toSpu, cycle);
+		ps2xspuT::unown();
+		return;
+	}
+	u16* copy = new u16[halfwords ? halfwords : 1];
+	std::memcpy(copy, mem, halfwords * sizeof(u16));
+	ps2xspuT::push({2, 0, cycle, halfwords, core, 0, copy});
+	ps2xspuT::dmaOpen = true;
+	ps2xspuT::dmaCycle = cycle;
+}
+PS2XGS_API void ps2xspu_async(unsigned int cycle)
+{
+	if (!ps2xspuT::enabled()) { ps2xspu_async_now(cycle); return; }
+	if (!ps2xspu::ready()) return;
+	if (ps2xspuT::syncMode()) { ps2xspuT::own(); ps2xspu_async_now(cycle); ps2xspuT::unown(); return; }
+	ps2xspuT::push({1, 0, cycle, 0, 0, 0, nullptr});
+}
 PS2XGS_API unsigned int ps2xspu_take_irqs()
 {
+	if (ps2xspuT::dmaOpen)
+	{
+		ps2xspuT::own();
+		// open until a message with a later cycle than the DMA has been worked off (that call raises the interrupt)
+		if (static_cast<int>(ps2xspuT::lastCycle - ps2xspuT::dmaCycle) > 0 && ps2xspuT::head.load() == ps2xspuT::tail.load())
+			ps2xspuT::dmaOpen = false;
+		ps2xspuT::unown();
+	}
 	return ps2xspu::irqs.exchange(0);
 }
 
@@ -7159,11 +7471,60 @@ PS2XGS_API int ps2xgs_text_get(int id, char* buf, int len)
 }
 // Online (TS2): connection status of the game side for the server browser
 // Text events from the game side: 1 = killfeed line "killer\tvictim\tflags", 2 = scoreboard "name\tkills\tdeaths\tyou\n..."
+// Achievement sound (6 Dec): short synthesized jingles, chosen in Audio (erfolg_klang): 1 chime, 2 retro, 3 soft
+namespace ps2xklang
+{
+	void erfolg(int art, int vol)
+	{
+		if (art <= 0) return;
+		std::lock_guard<std::mutex> lk(m);
+		if (!st && !versucht)
+		{
+			versucht = true;
+			if (SDL_InitSubSystem(SDL_INIT_AUDIO))
+			{
+				const SDL_AudioSpec sp{SDL_AUDIO_F32, 1, 48000};
+				st = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &sp, nullptr, nullptr);
+				if (st) SDL_ResumeAudioStreamDevice(st);
+			}
+		}
+		if (!st) return;
+		const float g = std::clamp(vol, 0, 200) / 100.0f;
+		std::vector<float> b;
+		auto ton = [&](size_t ab, float hz, float dauer, float laut, float abkl, int form) {
+			const size_t n = static_cast<size_t>(dauer * 48000.0f); if (b.size() < ab + n) b.resize(ab + n, 0.0f);
+			for (size_t i = 0; i < n; ++i)
+			{
+				const float t = i / 48000.0f, ph = hz * t;
+				float v;
+				if (form == 1) v = (ph - std::floor(ph) < 0.5f ? 1.0f : -1.0f) * 0.5f;                            // square (retro)
+				else v = std::sin(6.2831853f * ph) + 0.35f * std::sin(6.2831853f * ph * 2.76f) * std::exp(-t * 9.0f);   // bell
+				b[ab + i] += v * laut * std::min(1.0f, t * 600.0f) * std::exp(-t * abkl);
+			}
+		};
+		if (art == 1) { ton(0, 987.77f, 0.5f, 0.30f, 7.0f, 0); ton(5280, 1318.5f, 0.9f, 0.30f, 4.5f, 0); }                 // B5 -> E6, bell
+		else if (art == 2) { const float nt[] = {523.25f, 659.25f, 783.99f, 1046.5f}; for (int k = 0; k < 4; ++k) ton(static_cast<size_t>(k) * 3360, nt[k], k == 3 ? 0.45f : 0.07f, 0.16f, k == 3 ? 6.0f : 12.0f, 1); }
+		else { ton(0, 1046.5f, 0.7f, 0.18f, 6.0f, 0); }
+		for (float& v : b) v = std::clamp(v * g, -1.0f, 1.0f);
+		SDL_PutAudioStreamData(st, b.data(), static_cast<int>(b.size() * sizeof(float)));
+		std::fprintf(stderr, "[ps2xgs] achievement sound %d: %zu samples\n", art, b.size());
+	}
+}
 PS2XGS_API void ps2xgs_text(int id, const char* text)
 {
 	if (!text) return;
 	if (id == 5) { ps2xmenu::koop::stand(text); return; }   // online co-op lobby state from the game side
 	if (id == 8) { ps2xosd::mapmaker.store(text[0] == '1'); return; }   // the game is in the MapMaker (level 102)
+	if (id == 9)   // achievement unlocked: "title\tdescription\tpoints\tunlocked\ttotal"
+	{
+		std::vector<std::string> f; std::string t(text); size_t p = 0;
+		while (f.size() < 5) { const size_t q = t.find('\t', p); f.push_back(t.substr(p, q == std::string::npos ? std::string::npos : q - p)); if (q == std::string::npos) break; p = q + 1; }
+		while (f.size() < 5) f.push_back("0");
+		std::lock_guard<std::mutex> lk(ps2xerfolg::m);
+		if (ps2xerfolg::warte.size() < 64) ps2xerfolg::warte.push_back({f[0], f[1], std::atoi(f[2].c_str()), std::atoi(f[3].c_str()), std::atoi(f[4].c_str())});
+		std::fprintf(stderr, "[ps2xgs] achievement popup queued: %s\n", f[0].c_str());
+		return;
+	}
 	if (id == 7)   // the game shows a frontend screen: on an ultrawide window ("fill the window") menus are shown at 16:9 with bars
 	{
 		const bool fe = text[0] == '1';
@@ -7217,6 +7578,7 @@ PS2XGS_API void ps2xgs_rumble(int small_on, int large)
 
 PS2XGS_API void ps2xgs_stop()
 {
+	ps2xspuT::halt();
 	Host::RequestVMShutdown(false, false, false);
 	GSRunner::StopPlatformMessagePump();
 	if (s_ps2x_cpu_thread.joinable())
