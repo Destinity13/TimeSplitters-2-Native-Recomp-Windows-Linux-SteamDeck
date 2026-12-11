@@ -1491,6 +1491,52 @@ static bool ps2xAufSteamDeck()
 // Overlays inside the game picture (not the window): PCSX2 letter-/pillarboxes the picture; everything drawn
 // through ps2xImSpiel uses the picture size and is shifted into it when the scope ends.
 void ps2xSpielRect(float* out4);   // GSRenderer.cpp
+// Own TS2 renderer (10 Dec): the game hands in its own finished picture (ps2xgs_external_frame); it is drawn over
+// PCSX2's picture in the same rectangle, under every overlay. Texture work only on the GS thread (draw()).
+namespace ps2xext
+{
+	std::mutex mx;
+	std::vector<u8> pixels; int w = 0, h = 0; bool neu = false;
+	std::atomic<long long> lastMs{0};
+	GSTexture* tex = nullptr;
+	std::atomic<long long> mergedMs{0};   // last time the picture went into PCSX2's merged frame (then no overlay)
+	void draw(ImDrawList* dl);
+	// GS thread: upload a new picture into the texture (under mx)
+	bool upload()
+	{
+		if (neu && w > 0 && h > 0)
+		{
+			if (!tex || tex->GetWidth() != w || tex->GetHeight() != h)
+			{
+				if (tex) g_gs_device->Recycle(tex);
+				tex = g_gs_device->CreateTexture(w, h, 1, GSTexture::Format::Color);
+			}
+			if (tex) tex->Update(GSVector4i(0, 0, w, h), pixels.data(), w * 4);
+			neu = false;
+		}
+		return tex != nullptr;
+	}
+}
+// GSRenderer::Merge / PresentCurrentFrame: the own renderer's picture becomes PCSX2's frame, scaled to the frame size, so
+// all of PCSX2's post effects (shade boost, FXAA, CAS, TV shaders, sharp bilinear) apply to it. false = no recent picture.
+bool ps2xExtRecent() { return ps2xosd::jetztMs() - ps2xext::lastMs.load() <= 500; }
+bool ps2xExtMerge(GSTexture* dst, int fw, int fh)
+{
+	if (!g_gs_device || !dst || fw <= 0 || fh <= 0) return false;
+	{ static int n = 0; if (n < 3 && ps2xosd::jetztMs() - ps2xext::lastMs.load() > 500) { ++n; std::fprintf(stderr, "[ps2xext] merge without own picture (last %lld ms ago)\n", static_cast<long long>(ps2xosd::jetztMs() - ps2xext::lastMs.load())); } }
+	if (ps2xosd::jetztMs() - ps2xext::lastMs.load() > 500) return false;
+	{
+		std::lock_guard<std::mutex> lk(ps2xext::mx);
+		if (!ps2xext::upload()) return false;
+	}
+	{	// once per minute in the log: proof that the picture goes through PCSX2's post effects
+		static int64_t logMs = -60000;
+		if (ps2xosd::jetztMs() - logMs >= 60000) { logMs = ps2xosd::jetztMs(); std::fprintf(stderr, "%s\n", fmt::format("[ps2xext] merged {}x{} into {}x{} (shadeboost {}, fxaa {}, cas {}, tv {})", ps2xext::tex ? ps2xext::tex->GetWidth() : 0, ps2xext::tex ? ps2xext::tex->GetHeight() : 0, fw, fh, GSConfig.ShadeBoost ? 1 : 0, GSConfig.FXAA ? 1 : 0, static_cast<int>(GSConfig.CASMode), GSConfig.TVShader).c_str()); }
+	}
+	g_gs_device->StretchRect(ps2xext::tex, GSVector4(0, 0, 1, 1), dst, GSVector4(0.0f, 0.0f, static_cast<float>(fw), static_cast<float>(fh)), ShaderConvert::COPY, Filter::Biln);
+	ps2xext::mergedMs.store(ps2xosd::jetztMs());
+	return true;
+}
 struct ps2xImSpiel
 {
 	ImDrawList* dl; int v0; ImVec2 o, ds;
@@ -1514,6 +1560,23 @@ struct ps2xImSpiel
 	}
 	~ps2xImSpiel() { for (int i = v0; i < dl->VtxBuffer.Size; ++i) { dl->VtxBuffer[i].pos.x += o.x; dl->VtxBuffer[i].pos.y += o.y; } }
 };
+
+void ps2xext::draw(ImDrawList* dl)
+{
+	if (!g_gs_device) return;
+	if (ps2xosd::jetztMs() - lastMs.load() > 500) return;   // no picture from the game for half a second: PCSX2's stays
+	if (ps2xosd::jetztMs() - mergedMs.load() < 250) return;   // already PCSX2's frame (with its post effects)
+	{
+		std::lock_guard<std::mutex> lk(mx);
+		upload();
+	}
+	if (!tex) return;
+	ps2xImSpiel spiel(dl);
+	dl->AddImage(reinterpret_cast<ImTextureID>(tex->GetNativeHandle()), spiel.o, ImVec2(spiel.o.x + spiel.ds.x, spiel.o.y + spiel.ds.y));
+	static long long shown = 0;
+	if ((shown++ % 600) == 0) std::fprintf(stderr, "[ps2xgs] own renderer picture shown %lld (%dx%d in %.0fx%.0f)\n", shown, w, h, spiel.ds.x, spiel.ds.y);
+}
+
 #if defined(__ANDROID__)
 // Android touch controls (4 Dec 2026): on-screen PS2 pad drawn over the game (ImGui foreground) when no gamepad is used.
 // The runtime forwards the raw touch points (normalised 0..1) via ps2xgs_android_touch; hit tests, the floating sticks and
@@ -1733,6 +1796,11 @@ namespace ps2xmenu
 			{"Preset", "Voreinstellung"}, {"Remaster (sharp)", "Remaster (scharf)"}, {"Original look", "Original-Look"}, {"Performance", "Leistung"},
 			{"Internal resolution", "Interne Aufloesung"}, {"Aspect ratio", "Bildformat"}, {"Takes full effect after the next area change or restart.", "Wirkt ab dem naechsten Bereichswechsel bzw. Neustart voll."},
 			{"Texture filtering", "Texturfilter"}, {"Anisotropic filtering", "Anisotrope Filterung"}, {"Trilinear filtering", "Trilineare Filterung"},
+			{"Own renderer (beta)", "Eigener Renderer (Beta)"}, {"Draws the game on the GPU exactly like the PS2, with real anti-aliasing and more pictures per second.", "Zeichnet das Spiel exakt wie die PS2 auf der GPU, mit echter Kantenglaettung und mehr Bildern pro Sekunde."}, {"Use the own renderer", "Eigenen Renderer nutzen"},
+			{"Draws the game on the GPU exactly like the PS2 (native resolution). Resolution, texture packs and PCSX2 filters do not apply to it.", "Zeichnet das Spiel auf der GPU genau wie die PS2 (native Aufloesung). Aufloesung, Texturpakete und PCSX2-Filter gelten dafuer nicht."},
+			{"Anti-aliasing", "Kantenglaettung"}, {"Pictures per second", "Bilder pro Sekunde"}, {"In-between frames", "Zwischenbilder"},
+			{"The game runs at 60. The renderer builds the pictures in between from the moving geometry. Interpolate shows them one frame later, extrapolate predicts them.", "Das Spiel laeuft mit 60. Der Renderer baut die Bilder dazwischen aus der bewegten Geometrie. Interpolieren zeigt sie einen Frame spaeter, Extrapolieren sagt sie voraus."},
+			{"Applies on the next start.", "Wirkt ab dem naechsten Start."}, {"AMD FSR 1 upscaling", "AMD FSR 1 Hochskalierung"}, {"Graphics API", "Grafik-Schnittstelle"}, {"Internal resolution", "Interne Aufloesung"}, {"Every PS2 pixel is drawn as 4, 9 or 16 real pixels: more detail, no upscaler. The PS2 pixel the game reads stays exact.", "Jeder PS2-Pixel wird als 4, 9 oder 16 echte Pixel gezeichnet: mehr Details, kein Hochrechnen. Der PS2-Pixel, den das Spiel liest, bleibt exakt."},
 			{"Fullscreen", "Vollbild"}, {"V-Sync", "V-Sync"}, {"Show FPS", "FPS-Anzeige"}, {"Open this menu at start", "Menue beim Spielstart zeigen"}, {"Input overlay (debug)", "Eingabe-Anzeige (Debug)"},
 			{"Resolution & filtering", "Aufloesung & Filter"}, {"Window", "Fenster"},
 			{"Original frame blending (ghosting when turning)", "Nachzieheffekt beim Drehen (wie Original)"},
@@ -1906,6 +1974,13 @@ namespace ps2xmenu
 		int sbB = 50, sbC = 50, sbS = 50, rumblePct = 100, hz = 50, volume = 100, camBlur = 0, nachzieh = 0, reizarm = 100, lebensbogen = 100, muendung = 100, explosion = 100, weichSchnitt = 0, mmHilfe = 1;   // camBlur: haze overlay (off = clear picture)
 		bool fxaa = false, shadeboost = false, fullscreen = false, showFps = false, rumble = true, vsync = false, startMenu = false;   // start menu: the launcher already did the setup
 		int tri = 2;             // Trilinear filtering: 0 automatic (PCSX2 default), 1 as PS2, 2 forced (uses the mipmaps of replacement textures)
+		int eigenR = 1;          // own renderer (10 Dec: the only renderer); 0 only through klassische_grafik=1 (hidden fallback: PCSX2 draws)
+		int kanten = 0;          // own renderer: anti-aliasing 0 off, 4, 8 (MSAA, sample 0 stays the exact GS picture)
+		int fensterHz = 60;      // own renderer: pictures per second in the window (60 = like the PS2, 120/144/165/240 with in-between frames)
+		int zwischen = 0;        // in-between frames: 0 interpolate (smoothest, one frame later), 1 extrapolate (no added delay)
+		int fsr = 0;             // own renderer: AMD FSR 1 upscaling of the PS2 picture, 0 off, 2 or 3 times
+		int api = 0;             // own renderer: 0 OpenGL, 1 Vulkan (grafik_api / renderer_api)
+		int scale = 1;           // own renderer: real internal resolution, 1 = PS2, 2 = twice the width and height (eigene_aufloesung / render_scale)
 		int fx = 0;              // Effects (vkBasalt): 0 off, 1 original-plus, 2 clear, 3 cinematic - applies on the next start
 		bool hdText = true;      // Re-typeset text pages (TeX Gyre), takes precedence over packs
 		bool mausMitPad = false; // mouse and gamepad together (issues #20/#25): aiming with the right stick or gyro does not release the captured mouse
@@ -1986,6 +2061,7 @@ namespace ps2xmenu
 		{"nachzieheffekt", "motion_trail"}, {"maus_zielen", "mouse_aim"}, {"maus_empfindlichkeit", "mouse_sensitivity"},
 		{"maus_invertiert", "mouse_invert"}, {"maus_zielmodus_dauer", "aim_mode_hold"}, {"sprache", "language"},
 		{"eingabeanzeige", "show_input"}, {"maus_mit_pad", "mouse_with_gamepad"}, {"zoom_empfindlichkeit", "zoom_sensitivity"}, {"belegung_version", "bindings_version"},
+		{"klassische_grafik", "classic_graphics"}, {"kantenglaettung", "anti_aliasing"}, {"fenster_hz", "display_rate"}, {"zwischenbilder", "frame_generation"}, {"grafik_api", "renderer_api"}, {"eigene_aufloesung", "render_scale"},
 		{"effekte", "effects"}, {"alles_frei", "unlock_all"}, {"leicht_plus", "extended_easy"}, {"fruehere_stimmen", "earlier_voices"}, {"mapmaker_gegner", "mapmaker_spawns"}, {"menue_taste", "menu_key"}, {"pad_modern", "modern_gamepad_aim"}, {"pad_tempo", "gamepad_aim_speed"}, {"auto_ziel", "auto_aim"}, {"ruhiges_fadenkreuz", "steady_crosshair"}, {"leben_unendlich", "infinite_health"}, {"ruestung_unendlich", "infinite_armor"}, {"munition_unendlich", "infinite_ammo"}, {"sichtfeld", "field_of_view"}, {"fadenkreuz", "crosshair"}, {"fadenkreuz_immer", "crosshair_always"}, {"zielfernrohr", "scope"}, {"online_plus_effekte", "impact_effects"}, {"schaden_stoss", "damage_kick"}, {"treffermarker", "hit_markers"}, {"treffer_klang", "hit_sound"}, {"erfolg_klang", "achievement_sound"}, {"blickwinkel_max", "pitch_limit"}, {"texturpakete", "texture_packs"}, {"online_passwort", "online_password"}, {"online_favoriten", "online_favorites"}};
 	static constexpr const char* kFxMap[][2] = {{"aus", "off"}, {"klar", "clear"}, {"filmisch", "cinematic"}};
 	// Line "key=value": translate the key (and the effects value) to the other language; nachEnglisch=false -> internal (German) names
@@ -2048,6 +2124,13 @@ namespace ps2xmenu
 			else if (k == "saettigung") cfg.sbS = std::clamp(v, 1, 100);
 			else if (k == "texturfilter") cfg.filter = std::clamp(v, 0, 3);
 			else if (k == "anisotrop") cfg.aniso = std::clamp(v, 0, 16);
+			else if (k == "klassische_grafik") cfg.eigenR = v != 0 ? 0 : 1;   // (eigener_renderer of older versions is ignored)
+			else if (k == "kantenglaettung") cfg.kanten = v >= 8 ? 8 : v >= 4 ? 4 : 0;
+			else if (k == "fenster_hz") cfg.fensterHz = std::clamp(v, 60, 360);
+			else if (k == "zwischenbilder") cfg.zwischen = v != 0 ? 1 : 0;
+			else if (k == "fsr") cfg.fsr = v >= 3 ? 3 : v >= 2 ? 2 : 0;
+			else if (k == "grafik_api") cfg.api = line.substr(eq + 1) == "vulkan" ? 1 : 0;
+			else if (k == "eigene_aufloesung") cfg.scale = std::clamp(v, 1, 4);
 			else if (k == "vollbild") cfg.fullscreen = v != 0;
 			else if (k == "fps_anzeige") cfg.showFps = v != 0;
 			else if (k == "vibration") cfg.rumble = v != 0;
@@ -2192,7 +2275,7 @@ namespace ps2xmenu
 		  << "\ncas_staerke=" << c.casSharp << "\ndithering=" << c.dither << "\ntv_shader=" << c.tv << "\nfarbe=" << c.shadeboost << "\nhelligkeit=" << c.sbB
 		  << "\nkontrast=" << c.sbC << "\nsaettigung=" << c.sbS << "\ntexturfilter=" << c.filter << "\nanisotrop=" << c.aniso
 		  << "\nvollbild=" << c.fullscreen << "\nfps_anzeige=" << c.showFps << "\nvibration=" << c.rumble
-		  << "\nvibration_staerke=" << c.rumblePct << "\nvsync=" << c.vsync << "\nbildrate=" << c.hz << "\nlautstaerke=" << c.volume << "\nkamera_unschaerfe=" << c.camBlur << "\nnachzieheffekt=" << c.nachzieh << "\ntreffer_toenung=" << c.reizarm << "\nlebensbogen=" << c.lebensbogen << "\nmuendungsfeuer=" << c.muendung << "\nexplosionen=" << c.explosion << "\nweiche_schnitte=" << c.weichSchnitt << "\nmapmaker_tastenhilfe=" << c.mmHilfe << "\nstartmenue=" << c.startMenu << "\neffekte=" << (c.fx == 1 ? "original-plus" : c.fx == 2 ? "klar" : c.fx == 3 ? "filmisch" : "aus") << "\ntrilinear=" << c.tri << "\nhd_text=" << c.hdText << "\nmaus_zielen=" << c.maus << "\nmaus_empfindlichkeit=" << c.mausSens << "\nmaus_invertiert=" << c.mausInvert << "\nmaus_zielmodus_dauer=" << c.mausZielmodus << "\nsprache=" << c.lang << "\neingabeanzeige=" << c.showInput << "\nmaus_mit_pad=" << (c.mausMitPad ? 1 : 0) << "\nbelegung_version=" << c.belVersion << "\nzoom_empfindlichkeit=" << c.zoomSens << "\nfadenkreuz=" << c.fadenkreuz << "\nfadenkreuz_immer=" << c.fadenkreuzImmer << "\nzielfernrohr=" << c.scope << "\nonline_plus_effekte=" << c.impact << "\nschaden_stoss=" << c.impactKick << "\ntreffermarker=" << c.impactMarker << "\ntreffer_klang=" << c.impactSound << "\nerfolg_klang=" << c.erfolgKlang << "\nrueckstoss=" << c.impactRecoil << "\nansager=" << c.impactAnsage << "\nschaden_rand=" << c.impactRand << "\nblickwinkel_max=" << c.nickMax << "\nmenue_taste=" << c.menuTaste << "\nalles_frei=" << c.unlockAll << "\nleicht_plus=" << c.leichtPlus << "\nfruehere_stimmen=" << c.fruehStimmen << "\nmapmaker_gegner=" << c.mmGegner << "\npad_modern=" << c.padModern << "\npad_tempo=" << c.padSens << "\ntouch_umschauen=" << c.touchLook << "\ngyro=" << c.gyro << "\nauto_ziel=" << c.autoAim << "\nruhiges_fadenkreuz=" << c.ruhigZiel << "\nleben_unendlich=" << c.cheatHealth << "\nruestung_unendlich=" << c.cheatArmor << "\nmunition_unendlich=" << c.cheatAmmo << "\nsichtfeld=" << c.fov << ccZeilen(c) << "\ntexturpakete=" << c.packs << "\nonline_server=" << c.onlineServer << "\nonline_name=" << c.onlineName << "\nonline_passwort=" << c.onlinePw << "\nonline_favoriten=" << c.onlineFavs << "\n";
+		  << "\nvibration_staerke=" << c.rumblePct << "\nvsync=" << c.vsync << "\nbildrate=" << c.hz << "\nlautstaerke=" << c.volume << "\nkamera_unschaerfe=" << c.camBlur << "\nnachzieheffekt=" << c.nachzieh << "\ntreffer_toenung=" << c.reizarm << "\nlebensbogen=" << c.lebensbogen << "\nmuendungsfeuer=" << c.muendung << "\nexplosionen=" << c.explosion << "\nweiche_schnitte=" << c.weichSchnitt << "\nmapmaker_tastenhilfe=" << c.mmHilfe << "\nstartmenue=" << c.startMenu << "\neffekte=" << (c.fx == 1 ? "original-plus" : c.fx == 2 ? "klar" : c.fx == 3 ? "filmisch" : "aus") << "\ntrilinear=" << c.tri << "\nhd_text=" << c.hdText << "\nmaus_zielen=" << c.maus << "\nmaus_empfindlichkeit=" << c.mausSens << "\nmaus_invertiert=" << c.mausInvert << "\nmaus_zielmodus_dauer=" << c.mausZielmodus << "\nsprache=" << c.lang << "\neingabeanzeige=" << c.showInput << "\nmaus_mit_pad=" << (c.mausMitPad ? 1 : 0) << "\nbelegung_version=" << c.belVersion << "\nzoom_empfindlichkeit=" << c.zoomSens << "\nfadenkreuz=" << c.fadenkreuz << "\nfadenkreuz_immer=" << c.fadenkreuzImmer << "\nzielfernrohr=" << c.scope << "\nonline_plus_effekte=" << c.impact << "\nschaden_stoss=" << c.impactKick << "\ntreffermarker=" << c.impactMarker << "\ntreffer_klang=" << c.impactSound << "\nerfolg_klang=" << c.erfolgKlang << "\nrueckstoss=" << c.impactRecoil << "\nansager=" << c.impactAnsage << "\nschaden_rand=" << c.impactRand << "\nblickwinkel_max=" << c.nickMax << "\nmenue_taste=" << c.menuTaste << "\nalles_frei=" << c.unlockAll << "\nleicht_plus=" << c.leichtPlus << "\nfruehere_stimmen=" << c.fruehStimmen << "\nmapmaker_gegner=" << c.mmGegner << "\npad_modern=" << c.padModern << "\npad_tempo=" << c.padSens << "\ntouch_umschauen=" << c.touchLook << "\ngyro=" << c.gyro << "\nauto_ziel=" << c.autoAim << "\nruhiges_fadenkreuz=" << c.ruhigZiel << "\nleben_unendlich=" << c.cheatHealth << "\nruestung_unendlich=" << c.cheatArmor << "\nmunition_unendlich=" << c.cheatAmmo << "\nsichtfeld=" << c.fov << "\nklassische_grafik=" << (c.eigenR ? 0 : 1) << "\nkantenglaettung=" << c.kanten << "\nfenster_hz=" << c.fensterHz << "\nzwischenbilder=" << c.zwischen << "\nfsr=" << c.fsr << "\ngrafik_api=" << (c.api ? "vulkan" : "opengl") << "\neigene_aufloesung=" << c.scale << ccZeilen(c) << "\ntexturpakete=" << c.packs << "\nonline_server=" << c.onlineServer << "\nonline_name=" << c.onlineName << "\nonline_passwort=" << c.onlinePw << "\nonline_favoriten=" << c.onlineFavs << "\n";
 		for (int i = 0; i < kAnzAktionen; ++i)
 			f << "taste_" << i << "=" << c.bel[i][0] << "," << c.bel[i][1] << "   # " << kAktionen[i].name << "\n";
 		std::ofstream aus(iniPath(), std::ios::trunc);
@@ -2262,7 +2345,7 @@ namespace ps2xmenu
 		       a.hz == b.hz && a.volume == b.volume && a.camBlur == b.camBlur && a.nachzieh == b.nachzieh && a.reizarm == b.reizarm && a.lebensbogen == b.lebensbogen && a.muendung == b.muendung && a.explosion == b.explosion && a.weichSchnitt == b.weichSchnitt && a.mmHilfe == b.mmHilfe && a.fxaa == b.fxaa && a.shadeboost == b.shadeboost &&
 		       a.fullscreen == b.fullscreen && a.showFps == b.showFps && a.rumble == b.rumble && a.vsync == b.vsync && a.startMenu == b.startMenu &&
 		       a.hdText == b.hdText && a.unlockAll == b.unlockAll && a.leichtPlus == b.leichtPlus && a.mmGross == b.mmGross && a.fruehStimmen == b.fruehStimmen && a.mmGegner == b.mmGegner && std::memcmp(a.cc, b.cc, sizeof(a.cc)) == 0 && a.padModern == b.padModern && a.padSens == b.padSens && a.touchLook == b.touchLook && a.gyro == b.gyro && a.autoAim == b.autoAim && a.ruhigZiel == b.ruhigZiel && a.cheatHealth == b.cheatHealth && a.cheatArmor == b.cheatArmor && a.cheatAmmo == b.cheatAmmo && a.fov == b.fov && a.maus == b.maus && a.mausSens == b.mausSens && a.mausInvert == b.mausInvert && a.mausZielmodus == b.mausZielmodus && a.fadenkreuz == b.fadenkreuz && a.fadenkreuzImmer == b.fadenkreuzImmer && a.scope == b.scope && a.impact == b.impact && a.impactKick == b.impactKick && a.impactMarker == b.impactMarker && a.impactSound == b.impactSound && a.erfolgKlang == b.erfolgKlang && a.impactRecoil == b.impactRecoil && a.impactAnsage == b.impactAnsage && a.impactRand == b.impactRand && a.nickMax == b.nickMax && a.menuTaste == b.menuTaste && a.lang == b.lang && a.showInput == b.showInput && a.mausMitPad == b.mausMitPad &&
-		       a.zoomSens == b.zoomSens && std::memcmp(a.bel, b.bel, sizeof(a.bel)) == 0 && a.packs == b.packs && a.fx == b.fx && a.tri == b.tri &&
+		       a.zoomSens == b.zoomSens && std::memcmp(a.bel, b.bel, sizeof(a.bel)) == 0 && a.packs == b.packs && a.fx == b.fx && a.tri == b.tri && a.eigenR == b.eigenR && a.kanten == b.kanten && a.fensterHz == b.fensterHz && a.zwischen == b.zwischen && a.fsr == b.fsr && a.api == b.api && a.scale == b.scale &&
 		       a.onlineServer == b.onlineServer && a.onlineName == b.onlineName && a.onlinePw == b.onlinePw && a.onlineFavs == b.onlineFavs;
 	}
 	// Key as PCSX2 builds it when loading: "<TEX0 hash>-<CLUT hash>-<bits>" without the old TCC bit (0x4000)
@@ -2310,8 +2393,19 @@ namespace ps2xmenu
 			if (!ec) ++n;
 		}
 	}
-	// Assemble; returns the number of files. May run before the GS starts and on the GS thread.
+	// The own renderer reads the same assembled folder (ps2xgs_texrepl_dir): its path and a counter that goes up after
+	// every assembly, so the renderer re-reads the folder when packs are switched in the menu.
+	std::mutex texDirMx; std::string texDirAkt; std::atomic<int> texDirGen{0};
+	unsigned assembleTexturesInner();
 	unsigned assembleTextures()
+	{
+		const unsigned n = assembleTexturesInner();
+		const std::string d = (std::filesystem::path(texRoot()) / envOr("PS2XGS_SERIAL", "SLUS-20314") / "replacements").string();
+		{ std::lock_guard<std::mutex> lk(texDirMx); texDirAkt = d; }
+		texDirGen.fetch_add(1);
+		return n;
+	}
+	unsigned assembleTexturesInner()
 	{
 		if (!texManaged()) return 0;
 		std::error_code ec;
@@ -2428,7 +2522,12 @@ namespace ps2xmenu
 		}
 		// Aspect: 0 = 16:9 (the game's widescreen mode forced), 1 = as the game option, 2 = 4:3, 3 = fill the window
 		const bool wide = (c.aspect == 0) || (c.aspect == 4) || (c.aspect == 1 && gameWide.load());
-		si.SetFloatValue("EmuCore/GS", "upscale_multiplier", static_cast<float>(c.upscale));
+		// Own renderer: PCSX2 draws nothing, its upscale only sizes the frame our picture is merged into (before the post
+		// effects). That frame gets exactly our picture's size (real 2x and/or FSR), so nothing is scaled down there.
+		{
+			const int own = std::max(1, c.scale) * (c.fsr >= 2 ? c.fsr : 1);
+			si.SetFloatValue("EmuCore/GS", "upscale_multiplier", static_cast<float>(c.eigenR ? own : c.upscale));
+		}
 		si.SetStringValue("EmuCore/GS", "VideoCaptureCodec", envOr("PS2XGS_CAPTURE_CODEC", "libx264"));
 		si.SetIntValue("EmuCore/GS", "VideoCaptureBitrate", std::atoi(envOr("PS2XGS_CAPTURE_KBPS", "40000")));
 		// x264: constant quality instead of bitrate, fast preset (real time at 4K/60 on many cores); PS2XGS_CAPTURE_PARAMS overrides
@@ -3791,6 +3890,7 @@ static const int kBotSetsN = 9;
 
 	void draw()
 	{
+		ps2xext::draw(ImGui::GetBackgroundDrawList());
 		static bool styled = false;
 		if (opOeffnen.exchange(false) && active.load())
 		{
@@ -4125,7 +4225,9 @@ static const int kBotSetsN = 9;
 				const u32 b = ps2xosd::btns.load();
 				static const bool tafelImmer = std::getenv("PS2XGS_TAFEL_IMMER") != nullptr;   // tests: always show it
 				static long long tafelAuf = 0;   // ms the board was opened (fade/slide in)
-				const bool tafelAn = ((b & 1u) || ps2xfeed::tab.load() || tafelImmer) && ps2xfeed::imMatch();
+				// 10 Dec: the own overlay scoreboard is retired (not native, looked off); Select/Tab open the game's own score
+				// screen again. Kept only for tests (PS2XGS_TAFEL_IMMER).
+				const bool tafelAn = tafelImmer && ps2xfeed::imMatch(); (void)b;
 				if (!tafelAn) tafelAuf = 0;
 				if (tafelAn)
 				{
@@ -4517,6 +4619,44 @@ static const int kBotSetsN = 9;
 				static const char* kTriEn[] = {"Automatic", "As PS2", "Forced (recommended with texture packs)"};
 				static const char* kTriDe[] = {"Automatisch", "Wie PS2", "Erzwungen (empfohlen mit Texturpaketen)"};
 				combo(tr("Trilinear filtering"), &c.tri, sprache.load() == 1 ? kTriDe : kTriEn, 3);
+				head(tr("Renderer"));
+				{
+					// The own GPU renderer draws the GS commands itself, pixel exact to the PS2 at native resolution, and
+					// adds what PCSX2 cannot do for this game: real anti-aliasing and more pictures per second.
+					ImGui::TextDisabled("%s", tr("Draws the game on the GPU exactly like the PS2, with real anti-aliasing and more pictures per second."));
+					if (c.eigenR)
+					{
+						static const char* kAaEn[] = {"Off", "4x", "8x"};
+						static const char* kAaDe[] = {"Aus", "4x", "8x"};
+						int ai = c.kanten == 8 ? 2 : c.kanten == 4 ? 1 : 0;
+						if (combo(tr("Anti-aliasing"), &ai, sprache.load() == 1 ? kAaDe : kAaEn, 3)) c.kanten = ai == 2 ? 8 : ai == 1 ? 4 : 0;
+						static const int kHz[] = {60, 120, 144, 165, 240};
+						static const char* kHzEn[] = {"60 (like the PS2)", "120", "144", "165", "240"};
+						static const char* kHzDe[] = {"60 (wie PS2)", "120", "144", "165", "240"};
+						int hi = 0; for (int i = 0; i < 5; ++i) if (c.fensterHz == kHz[i]) hi = i;
+						if (combo(tr("Pictures per second"), &hi, sprache.load() == 1 ? kHzDe : kHzEn, 5)) c.fensterHz = kHz[hi];
+						static const char* kFsrEn[] = {"Off", "2x", "3x"};
+						static const char* kFsrDe[] = {"Aus", "2x", "3x"};
+						int fi = c.fsr == 3 ? 2 : c.fsr == 2 ? 1 : 0;
+						if (combo(tr("AMD FSR 1 upscaling"), &fi, sprache.load() == 1 ? kFsrDe : kFsrEn, 3)) c.fsr = fi == 2 ? 3 : fi == 1 ? 2 : 0;
+						static const char* kApi[] = {"OpenGL", "Vulkan"};
+						combo(tr("Graphics API"), &c.api, kApi, 2);
+						static const char* kScaleEn[] = {"1x (512x448, like PS2)", "2x (1024x896)", "3x (1536x1344)", "4x (2048x1792)"};
+						static const char* kScaleDe[] = {"1x (512x448, wie PS2)", "2x (1024x896)", "3x (1536x1344)", "4x (2048x1792)"};
+						int si = std::clamp(c.scale, 1, 4) - 1;
+						if (combo(tr("Internal resolution"), &si, sprache.load() == 1 ? kScaleDe : kScaleEn, 4)) c.scale = si + 1;
+						if (c.scale >= 2) ImGui::TextDisabled("%s", tr("Every PS2 pixel is drawn as 4, 9 or 16 real pixels: more detail, no upscaler. The PS2 pixel the game reads stays exact."));
+						if (c.fensterHz > 60)
+						{
+							static const char* kZwEn[] = {"Interpolate (smoothest)", "Extrapolate (no added delay)"};
+							static const char* kZwDe[] = {"Interpolieren (am fluessigsten)", "Extrapolieren (keine Zusatzverzoegerung)"};
+							combo(tr("In-between frames"), &c.zwischen, sprache.load() == 1 ? kZwDe : kZwEn, 2);
+							ImGui::TextDisabled("%s", tr("The game runs at 60. The renderer builds the pictures in between from the moving geometry. Interpolate shows them one frame later, extrapolate predicts them."));
+						}
+					}
+					if (c.eigenR != before.eigenR || c.kanten != before.kanten || c.fensterHz != before.fensterHz || c.zwischen != before.zwischen || c.fsr != before.fsr || c.api != before.api || c.scale != before.scale)
+						ImGui::TextDisabled("%s", tr("Applies on the next start."));
+				}
 				head(tr("Window"));
 				ImGui::Checkbox(tr("Fullscreen"), &c.fullscreen);
 				ImGui::SameLine(0, ImGui::GetFontSize() * 2);
@@ -5094,6 +5234,11 @@ namespace ps2xin
 	// The mouse was captured when the menu opened: capture it again when the menu closes (issue #5: after a pause the
 	// mouse had to be woken up with a click)
 	std::atomic<bool> wiederFangen{false};
+	// The gamepad released the mouse (user report 11 Dec: a DualSense woke up during a match, the mouse was released and
+	// never captured again, aiming went through the desktop pointer). Moving the mouse captures it again once the pad has
+	// been idle for a second, no click needed.
+	std::atomic<bool> padFrei{false};
+	bool mausZurueck() { return padFrei.load() && jetztMs() - padAktivMs.load() > 1000; }
 
 	void key(KeySym ks, bool down)
 	{
@@ -5668,6 +5813,17 @@ static LRESULT CALLBACK ps2xWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 			ps2xmenu::mouseX.store(GET_X_LPARAM(lp));
 			ps2xin::menuZeigerMs.store(ps2xin::jetztMs());
 			ps2xmenu::mouseY.store(GET_Y_LPARAM(lp));
+			if (!ps2xin::mausGefangen.load() && !ps2xin::menuMausAn() && !ps2xmenu::open.load() && ps2xMausWill() && ps2xin::mausZurueck() && GetForegroundWindow() == hwnd)
+			{   // the gamepad had released the mouse: moving it captures it again (see ps2xin::padFrei)
+				RAWINPUTDEVICE rid{0x01, 0x02, 0, hwnd};
+				RegisterRawInputDevices(&rid, 1, sizeof(rid));
+				RECT cr; GetClientRect(hwnd, &cr); MapWindowPoints(hwnd, nullptr, reinterpret_cast<POINT*>(&cr), 2);
+				ClipCursor(&cr);
+				ps2xin::mausDX.store(0); ps2xin::mausDY.store(0);
+				ps2xin::mausAktivMs.store(ps2xin::jetztMs()); ps2xin::mausGefangen.store(true);
+				ps2xin::padFrei.store(false);
+				std::fprintf(stderr, "[maus] captured again by moving the mouse\n");
+			}
 			return 0;
 		case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_MBUTTONDOWN: case WM_MBUTTONUP:
 		{
@@ -5722,7 +5878,7 @@ static LRESULT CALLBACK ps2xWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 			ps2xin::pollPad(); // Gamepad ~250 Hz
 			if (ps2xin::mausGefangen.load() && !ps2xMausWill()) // menu opened / mouse aiming off -> release
 			{
-				if (ps2xin::padSeitMaus()) std::fprintf(stderr, "[maus] released: gamepad in use\n");
+				if (ps2xin::padSeitMaus()) { std::fprintf(stderr, "[maus] released: gamepad in use\n"); ps2xin::padFrei.store(true); }
 				ps2xin::wiederFangen.store(ps2xmenu::open.load() && !ps2xin::padSeitMaus());
 				ps2xin::mausGefangen.store(false);
 				ClipCursor(nullptr);
@@ -6137,7 +6293,8 @@ void GSRunner::PumpPlatformMessages(bool forever)
 					ps2xmenu::mouseY.store(event.xmotion.y);
 					// Steam Deck (Game Mode, Steam Input "joystick mouse" or trackpad as mouse): the first mouse movement in the
 					// focused game window captures the mouse - a click was needed before (issue #5). Desktop PCs keep click-to-capture.
-					if (!ps2xin::mausGefangen.load() && !ps2xin::menuMausAn() && ps2xAufSteamDeck() && ps2xMausWill() && !ps2xin::padSeitMaus())
+					if (!ps2xin::mausGefangen.load() && !ps2xin::menuMausAn() && ps2xMausWill() && !ps2xmenu::open.load() &&
+					    (ps2xAufSteamDeck() ? !ps2xin::padSeitMaus() : ps2xin::mausZurueck()))
 					{
 						Window fw = None; int rv = 0; XGetInputFocus(s_display, &fw, &rv);
 						if (fw == s_window &&
@@ -6147,6 +6304,7 @@ void GSRunner::PumpPlatformMessages(bool forever)
 							ps2xin::mausNeu.store(true);
 							ps2xin::mausDX.store(0); ps2xin::mausDY.store(0);
 							ps2xin::mausAktivMs.store(ps2xin::jetztMs()); ps2xin::mausGefangen.store(true);
+							if (ps2xin::padFrei.exchange(false)) std::fprintf(stderr, "[maus] captured again by moving the mouse\n");
 						}
 					}
 					if (ps2xin::mausGefangen.load())
@@ -6254,7 +6412,7 @@ void GSRunner::PumpPlatformMessages(bool forever)
 			}
 			if (ps2xin::mausGefangen.load() && !ps2xMausWill()) // menu opened / mouse aiming off -> release
 			{
-				if (ps2xin::padSeitMaus()) std::fprintf(stderr, "[maus] released: gamepad in use\n");
+				if (ps2xin::padSeitMaus()) { std::fprintf(stderr, "[maus] released: gamepad in use\n"); ps2xin::padFrei.store(true); }
 				ps2xin::wiederFangen.store(ps2xmenu::open.load() && !ps2xin::padSeitMaus());
 				ps2xin::mausGefangen.store(false);
 				for (int i = 0; i < ps2xmenu::kAnzAktionen; ++i) ps2xin::impulse[i].store(0);
@@ -6302,6 +6460,39 @@ extern void (*g_ps2xCpuHook)();
 #else
 #define PS2XGS_API extern "C" __attribute__((visibility("default")))
 #endif
+
+// own TS2 renderer: the folder with the active replacement textures (packs + HD text, see assembleTextures) and a
+// counter that changes whenever it was assembled again. Returns 0 while nothing was assembled yet.
+PS2XGS_API int ps2xgs_texrepl_dir(char* buf, int n)
+{
+	if (!buf || n <= 1) return 0;
+	std::string d; int g;
+	{ std::lock_guard<std::mutex> lk(ps2xmenu::texDirMx); d = ps2xmenu::texDirAkt; g = ps2xmenu::texDirGen.load(); }
+	if (d.empty())
+		if (const char* t = std::getenv("PS2XGS_TEXDIR"); t && *t) { d = (std::filesystem::path(t) / ps2xmenu::envOr("PS2XGS_SERIAL", "SLUS-20314") / "replacements").string(); g = 1; }
+	if (d.empty()) return 0;
+	std::snprintf(buf, static_cast<size_t>(n), "%s", d.c_str());
+	return g;
+}
+// own TS2 renderer: the game's own finished picture, shown instead of PCSX2's (see ps2xext)
+PS2XGS_API void ps2xgs_external_frame(const unsigned char* rgba, int width, int height, int stride)
+{
+	if (!rgba || width <= 0 || height <= 0) return;
+	std::lock_guard<std::mutex> lk(ps2xext::mx);
+	ps2xext::pixels.resize(static_cast<size_t>(width) * height * 4);
+	for (int y = 0; y < height; ++y) std::memcpy(&ps2xext::pixels[static_cast<size_t>(y) * width * 4], rgba + static_cast<size_t>(y) * stride, static_cast<size_t>(width) * 4);
+	ps2xext::w = width; ps2xext::h = height; ps2xext::neu = true;
+	ps2xext::lastMs.store(ps2xosd::jetztMs());
+	// TS2_GS_HZ above 60: the own renderer sends real and in-between frames at that rate and the window is presented
+	// once per picture (not at the emulated vsync)
+	static const bool hiHz = [] { const char* e = std::getenv("TS2_GS_HZ"); return e && std::atoi(e) > 60; }();
+	if (hiHz)
+	{
+		g_ps2xExtPacing.store(true, std::memory_order_relaxed);
+		GSDumpReplayer::LivePresent();
+	}
+}
+
 
 static std::thread s_ps2x_cpu_thread;
 static std::thread s_ps2x_pump_thread;
@@ -6742,6 +6933,9 @@ PS2XGS_API void ps2xgs_vsync(const unsigned char* regs0x2000, int field)
 				std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), ok ? "" : " (Zeitlimit)");
 		}
 	}
+	// own renderer pacing ends when its pictures stop (menus before the bridge picture, renderer off)
+	if (g_ps2xExtPacing.load(std::memory_order_relaxed) && ps2xosd::jetztMs() - ps2xext::lastMs.load() > 250)
+		g_ps2xExtPacing.store(false, std::memory_order_relaxed);
 	GSDumpReplayer::LivePush(3, 0, regs0x2000, 0x2000);
 	GSDumpReplayer::LivePush(1, static_cast<u8>(field), nullptr, 0);
 }
@@ -6815,7 +7009,7 @@ PS2XGS_API int ps2xgs_pad(unsigned short* pressed, unsigned char* axes4)
 	if (ks & 1) a[1] = 0x00; if (ks & 2) a[1] = 0xFF; if (ks & 4) a[0] = 0x00; if (ks & 8) a[0] = 0xFF;
 	if (ks & 16) a[3] = 0x00; if (ks & 32) a[3] = 0xFF; if (ks & 64) a[2] = 0x00; if (ks & 128) a[2] = 0xFF;
 	ps2xosd::btns.store(b);
-	if (ps2xmenu::onlinePlus() && ps2xfeed::imMatch()) b &= ~static_cast<u32>(ps2xin::SELECT);   // Online+: Select = own scoreboard, not the game's
+	if (ps2xfeed::tab.load()) b |= static_cast<u32>(ps2xin::SELECT);   // Tab = Select: the game's own score screen (overlay scoreboard retired 10 Dec)
 	if (pressed) *pressed = static_cast<unsigned short>(b);
 	if (axes4) std::memcpy(axes4, a, 4); ps2xosd::axes.store(static_cast<u32>(a[0]) | (static_cast<u32>(a[1]) << 8) | (static_cast<u32>(a[2]) << 16) | (static_cast<u32>(a[3]) << 24));
 	ps2xosd::keyBtns.store(ps2xin::keyBtns.load());
@@ -7339,6 +7533,7 @@ PS2XGS_API int ps2xgs_option(int id, int fallback)
 		return (vs && hz > 1.0f && hz < 1000.0f) ? static_cast<int>(hz * 1000.0f + 0.5f) : 0;
 	}
 	if (id == 10) return ps2xosd::zoomAktiv.load() ? 1 : 0;
+	if (id == 70) { std::lock_guard<std::mutex> lk(ps2xmenu::m); return ps2xmenu::cfg.filter; }   // own renderer: texture filter of the menu
 	if (id == 19) { static const bool lg = std::getenv("TS2_IMPACT_LOG") != nullptr; if (lg) std::fprintf(stderr, "[Online+] damage %d\n", fallback); ps2xosd::schadenStaerke.store(std::clamp(fallback, 1, 100)); ps2xosd::schadenMs.store(ps2xosd::jetztMs()); return fallback; } // player took damage
 	if (id == 20) { if (ps2xosd::todN.exchange(fallback) != fallback) { std::lock_guard<std::mutex> lk(ps2xosd::am); ps2xosd::serie = 0; ps2xosd::kette = 0; } return fallback; } // player died
 	if (id == 28)   // Online+ in-game server browser: refresh the list (0 = ready, 1 = still searching)

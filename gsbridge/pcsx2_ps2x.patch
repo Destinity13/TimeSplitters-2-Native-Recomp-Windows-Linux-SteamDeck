@@ -8876,10 +8876,70 @@ index e8b9f37..d608c1d 100644
  
  					// all data available? usually is
 diff --git a/pcsx2/GS/Renderers/Common/GSRenderer.cpp b/pcsx2/GS/Renderers/Common/GSRenderer.cpp
-index 1d77040..39d0d63 100644
+index 1d77040..3edcb5e 100644
 --- a/pcsx2/GS/Renderers/Common/GSRenderer.cpp
 +++ b/pcsx2/GS/Renderers/Common/GSRenderer.cpp
-@@ -268,6 +268,19 @@ GSVector2i GSRenderer::GetInternalResolution()
+@@ -79,6 +79,28 @@ void GSRenderer::UpdateRenderFixes()
+ {
+ }
+ 
++bool ps2xExtMerge(GSTexture* dst, int w, int h);   // Bridge.cpp: own renderer picture into the merged frame
++bool ps2xExtRecent();                               // Bridge.cpp: the own renderer sent a picture in the last 500 ms
++// ps2x: with the own renderer alone PCSX2 draws nothing, so there is no frame of its own to merge. The own picture
++// still gets a frame (640x448 times the upscale, which the bridge sets to the picture's own size) and every post effect.
++bool GSRenderer::ps2xOwnFrame()
++{
++	if (!ps2xExtRecent())
++		return false;
++	const GSVector2i fs(static_cast<int>(640.0f * GetUpscaleMultiplier()), static_cast<int>(448.0f * GetUpscaleMultiplier()));
++	GSTexture* none[3] = {nullptr, nullptr, nullptr};
++	GSVector4 sr[3] = {}, dr[3] = {};
++	g_gs_device->Merge(none, sr, dr, fs, m_regs->PMODE, m_regs->EXTBUF, 0);
++	m_real_size = fs;
++	if (!ps2xExtMerge(g_gs_device->GetCurrent(), fs.x, fs.y))
++		return false;
++	if (GSConfig.ShadeBoost)
++		g_gs_device->ShadeBoost();
++	if (GSConfig.FXAA)
++		g_gs_device->FXAA();
++	return true;
++}
++
+ bool GSRenderer::Merge(int field)
+ {
+ 	GSVector2i fs(0, 0);
+@@ -89,6 +111,10 @@ bool GSRenderer::Merge(int field)
+ 
+ 	if (!PCRTCDisplays.PCRTCDisplays[0].enabled && !PCRTCDisplays.PCRTCDisplays[1].enabled)
+ 	{
++		// ps2x: with the own renderer alone PCSX2 gets no drawing and no display setup. Its picture still gets the merged
++		// frame (640x448 times the upscale, which the bridge sets to the picture's own size) and every post effect.
++		if (ps2xOwnFrame())
++			return true;
+ 		m_real_size = GSVector2i(0, 0);
+ 		return false;
+ 	}
+@@ -136,6 +162,8 @@ bool GSRenderer::Merge(int field)
+ 
+ 	if (!tex[0] && !tex[1])
+ 	{
++		if (ps2xOwnFrame())   // ps2x: PCSX2 drew nothing (own renderer alone): the frame is the own picture
++			return true;
+ 		m_real_size = GSVector2i(0, 0);
+ 
+ 		// Clear out the MAD buffer as some remnants of the previously shown frame came be left over, causing a flash for one frame.
+@@ -245,6 +273,10 @@ bool GSRenderer::Merge(int field)
+ 		g_gs_device->Interlace(fs, field ^ field2, mode, offset);
+ 	}
+ 
++	// ps2x (10 Dec): the own renderer's picture replaces the merged frame here, so every post effect below and at
++	// present (shade boost, FXAA, CAS, TV shaders, bilinear present) applies to it (Bridge.cpp)
++	ps2xExtMerge(g_gs_device->GetCurrent(), fs.x, fs.y);
++
+ 	if (GSConfig.ShadeBoost)
+ 		g_gs_device->ShadeBoost();
+ 
+@@ -268,6 +300,19 @@ GSVector2i GSRenderer::GetInternalResolution()
  	return m_real_size;
  }
  
@@ -8899,6 +8959,64 @@ index 1d77040..39d0d63 100644
  float GSRenderer::GetModXYOffset()
  {
  	if (GSConfig.UserHacks_HalfPixelOffset == GSHalfPixelOffset::Normal)
+@@ -636,7 +681,8 @@ void GSRenderer::VSync(u32 field, bool registers_written, bool idle_frame)
+ 	m_last_transfer_n = s_transfer_n;
+ 
+ 	// Skip presentation when running uncapped while vsync is on.
+-	if (skip_frame || g_gs_device->ShouldSkipPresentingFrame())
++	// ps2x: the own renderer paces the window itself (in-between frames, TS2_GS_HZ): no present at the emulated vsync
++	if (skip_frame || g_ps2xExtPacing.load(std::memory_order_relaxed) || g_gs_device->ShouldSkipPresentingFrame())
+ 	{
+ 		if (BeginPresentFrame(true))
+ 			EndPresentFrame();
+@@ -955,8 +1001,28 @@ void GSRenderer::StopGSDump()
+ 	m_dump_frames = 0;
+ }
+ 
++std::atomic<bool> g_ps2xExtPacing{false};
++
+ void GSRenderer::PresentCurrentFrame()
+ {
++	// ps2x: own renderer pictures between the emulated vsyncs (in-between frames): its newest picture with the same post
++	// effects as in Merge
++	if (g_ps2xExtPacing.load(std::memory_order_relaxed) && ps2xExtRecent())
++	{
++		// own renderer alone: PCSX2 never merged a frame (no display setup reaches it), so the frame is made here
++		if (m_real_size.x <= 0 || !g_gs_device->GetCurrent())
++		{
++			const GSVector2i fs(static_cast<int>(640.0f * GetUpscaleMultiplier()), static_cast<int>(448.0f * GetUpscaleMultiplier()));
++			GSTexture* none[3] = {nullptr, nullptr, nullptr}; GSVector4 sr[3] = {}, dr[3] = {};
++			g_gs_device->Merge(none, sr, dr, fs, m_regs->PMODE, m_regs->EXTBUF, 0);
++			m_real_size = fs;
++		}
++		if (ps2xExtMerge(g_gs_device->GetCurrent(), m_real_size.x, m_real_size.y))
++		{
++			if (GSConfig.ShadeBoost) g_gs_device->ShadeBoost();
++			if (GSConfig.FXAA) g_gs_device->FXAA();
++		}
++	}
+ 	if (BeginPresentFrame(false))
+ 	{
+ 		GSTexture* current = g_gs_device->GetCurrent();
+diff --git a/pcsx2/GS/Renderers/Common/GSRenderer.h b/pcsx2/GS/Renderers/Common/GSRenderer.h
+index 5f6f8d4..b4712aa 100644
+--- a/pcsx2/GS/Renderers/Common/GSRenderer.h
++++ b/pcsx2/GS/Renderers/Common/GSRenderer.h
+@@ -7,10 +7,14 @@
+ #include <memory>
+ #include <string>
+ 
++#include <atomic>
++extern std::atomic<bool> g_ps2xExtPacing;   // ps2x: the window is presented by the own renderer
++
+ class GSRenderer : public GSState
+ {
+ private:
+ 	bool Merge(int field);
++	bool ps2xOwnFrame();   // ps2x: the own renderer picture as the merged frame (PCSX2 drew nothing)
+ 	bool BeginPresentFrame(bool frame_skip);
+ 	void EndPresentFrame();
+ 
 diff --git a/pcsx2/GS/Renderers/HW/GSTextureCache.cpp b/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
 index 440e279..5366e65 100644
 --- a/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
@@ -9107,7 +9225,7 @@ index e3b8f7b..61d5679 100644
  	if (m_gpu_timing_enabled)
  		PopTimestampQuery();
 diff --git a/pcsx2/GSDumpReplayer.cpp b/pcsx2/GSDumpReplayer.cpp
-index 9c31bb8..74bafe5 100644
+index 9c31bb8..503a542 100644
 --- a/pcsx2/GSDumpReplayer.cpp
 +++ b/pcsx2/GSDumpReplayer.cpp
 @@ -1,7 +1,9 @@
@@ -9131,7 +9249,7 @@ index 9c31bb8..74bafe5 100644
  static void GSDumpReplayerCpuReserve();
  static void GSDumpReplayerCpuShutdown();
  static void GSDumpReplayerCpuReset();
-@@ -41,12 +46,133 @@ static std::unique_ptr<GSDumpFile> s_dump_file;
+@@ -41,12 +46,142 @@ static std::unique_ptr<GSDumpFile> s_dump_file;
  static u32 s_current_packet = 0;
  static u32 s_dump_frame_number = 0;
  static s32 s_dump_loop_count = 0;
@@ -9256,6 +9374,15 @@ index 9c31bb8..74bafe5 100644
 +	return s_live;
 +}
 +
++static std::atomic<bool> s_live_present_pending{false};
++void GSDumpReplayer::LivePresent()
++{
++	if (s_live_present_pending.exchange(true))
++		return; // one still waiting: the window shows the newest picture anyway
++	LivePush(5, 0, nullptr, 0);
++	LiveFlush();
++}
++
 +size_t GSDumpReplayer::LiveQueueSize()
 +{
 +	std::lock_guard<std::mutex> lk(s_live_mutex);
@@ -9265,7 +9392,7 @@ index 9c31bb8..74bafe5 100644
  R5900cpu GSDumpReplayerCpu = {
  	GSDumpReplayerCpuReserve,
  	GSDumpReplayerCpuShutdown,
-@@ -62,7 +188,7 @@ static InterpVU1 gsDumpVU1;
+@@ -62,7 +197,7 @@ static InterpVU1 gsDumpVU1;
  
  bool GSDumpReplayer::IsReplayingDump()
  {
@@ -9274,7 +9401,7 @@ index 9c31bb8..74bafe5 100644
  }
  
  bool GSDumpReplayer::IsRunner()
-@@ -88,6 +214,17 @@ int GSDumpReplayer::GetLoopCount()
+@@ -88,6 +223,17 @@ int GSDumpReplayer::GetLoopCount()
  bool GSDumpReplayer::Initialize(const char* filename, Error* error)
  {
  	Common::Timer timer;
@@ -9292,7 +9419,7 @@ index 9c31bb8..74bafe5 100644
  	Console.WriteLn("(GSDumpReplayer) Reading file '%s'...", filename);
  
  	Error dump_error;
-@@ -143,6 +280,7 @@ bool GSDumpReplayer::ChangeDump(const char* filename)
+@@ -143,6 +289,7 @@ bool GSDumpReplayer::ChangeDump(const char* filename)
  
  void GSDumpReplayer::Shutdown()
  {
@@ -9300,7 +9427,7 @@ index 9c31bb8..74bafe5 100644
  	Console.WriteLn("(GSDumpReplayer) Shutting down.");
  
  	Cpu = nullptr;
-@@ -154,6 +292,12 @@ void GSDumpReplayer::Shutdown()
+@@ -154,6 +301,12 @@ void GSDumpReplayer::Shutdown()
  
  std::string GSDumpReplayer::GetDumpSerial()
  {
@@ -9313,7 +9440,7 @@ index 9c31bb8..74bafe5 100644
  	std::string ret;
  
  	if (!s_dump_file->GetSerial().empty())
-@@ -175,6 +319,11 @@ std::string GSDumpReplayer::GetDumpSerial()
+@@ -175,6 +328,11 @@ std::string GSDumpReplayer::GetDumpSerial()
  
  u32 GSDumpReplayer::GetDumpCRC()
  {
@@ -9325,7 +9452,7 @@ index 9c31bb8..74bafe5 100644
  	return s_dump_file->GetCRC();
  }
  
-@@ -200,6 +349,12 @@ void GSDumpReplayerCpuReset()
+@@ -200,6 +358,12 @@ void GSDumpReplayerCpuReset()
  
  static void GSDumpReplayerLoadInitialState()
  {
@@ -9338,7 +9465,7 @@ index 9c31bb8..74bafe5 100644
  	// reset GS registers to initial dump values
  	std::memcpy(PS2MEM_GS, s_dump_file->GetRegsData().data(),
  		std::min(Ps2MemSize::GSregs, static_cast<u32>(s_dump_file->GetRegsData().size())));
-@@ -218,6 +373,20 @@ static void GSDumpReplayerSendPacketToMTGS(GIF_PATH path, const u8* data, size_t
+@@ -218,6 +382,20 @@ static void GSDumpReplayerSendPacketToMTGS(GIF_PATH path, const u8* data, size_t
  	pxAssert((length % 16) == 0 && length < UINT32_MAX);
  
  	const u32 truncated_length = static_cast<u32>(length);
@@ -9359,7 +9486,7 @@ index 9c31bb8..74bafe5 100644
  
  	Gif_Path& gifPath = gifUnit.gifPath[path];
  	gifPath.CopyGSPacketData(const_cast<u8*>(data), truncated_length);
-@@ -264,6 +433,99 @@ void GSDumpReplayerCpuStep()
+@@ -264,6 +442,103 @@ void GSDumpReplayerCpuStep()
  		s_needs_state_loaded = false;
  	}
  
@@ -9450,6 +9577,10 @@ index 9c31bb8..74bafe5 100644
 +					delete rp;
 +				break;
 +			}
++			case 5: // ps2x: present the window again (own renderer's in-between frames)
++				s_live_present_pending.store(false);
++				MTGS::RunOnGSThread([]() { GSPresentCurrentFrame(); });
++				break;
 +			default:
 +				break;
 +		}
@@ -9459,7 +9590,7 @@ index 9c31bb8..74bafe5 100644
  	const GSDumpFile::GSData& packet = s_dump_file->GetPackets()[s_current_packet];
  	s_current_packet = (s_current_packet + 1) % static_cast<u32>(s_dump_file->GetPackets().size());
  	if (s_current_packet == 0)
-@@ -371,6 +633,8 @@ void GSDumpReplayerCpuClear(u32 addr, u32 size)
+@@ -371,6 +646,8 @@ void GSDumpReplayerCpuClear(u32 addr, u32 size)
  
  void GSDumpReplayer::RenderUI()
  {
@@ -9469,7 +9600,7 @@ index 9c31bb8..74bafe5 100644
  	const float shadow_offset = std::ceil(1.0f * scale);
  	const float margin = std::ceil(GSConfig.OsdMargin * scale);
 diff --git a/pcsx2/GSDumpReplayer.h b/pcsx2/GSDumpReplayer.h
-index a60e431..3b7efb4 100644
+index a60e431..c094a23 100644
 --- a/pcsx2/GSDumpReplayer.h
 +++ b/pcsx2/GSDumpReplayer.h
 @@ -2,6 +2,7 @@
@@ -9480,7 +9611,7 @@ index a60e431..3b7efb4 100644
  
  #include "common/Error.h"
  
-@@ -12,6 +13,24 @@ namespace GSDumpReplayer
+@@ -12,6 +13,25 @@ namespace GSDumpReplayer
  {
  	bool IsReplayingDump();
  
@@ -9500,6 +9631,7 @@ index a60e431..3b7efb4 100644
 +	LiveReadFifoReq* LiveReadFifoAsync(u8* mem, u32 qwc);
 +	void LiveReadFifoWait(LiveReadFifoReq* req);
 +	size_t LiveQueueSize();
++	void LivePresent(); // ps2x: present the window once more (own renderer, in-between frames)
 +	bool IsLiveMode();
 +
  	/// If set, playback will repeat once it reaches the last frame.
