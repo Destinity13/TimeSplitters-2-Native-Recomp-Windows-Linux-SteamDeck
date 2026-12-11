@@ -30,6 +30,14 @@
 #include "common/Console.h"
 #include "common/CrashHandler.h"
 #include "common/FileSystem.h"
+#include "common/Image.h"
+#if defined(ENABLE_VULKAN) && !defined(_WIN32) && !defined(__APPLE__)
+#define PS2X_NULLKOPIE 1
+// GSDeviceVK.cpp (patch): the Vulkan side of the zero copy path, kept there so the bridge needs no Vulkan/X11 headers
+int ps2xVkSharedAlloc(unsigned long long bytes, int* fds, unsigned long long* sizes, unsigned char* uuid16);
+class GSTexture;
+bool ps2xVkSharedToTexture(GSTexture* tex, int slot, int width, int height);
+#endif
 #include "common/MemorySettingsInterface.h"
 #include "common/Path.h"
 #include "common/ProgressCallback.h"
@@ -1493,6 +1501,36 @@ static bool ps2xAufSteamDeck()
 void ps2xSpielRect(float* out4);   // GSRenderer.cpp
 // Own TS2 renderer (10 Dec): the game hands in its own finished picture (ps2xgs_external_frame); it is drawn over
 // PCSX2's picture in the same rectangle, under every overlay. Texture work only on the GS thread (draw()).
+// ---- 11 Dec 2026, zero copy (Linux, PCSX2 on Vulkan): the own renderer writes its finished picture straight into GPU
+// memory this device shares with it (VK_KHR_external_memory_fd, OpenGL imports it with GL_EXT_memory_object_fd).
+// No read-back to the CPU, no copy, no upload: the picture goes buffer -> texture on the GPU. Three slots, so the
+// renderer never writes the one being shown. PS2XGS_NULLKOPIE=0 = the old copy path.
+namespace ps2xnull
+{
+#ifdef PS2X_NULLKOPIE
+	std::atomic<int> bereit{-1};   // slot with a new picture (-1 = none)
+	std::atomic<int> w{0}, h{0};
+	std::atomic<long long> letzteMs{0};   // last picture through the shared slots
+	bool an()
+	{
+		static const bool e = [] { const char* v = std::getenv("PS2XGS_NULLKOPIE"); return !(v && *v == '0'); }();
+		return e && g_gs_device && g_gs_device->GetRenderAPI() == RenderAPI::Vulkan;
+	}
+	int anlegen(unsigned long long bytes, int* fds, unsigned long long* groessen, unsigned char* uuid)
+	{
+		if (!an()) return 0;
+		bereit.store(-1);
+		const int n = ps2xVkSharedAlloc(bytes, fds, groessen, uuid);
+		if (n > 0) Console.WriteLn(fmt::format("[ps2xnull] {} shared picture slots of {} bytes (zero copy on)", n, bytes));
+		else Console.Warning("[ps2xnull] shared slots not possible here, copy path stays");
+		return n;
+	}
+#else
+	bool an() { return false; }
+	int anlegen(unsigned long long, int*, unsigned long long*, unsigned char*) { return 0; }
+#endif
+}
+
 namespace ps2xext
 {
 	std::mutex mx;
@@ -1504,6 +1542,26 @@ namespace ps2xext
 	// GS thread: upload a new picture into the texture (under mx)
 	bool upload()
 	{
+#ifdef PS2X_NULLKOPIE
+		{   // zero copy: a picture the own renderer left in a shared slot goes buffer -> texture on the GPU
+			const int k = ps2xnull::bereit.exchange(-1);
+			if (k >= 0 && k < 3 && ps2xnull::an())
+			{
+				const int sw = ps2xnull::w.load(), sh = ps2xnull::h.load();
+				if (!tex || tex->GetWidth() != sw || tex->GetHeight() != sh)
+				{
+					if (tex) g_gs_device->Recycle(tex);
+					tex = g_gs_device->CreateTexture(sw, sh, 1, GSTexture::Format::Color);
+				}
+				if (tex && ps2xVkSharedToTexture(tex, k, sw, sh))
+				{
+					static int n = 0; if (n++ < 2) Console.WriteLn(fmt::format("[ps2xnull] picture {}x{} from shared slot {} (no CPU copy)", sw, sh, k));
+					neu = false;
+					return true;
+				}
+			}
+		}
+#endif
 		if (neu && w > 0 && h > 0)
 		{
 			if (!tex || tex->GetWidth() != w || tex->GetHeight() != h)
@@ -1791,7 +1849,7 @@ namespace ps2xmenu
 	{
 		if (sprache.load() != 1) return en;
 		static const std::unordered_map<std::string_view, const char*> de = {
-			{"Settings", "Einstellungen"}, {"Gamepad", "Gamepad"}, {"Turn speed", "Drehgeschwindigkeit"}, {"Modern aiming (right stick turns the view, crosshair fixed in the centre)", "Modernes Zielen (rechter Stick dreht die Sicht, Fadenkreuz fest in der Mitte)"}, {"Off = the original PS2 controls. On: L2 zooms, shots land on the crosshair.", "Aus = die Original-PS2-Steuerung. An: L2 zoomt, Schuesse treffen das Fadenkreuz."}, {"Unlock everything (levels, characters, cheats)", "Alles freischalten (Level, Charaktere, Cheats)"}, {"Only while this is on. Your own progress and save data stay untouched.", "Nur solange dies an ist. Eigener Fortschritt und Spielstand bleiben unveraendert."}, {"Extended Easy Mode (full levels on Easy)", "Erweiterter Leicht-Modus (volle Level auf Leicht)"}, {"Normal and Hard do not change.", "Normal und Schwer bleiben unveraendert."}, {"Earlier voice takes (found on the disc)", "Fruehere Sprachaufnahmen (auf der Disc gefunden)"}, {"MapMaker enemy spawns (0 = original 10)", "MapMaker-Gegnerspawns (0 = Original 10)"}, {"Louie Bignose uses the voice recorded for him first. Takes effect on the next match.", "Louie Bignose spricht mit seiner zuerst aufgenommenen Stimme. Wirkt ab dem naechsten Match."}, {"Saving works in the game as on the PS2.", "Gespeichert wird im Spiel wie auf der PS2."}, {"Saving works in the game as on the PS2 (profile, options and progress).", "Gespeichert wird im Spiel wie auf der PS2 (Profil, Optionen und Fortschritt)."}, {"Display", "Anzeige"}, {"Picture", "Bild"}, {"Audio", "Ton"}, {"Controls", "Steuerung"}, {"F1 only", "Nur F1"}, {"Extra menu key (besides F1)", "Zusaetzliche Menuetaste (neben F1)"}, {"Crystal Cut", "Crystal Cut"}, {"Presets", "Voreinstellungen"}, {"A preset changes only the settings it is about. Everything can be changed afterwards.", "Eine Voreinstellung aendert nur die Einstellungen, um die es ihr geht. Alles laesst sich danach weiter anpassen."}, {"Crystal Cut (everything on)", "Crystal Cut (alles an)"}, {"Original (PS2)", "Original (PS2)"}, {"Steam Deck 60 fps", "Steam Deck 60 fps"}, {"Low stimulus", "Reizarm"}, {"1440p performance", "1440p Leistung"}, {"Restored content", "Wiederhergestellte Inhalte"}, {"Content cut from the game, found on the disc and brought back. (restart) = takes effect after a restart.", "Aus dem Spiel geschnittene Inhalte, auf der Disc gefunden und zurueckgeholt. (Neustart) = wirkt nach einem Neustart."}, {"(restart)", "(Neustart)"}, {"All restored content", "Alle wiederhergestellten Inhalte"}, {"Game modes", "Spielmodi"}, {"Changes to the game modes and their rules.", "Aenderungen an den Spielmodi und ihren Regeln."}, {"All game mode changes", "Alle Spielmodus-Aenderungen"}, {"Game extensions", "Spielerweiterungen"}, {"Additions of this port that were never in the game: bigger MapMaker, co-op, comfort.", "Erweiterungen dieses Ports, die nie im Spiel waren: groesserer MapMaker, Koop, Komfort."}, {"All game extensions", "Alle Spielerweiterungen"}, {"More arcade maps", "Mehr Arcade-Karten"}, {"Chicago, Atom Smasher, NeoTokyo, Spacestation and Robot Factory join the arcade map list.", "Chicago, Atom Smasher, NeoTokyo, Spacestation und Robot Factory kommen in die Arcade-Kartenliste."}, {"Planet X in arcade", "Planet X im Arcade"}, {"Planet X can be played in Deathmatch modes.", "Planet X ist in den Deathmatch-Modi spielbar."}, {"Chicago spawn points", "Chicago-Spawnpunkte"}, {"Chicago uses the 19 spawn points of its story setup in arcade.", "Chicago nutzt im Arcade die 19 Spawnpunkte aus seinem Story-Aufbau."}, {"More characters", "Mehr Figuren"}, {"25 extra characters in the character select, John Vattic included.", "25 zusaetzliche Figuren in der Auswahl, John Vattic eingeschlossen."}, {"Restored names", "Wiederhergestellte Namen"}, {"Cut characters and items get their proper names.", "Gestrichene Figuren und Gegenstaende bekommen ihre richtigen Namen."}, {"More modes", "Mehr Modi"}, {"One on One, plus Dam and Wild West in Flame Tag and Virus.", "One on One, dazu Dam und Wild West in Flame Tag und Virus."}, {"Thief with teams", "Thief mit Teams"}, {"Thief can be played with or without teams.", "Thief geht mit oder ohne Teams."}, {"Virus until all are infected", "Virus bis alle infiziert sind"}, {"A Virus round only ends when every player is infected, not at the last survivor.", "Eine Virus-Runde endet erst, wenn alle infiziert sind, nicht schon beim letzten Überlebenden."}, {"Skating cheat", "Skating-Cheat"}, {"The cut Skating cheat can be unlocked again.", "Der gestrichene Skating-Cheat laesst sich wieder freischalten."}, {"Gothic tile set", "Gothic-Kachelsatz"}, {"The cut Gothic tile set in the MapMaker.", "Der gestrichene Gothic-Kachelsatz im MapMaker."}, {"Desert Eagle texture", "Desert-Eagle-Textur"}, {"Levels without the Desert Eagle texture get it delivered, no more white gun.", "Level ohne Desert-Eagle-Textur bekommen sie nachgeliefert, keine weisse Waffe mehr."}, {"Cut story enemies", "Gestrichene Story-Gegner"}, {"Lean Molly and Ample Sally in Wild West, Marco the Snitch and the Reaper Splitter in Notre Dame.", "Lean Molly und Ample Sally in Wild West, Marco the Snitch und der Reaper Splitter in Notre Dame."}, {"MapMaker Story co-op", "MapMaker-Story-Koop"}, {"MapMaker story maps are played by every connected controller (2 to 4 players). One controller = solo.", "MapMaker-Storykarten spielt jeder angeschlossene Controller mit (2 bis 4 Spieler). Ein Controller = solo."}, {"How many enemy spawn points a MapMaker map may hold.", "Wie viele Gegner-Spawnpunkte eine MapMaker-Karte haben darf."}, {"Profiles", "Profile"}, {"A profile keeps every setting (picture, controls, sound, restored content). Load it any time.", "Ein Profil merkt sich alle Einstellungen (Bild, Steuerung, Ton, wiederhergestellte Inhalte). Jederzeit ladbar."}, {"Profile name", "Profilname"}, {"Save as profile", "Als Profil speichern"}, {"Load", "Laden"}, {"Overwrite", "Ueberschreiben"}, {"Delete", "Loeschen"}, {"Saved: ", "Gespeichert: "}, {"Loaded: ", "Geladen: "}, {"Deleted: ", "Geloescht: "}, {"Could not save the profile.", "Profil konnte nicht gespeichert werden."}, {"Restored content, presets and profiles: Crystal Cut tab.", "Wiederhergestellte Inhalte, Voreinstellungen und Profile: Reiter Crystal Cut."},
+			{"Settings", "Einstellungen"}, {"Gamepad", "Gamepad"}, {"Turn speed", "Drehgeschwindigkeit"}, {"Modern aiming (right stick turns the view, crosshair fixed in the centre)", "Modernes Zielen (rechter Stick dreht die Sicht, Fadenkreuz fest in der Mitte)"}, {"Off = the original PS2 controls. On: L2 zooms, shots land on the crosshair.", "Aus = die Original-PS2-Steuerung. An: L2 zoomt, Schuesse treffen das Fadenkreuz."}, {"Unlock everything (levels, characters, cheats)", "Alles freischalten (Level, Charaktere, Cheats)"}, {"Only while this is on. Your own progress and save data stay untouched.", "Nur solange dies an ist. Eigener Fortschritt und Spielstand bleiben unveraendert."}, {"Extended Easy Mode (full levels on Easy)", "Erweiterter Leicht-Modus (volle Level auf Leicht)"}, {"Normal and Hard do not change.", "Normal und Schwer bleiben unveraendert."}, {"Earlier voice takes (found on the disc)", "Fruehere Sprachaufnahmen (auf der Disc gefunden)"}, {"MapMaker enemy spawns (0 = original 10)", "MapMaker-Gegnerspawns (0 = Original 10)"}, {"Louie Bignose uses the voice recorded for him first. Takes effect on the next match.", "Louie Bignose spricht mit seiner zuerst aufgenommenen Stimme. Wirkt ab dem naechsten Match."}, {"Saving works in the game as on the PS2.", "Gespeichert wird im Spiel wie auf der PS2."}, {"Saving works in the game as on the PS2 (profile, options and progress).", "Gespeichert wird im Spiel wie auf der PS2 (Profil, Optionen und Fortschritt)."}, {"Display", "Anzeige"}, {"Picture", "Bild"}, {"Audio", "Ton"}, {"Controls", "Steuerung"}, {"F1 only", "Nur F1"}, {"Extra menu key (besides F1)", "Zusaetzliche Menuetaste (neben F1)"}, {"Crystal Cut", "Crystal Cut"}, {"Presets", "Voreinstellungen"}, {"A preset changes only the settings it is about. Everything can be changed afterwards.", "Eine Voreinstellung aendert nur die Einstellungen, um die es ihr geht. Alles laesst sich danach weiter anpassen."}, {"Crystal Cut (everything on)", "Crystal Cut (alles an)"}, {"Original (PS2)", "Original (PS2)"}, {"Steam Deck 60 fps", "Steam Deck 60 fps"}, {"Low stimulus", "Reizarm"}, {"1440p performance", "1440p Leistung"}, {"Graphics", "Grafik"}, {"Sound", "Sound"}, {"PAUSE", "PAUSE"}, {"Picture size", "Bildgroesse"}, {"Remaster", "Remaster"}, {"Original", "Original"}, {"2x sharp, effects on", "2x scharf, Effekte an"}, {"1x plus FSR, Deck and laptop", "1x plus FSR, Deck und Laptop"}, {"like on the PS2", "wie auf der PS2"}, {"1x, no filters", "1x, keine Filter"}, {"Advanced: frame size, texture filtering", "Erweitert: Bildgroesse, Texturfilter"}, {"A select   B back   F1 close   F12 screenshot", "A waehlen   B zurueck   F1 schliessen   F12 Foto"}, {"Restored content", "Wiederhergestellte Inhalte"}, {"Content cut from the game, found on the disc and brought back. (restart) = takes effect after a restart.", "Aus dem Spiel geschnittene Inhalte, auf der Disc gefunden und zurueckgeholt. (Neustart) = wirkt nach einem Neustart."}, {"(restart)", "(Neustart)"}, {"All restored content", "Alle wiederhergestellten Inhalte"}, {"Game modes", "Spielmodi"}, {"Changes to the game modes and their rules.", "Aenderungen an den Spielmodi und ihren Regeln."}, {"All game mode changes", "Alle Spielmodus-Aenderungen"}, {"Game extensions", "Spielerweiterungen"}, {"Additions of this port that were never in the game: bigger MapMaker, co-op, comfort.", "Erweiterungen dieses Ports, die nie im Spiel waren: groesserer MapMaker, Koop, Komfort."}, {"All game extensions", "Alle Spielerweiterungen"}, {"More arcade maps", "Mehr Arcade-Karten"}, {"Chicago, Atom Smasher, NeoTokyo, Spacestation and Robot Factory join the arcade map list.", "Chicago, Atom Smasher, NeoTokyo, Spacestation und Robot Factory kommen in die Arcade-Kartenliste."}, {"Planet X in arcade", "Planet X im Arcade"}, {"Planet X can be played in Deathmatch modes.", "Planet X ist in den Deathmatch-Modi spielbar."}, {"Chicago spawn points", "Chicago-Spawnpunkte"}, {"Chicago uses the 19 spawn points of its story setup in arcade.", "Chicago nutzt im Arcade die 19 Spawnpunkte aus seinem Story-Aufbau."}, {"More characters", "Mehr Figuren"}, {"25 extra characters in the character select, John Vattic included.", "25 zusaetzliche Figuren in der Auswahl, John Vattic eingeschlossen."}, {"Restored names", "Wiederhergestellte Namen"}, {"Cut characters and items get their proper names.", "Gestrichene Figuren und Gegenstaende bekommen ihre richtigen Namen."}, {"More modes", "Mehr Modi"}, {"One on One, plus Dam and Wild West in Flame Tag and Virus.", "One on One, dazu Dam und Wild West in Flame Tag und Virus."}, {"Thief with teams", "Thief mit Teams"}, {"Thief can be played with or without teams.", "Thief geht mit oder ohne Teams."}, {"Virus until all are infected", "Virus bis alle infiziert sind"}, {"A Virus round only ends when every player is infected, not at the last survivor.", "Eine Virus-Runde endet erst, wenn alle infiziert sind, nicht schon beim letzten Überlebenden."}, {"Skating cheat", "Skating-Cheat"}, {"The cut Skating cheat can be unlocked again.", "Der gestrichene Skating-Cheat laesst sich wieder freischalten."}, {"Gothic tile set", "Gothic-Kachelsatz"}, {"The cut Gothic tile set in the MapMaker.", "Der gestrichene Gothic-Kachelsatz im MapMaker."}, {"Desert Eagle texture", "Desert-Eagle-Textur"}, {"Levels without the Desert Eagle texture get it delivered, no more white gun.", "Level ohne Desert-Eagle-Textur bekommen sie nachgeliefert, keine weisse Waffe mehr."}, {"Cut story enemies", "Gestrichene Story-Gegner"}, {"Lean Molly and Ample Sally in Wild West, Marco the Snitch and the Reaper Splitter in Notre Dame.", "Lean Molly und Ample Sally in Wild West, Marco the Snitch und der Reaper Splitter in Notre Dame."}, {"MapMaker Story co-op", "MapMaker-Story-Koop"}, {"MapMaker story maps are played by every connected controller (2 to 4 players). One controller = solo.", "MapMaker-Storykarten spielt jeder angeschlossene Controller mit (2 bis 4 Spieler). Ein Controller = solo."}, {"How many enemy spawn points a MapMaker map may hold.", "Wie viele Gegner-Spawnpunkte eine MapMaker-Karte haben darf."}, {"Profiles", "Profile"}, {"A profile keeps every setting (picture, controls, sound, restored content). Load it any time.", "Ein Profil merkt sich alle Einstellungen (Bild, Steuerung, Ton, wiederhergestellte Inhalte). Jederzeit ladbar."}, {"Profile name", "Profilname"}, {"Save as profile", "Als Profil speichern"}, {"Load", "Laden"}, {"Overwrite", "Ueberschreiben"}, {"Delete", "Loeschen"}, {"Saved: ", "Gespeichert: "}, {"Loaded: ", "Geladen: "}, {"Deleted: ", "Geloescht: "}, {"Could not save the profile.", "Profil konnte nicht gespeichert werden."}, {"Restored content, presets and profiles: Crystal Cut tab.", "Wiederhergestellte Inhalte, Voreinstellungen und Profile: Reiter Crystal Cut."},
 			{"Textures", "Texturen"}, {"Online", "Online"}, {"Save data", "Speicherstand"}, {"Language", "Sprache"},
 			{"Preset", "Voreinstellung"}, {"Remaster (sharp)", "Remaster (scharf)"}, {"Original look", "Original-Look"}, {"Performance", "Leistung"},
 			{"Internal resolution", "Interne Aufloesung"}, {"Aspect ratio", "Bildformat"}, {"Takes full effect after the next area change or restart.", "Wirkt ab dem naechsten Bereichswechsel bzw. Neustart voll."},
@@ -2671,9 +2729,118 @@ namespace ps2xmenu
 		return std::string(tr("Memory card: ")) + mc + tr("\nLast saved: ") + tbuf;
 	}
 
+	// ---- 11 Dec 2026 menu overhaul (user: drop-downs and tick boxes looked cheap): one row per setting, the name on
+	// the left, the control on the right; switches instead of tick boxes, a row of choice buttons instead of a
+	// drop-down whenever the choices fit, a plain bar for numbers. Same look as the launcher.
+	namespace mw
+	{
+		inline ImVec4 gelb() { return ImVec4(0.949f, 0.706f, 0.227f, 1.0f); }
+		inline ImVec4 feld() { return ImVec4(0.102f, 0.133f, 0.192f, 1.0f); }
+		inline ImVec4 feldH() { return ImVec4(0.149f, 0.196f, 0.278f, 1.0f); }
+		inline ImU32 linie() { return IM_COL32(31, 42, 59, 255); }
+		inline std::string sichtbar(const char* l) { std::string s(l); const size_t k = s.find("##"); return k == std::string::npos ? s : s.substr(0, k); }
+		// starts a row: the name on the left, returns the screen position of the row; the control goes right
+		struct Zeile
+		{
+			ImVec2 p; float w, h;
+			Zeile(const char* label, float hoehe = 0.0f)
+			{
+				p = ImGui::GetCursorScreenPos(); w = ImGui::GetContentRegionAvail().x; h = hoehe > 0.0f ? hoehe : ImGui::GetFrameHeight() * 1.45f;
+				const std::string t = sichtbar(label);
+				const float th = ImGui::GetTextLineHeight();
+				ImGui::GetWindowDrawList()->AddText(ImVec2(p.x, p.y + (h - th) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), t.c_str());
+			}
+			void rechts(float breite) { ImGui::SetCursorScreenPos(ImVec2(p.x + w - breite, p.y + (h - ImGui::GetFrameHeight()) * 0.5f)); }
+			void ende()
+			{
+				ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x, p.y + h), ImVec2(p.x + w, p.y + h), linie());
+				ImGui::SetCursorScreenPos(p); ImGui::Dummy(ImVec2(w, h + 1.0f));
+			}
+		};
+	}
+	// switch row (replaces the tick box); the whole row is one button, so the pad and the mouse both work on it
+	bool schalter(const char* label, bool* v)
+	{
+		ImGui::PushID(label);
+		mw::Zeile z(label);
+		ImGui::SetCursorScreenPos(z.p);
+		const bool klick = ImGui::InvisibleButton("##zeile", ImVec2(z.w, z.h));
+		const bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+		if (klick) *v = !*v;
+		ImDrawList* dl = ImGui::GetWindowDrawList();
+		if (hov) dl->AddRectFilled(ImVec2(z.p.x - 6.0f, z.p.y), ImVec2(z.p.x + z.w, z.p.y + z.h), IM_COL32(255, 255, 255, 10), 4.0f);
+		const float sh = ImGui::GetFrameHeight() * 0.8f, sw = sh * 1.9f;
+		const ImVec2 a(z.p.x + z.w - sw, z.p.y + (z.h - sh) * 0.5f);
+		dl->AddRectFilled(a, ImVec2(a.x + sw, a.y + sh), ImGui::GetColorU32(*v ? mw::gelb() : mw::feldH()), sh * 0.5f);
+		const float r = sh * 0.5f - 3.0f;
+		dl->AddCircleFilled(ImVec2(*v ? a.x + sw - sh * 0.5f : a.x + sh * 0.5f, a.y + sh * 0.5f), r, *v ? IM_COL32(11, 15, 23, 255) : IM_COL32(143, 155, 176, 255));
+		const std::string t = mw::sichtbar(label);
+		// the row draws its name itself; redraw it on top of the hover tint
+		dl->AddText(ImVec2(z.p.x, z.p.y + (z.h - ImGui::GetTextLineHeight()) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), t.c_str());
+		ImGui::SetCursorScreenPos(z.p); ImGui::Dummy(ImVec2(z.w, z.h + 1.0f));
+		dl->AddLine(ImVec2(z.p.x, z.p.y + z.h), ImVec2(z.p.x + z.w, z.p.y + z.h), mw::linie());
+		ImGui::PopID();
+		// tooltips (hilfe) look at the last item: keep it the row
+		return klick;
+	}
+	// choice row: buttons when they fit in about 60 % of the row, otherwise a drop-down on the right
 	bool combo(const char* label, int* v, const char* const* items, int n)
 	{
-		return ImGui::Combo(label, v, items, n);
+		ImGui::PushID(label);
+		mw::Zeile z(label);
+		const ImGuiStyle& st = ImGui::GetStyle();
+		float summe = 0.0f; for (int i = 0; i < n; ++i) summe += ImGui::CalcTextSize(items[i]).x + st.FramePadding.x * 2.0f + 4.0f;
+		bool geaendert = false;
+		if (summe <= z.w * 0.6f)
+		{
+			z.rechts(summe);
+			ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 0.0f));
+			for (int i = 0; i < n; ++i)
+			{
+				if (i) ImGui::SameLine();
+				const bool an = *v == i;
+				ImGui::PushStyleColor(ImGuiCol_Button, an ? mw::gelb() : mw::feld());
+				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, an ? ImVec4(1.0f, 0.82f, 0.48f, 1.0f) : mw::feldH());
+				ImGui::PushStyleColor(ImGuiCol_Text, an ? ImVec4(0.043f, 0.059f, 0.090f, 1.0f) : ImVec4(0.67f, 0.71f, 0.77f, 1.0f));
+				ImGui::PushID(i);
+				if (ImGui::Button(items[i]) && !an) { *v = i; geaendert = true; }
+				ImGui::PopID();
+				ImGui::PopStyleColor(3);
+			}
+			ImGui::PopStyleVar();
+		}
+		else
+		{
+			const float bw = std::min(z.w * 0.5f, ImGui::GetFontSize() * 22.0f);
+			z.rechts(bw); ImGui::SetNextItemWidth(bw);
+			geaendert = ImGui::Combo("##wahl", v, items, n);
+		}
+		z.ende();
+		ImGui::PopID();
+		return geaendert;
+	}
+	bool reglerF(const char* label, float* v, float lo, float hi, const char* fmt)
+	{
+		ImGui::PushID(label);
+		mw::Zeile z(label);
+		const float bw = std::min(z.w * 0.45f, ImGui::GetFontSize() * 20.0f);
+		z.rechts(bw); ImGui::SetNextItemWidth(bw);
+		const bool r = ImGui::SliderFloat("##wert", v, lo, hi, fmt);
+		z.ende();
+		ImGui::PopID();
+		return r;
+	}
+	// number row: the bar on the right
+	bool regler(const char* label, int* v, int lo, int hi, const char* fmt = "%d")
+	{
+		ImGui::PushID(label);
+		mw::Zeile z(label);
+		const float bw = std::min(z.w * 0.45f, ImGui::GetFontSize() * 20.0f);
+		z.rechts(bw); ImGui::SetNextItemWidth(bw);
+		const bool r = ImGui::SliderInt("##wert", v, lo, hi, fmt);
+		z.ende();
+		ImGui::PopID();
+		return r;
 	}
 
 // ---------- Online+ hub: ONLINE CO-OP lobby page ----------
@@ -2795,12 +2962,14 @@ namespace koop
 	static bool knopf(const char* t, float w, bool orange, bool an = true)
 	{
 		ImGui::BeginDisabled(!an);
-		ImGui::PushStyleColor(ImGuiCol_Button, orange ? ImVec4(0.85f, 0.45f, 0.10f, 1.0f) : ImVec4(0.14f, 0.30f, 0.58f, 1.0f));
-		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, orange ? ImVec4(1.0f, 0.58f, 0.18f, 1.0f) : ImVec4(0.22f, 0.46f, 0.78f, 1.0f));
-		ImGui::PushFont(ps2xschrift::kopf(), ImGui::GetFontSize() * 0.95f);
+		// 11 Dec 2026 menu overhaul: main action in the TS2 yellow with dark text, others in the calm field colour
+		ImGui::PushStyleColor(ImGuiCol_Button, orange ? ImVec4(0.949f, 0.706f, 0.227f, 1.0f) : ImVec4(0.102f, 0.133f, 0.192f, 1.0f));
+		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, orange ? ImVec4(1.0f, 0.82f, 0.48f, 1.0f) : ImVec4(0.149f, 0.196f, 0.278f, 1.0f));
+		ImGui::PushStyleColor(ImGuiCol_Text, orange ? ImVec4(0.043f, 0.059f, 0.090f, 1.0f) : ImVec4(0.91f, 0.925f, 0.953f, 1.0f));
+		ImGui::PushFont(ps2xschrift::fett(), ImGui::GetFontSize() * 1.35f);
 		w = std::max(w, ImGui::CalcTextSize(t).x + ImGui::GetFontSize() * 2.0f);   // never clip the label
-		const bool r = ImGui::Button(t, ImVec2(w, ImGui::GetFontSize() * 2.3f));
-		ImGui::PopFont(); ImGui::PopStyleColor(2); ImGui::EndDisabled();
+		const bool r = ImGui::Button(t, ImVec2(w, ImGui::GetFontSize() * 1.8f));
+		ImGui::PopFont(); ImGui::PopStyleColor(3); ImGui::EndDisabled();
 		return r;
 	}
 
@@ -2810,8 +2979,8 @@ namespace koop
 		int z, cd; bool host; std::string st; std::vector<Lobby> lb; std::vector<Mitglied> mg; std::vector<Zeile> ch;
 		{ std::lock_guard<std::mutex> lk(m); z = zustand; cd = countdown; host = ichHost; st = status; lb = lobbys; mg = mitglieder; ch = chat; }
 		const float fs = ImGui::GetFontSize(), breite = ImGui::GetContentRegionAvail().x;
-		ImGui::PushFont(ps2xschrift::kopf(), fs * 1.15f);
-		ImGui::TextColored(cyan, "%s", tr("STORY CO-OP ONLINE"));
+		ImGui::PushFont(ps2xschrift::fett(), fs * 1.5f);
+		ImGui::TextColored(gold, "%s", tr("STORY CO-OP ONLINE"));
 		ImGui::PopFont();
 		ImGui::TextDisabled("%s", tr("Play the whole story together over the internet. Player 1 is Cortez, player 2 is Hart."));
 		if (!st.empty()) ImGui::TextColored(gold, "%s", tr(st.c_str()));
@@ -3745,7 +3914,7 @@ static const int kBotSetsN = 9;
 		using namespace online;
 		bool geaendert = false;
 		if (nameEingabe[0] == 0 && !c.onlineName.empty()) std::snprintf(nameEingabe, sizeof nameEingabe, "%s", c.onlineName.c_str());
-		ImGui::TextColored(ImVec4(0.50f, 1.00f, 0.42f, 1.0f), "%s", tr("Play online"));
+		ImGui::PushFont(ps2xschrift::fett(), ImGui::GetFontSize() * 1.5f); ImGui::TextColored(ImVec4(0.949f, 0.706f, 0.227f, 1.0f), "%s", tr("Play online")); ImGui::PopFont();
 		ImGui::TextDisabled("%s", tr("Pick a server and connect. Then confirm \"TS2 Online\" in the game: Start Game hosts, Join Game lists the games on the server."));
 		ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12);
 		if (ImGui::InputText(tr("Player name"), nameEingabe, sizeof nameEingabe)) { c.onlineName = nameEingabe; geaendert = true; }
@@ -4409,10 +4578,26 @@ static const int kBotSetsN = 9;
 		const ImVec2 ds = io.DisplaySize;
 		// Hintergrund abdunkeln
 		ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), ds, IM_COL32(8, 8, 6, 150));
-		const float w = std::min(ds.x * 0.62f, 980.0f * ImGuiManager::GetGlobalScale());
-		const float h = std::min(ds.y * 0.80f, 820.0f * ImGuiManager::GetGlobalScale());
+		const float w = std::min(ds.x * 0.80f, 1240.0f * ImGuiManager::GetGlobalScale());
+		const float h = std::min(ds.y * 0.86f, 820.0f * ImGuiManager::GetGlobalScale());
 		ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 		ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
+		// 11 Dec 2026 (menu overhaul, user: "too crowded"): calm dark blue with the TS2 yellow, side bar instead of tabs
+		const ImVec4 mGelb(0.949f, 0.706f, 0.227f, 1.0f), mGrund(0.043f, 0.059f, 0.090f, 0.97f), mFeld(0.102f, 0.133f, 0.192f, 1.0f), mFeldH(0.149f, 0.196f, 0.278f, 1.0f);
+		const ImVec4 mText(0.91f, 0.925f, 0.953f, 1.0f), mGrau(0.56f, 0.61f, 0.69f, 1.0f), mLinie(0.122f, 0.165f, 0.231f, 1.0f);
+		const std::pair<ImGuiCol, ImVec4> kFarben[] = {{ImGuiCol_WindowBg, mGrund}, {ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0)}, {ImGuiCol_PopupBg, ImVec4(0.055f, 0.078f, 0.125f, 0.98f)},
+			{ImGuiCol_Border, mLinie}, {ImGuiCol_Separator, mLinie}, {ImGuiCol_Text, mText}, {ImGuiCol_TextDisabled, mGrau},
+			{ImGuiCol_FrameBg, mFeld}, {ImGuiCol_FrameBgHovered, mFeldH}, {ImGuiCol_FrameBgActive, mFeldH},
+			{ImGuiCol_Button, mFeld}, {ImGuiCol_ButtonHovered, mFeldH}, {ImGuiCol_ButtonActive, ImVec4(0.80f, 0.58f, 0.16f, 1.0f)},
+			{ImGuiCol_CheckMark, mGelb}, {ImGuiCol_SliderGrab, mGelb}, {ImGuiCol_SliderGrabActive, ImVec4(1.0f, 0.82f, 0.48f, 1.0f)},
+			{ImGuiCol_Header, mFeld}, {ImGuiCol_HeaderHovered, mFeldH}, {ImGuiCol_HeaderActive, mFeldH}, {ImGuiCol_NavCursor, mGelb},
+			{ImGuiCol_TableRowBgAlt, ImVec4(1, 1, 1, 0.03f)}, {ImGuiCol_TableHeaderBg, mFeld}, {ImGuiCol_TableBorderStrong, mLinie}, {ImGuiCol_TableBorderLight, mLinie}, {ImGuiCol_PlotHistogram, mGelb}, {ImGuiCol_ScrollbarGrab, mFeldH}};
+		for (const auto& f : kFarben) ImGui::PushStyleColor(f.first, f.second);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+		ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+		ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetFontSize() * 0.7f, ImGui::GetFontSize() * 0.55f));
+		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetFontSize() * 0.6f, ImGui::GetFontSize() * 0.32f));
 		ImGui::Begin("##ps2xmenu", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse);
 		// Ultrawide and other short screens: the window is capped at 80 % of the height, but the content is laid out for
 		// the full UI scale, so the lower rows were cut off. Shrink the text so everything fits the capped window.
@@ -4428,6 +4613,7 @@ static const int kBotSetsN = 9;
 
 		if (s_hubModus)
 		{
+			ImGui::SetCursorPos(ImVec2(ImGui::GetFontSize() * 1.2f, ImGui::GetFontSize() * 1.0f)); ImGui::BeginChild("##hubrand", ImVec2(-ImGui::GetFontSize() * 1.2f, -ImGui::GetFontSize() * 0.8f), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
 			// ---- Online+ hub (opened from the game's main menu item "Online+") ----
 			const ImVec4 gold(1.00f, 0.80f, 0.32f, 1.0f), cyan(0.42f, 0.86f, 1.00f, 1.0f);
 			ImGui::PushFont(ps2xschrift::text(), ImGui::GetFontSize() * 1.2f);
@@ -4554,53 +4740,104 @@ static const int kBotSetsN = 9;
 			if (ImGui::Button(tr("  Back to main menu  "))) closeReq = true;
 			ImGui::PopStyleColor(2);
 			ImGui::PopFont();
+			ImGui::EndChild();
 		}
 		else
 		{
-		// Header: game title (cyan), language on the right; below it a green line with the keys
+		const auto head = [](const char* t) { ImGui::Spacing(); ImGui::PushFont(ps2xschrift::fett(), ImGui::GetFontSize() * 1.4f); ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.949f, 0.706f, 0.227f, 1.0f)); ImGui::SeparatorText(t); ImGui::PopStyleColor(); ImGui::PopFont(); };
+		const auto hilfe = [](const char* t) { if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", t); };
+		const bool istTs2 = std::strcmp(cfgName(), "ts2-recomp") == 0;
+		// pages of the side bar (0 graphics, 1 picture, 2 controls, 3 sound, 4 Crystal Cut, 5 textures, 6 Online+, 7 online, 8 co-op, 9 save data)
+		static int s_seite = [] { const char* e = std::getenv("PS2XGS_MENU_SEITE"); return e ? std::atoi(e) : 0; }();   // test runs: open on page n
+		struct MSeite { int id; const char* name; bool da; };
+		const MSeite kSeiten[] = {{0, tr("Graphics"), true}, {1, tr("Picture"), true}, {2, tr("Controls"), true}, {3, tr("Sound"), true},
+			{4, "Crystal Cut", istTs2}, {5, tr("Textures"), true}, {6, "Online+", onlinePlus()}, {7, tr("Online"), online::aktiv()},
+			{8, tr("Online Co-op"), online::aktiv() && istTs2}, {9, tr("Save data"), true}};
+		{ bool ok = false; for (const auto& e : kSeiten) if (e.id == s_seite && e.da) ok = true; if (!ok) s_seite = 0; }
+		const float fussH = ImGui::GetFontSize() * 3.0f;
+		const float leisteW = std::max(ImGui::GetFontSize() * 11.0f, ImGui::GetWindowWidth() * 0.21f);
+		const ImVec2 wp = ImGui::GetWindowPos();
+		ImGui::GetWindowDrawList()->AddRectFilled(wp, ImVec2(wp.x + leisteW, wp.y + ImGui::GetWindowHeight()), IM_COL32(14, 20, 32, 255), 6.0f, ImDrawFlags_RoundCornersLeft);
+		ImGui::GetWindowDrawList()->AddLine(ImVec2(wp.x + leisteW, wp.y), ImVec2(wp.x + leisteW, wp.y + ImGui::GetWindowHeight()), IM_COL32(31, 42, 59, 255));
+		ImGui::SetCursorPos(ImVec2(0, ImGui::GetFontSize() * 1.4f));
+		ImGui::BeginChild("##leiste", ImVec2(leisteW, -fussH), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
 		{
-			const ImVec4 cyan(0.42f, 0.86f, 1.00f, 1.0f), green(0.50f, 1.00f, 0.42f, 1.0f);
-			ImGui::PushFont(nullptr, ImGui::GetFontSize() * 1.7f);
-			ImGui::TextColored(cyan, "%s", spielTitel());
+			if (menuFit < 0.999f) menuFontScale(menuFit);
+			ImGui::SetCursorPosX(ImGui::GetFontSize() * 1.4f);
+			ImGui::PushFont(ps2xschrift::fett(), ImGui::GetFontSize() * 2.6f);
+			ImGui::TextColored(mGelb, "%s", tr("PAUSE"));
 			ImGui::PopFont();
-			ImGui::SameLine(0, ImGui::GetFontSize() * 1.2f);
-			ImGui::TextColored(green, "%s", tr("Settings"));
-			const char* kLang[] = {"Auto", "English", "Deutsch"};
-			const float lw = ImGui::GetFontSize() * 7.5f;
-			ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - lw);
-			ImGui::SetNextItemWidth(lw);
-			int li = c.lang + 1;
-			if (ImGui::Combo("##lang", &li, kLang, 3)) c.lang = li - 1;
-			ImGui::TextDisabled("%s", tr("F1 / Guide: menu   F7: free camera   F8: record video   F9: FPS   F10: turbo   F11 or Alt+Enter: fullscreen   F12: screenshot"));
-			ImGui::Spacing();
-		}
-
-		const auto head = [](const char* t) { ImGui::SeparatorText(t); };
-		// The content scrolls in its own area, the footer always stays visible
-		const float fussH = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 2;
-		ImGui::BeginChild("##inhalt", ImVec2(0, -fussH), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground); if (menuFit < 0.999f) menuFontScale(menuFit);
-		if (ImGui::BeginTabBar("##tabs", ImGuiTabBarFlags_FittingPolicyScroll))
-		{
-			if (ImGui::BeginTabItem(tr("Display")))
+			ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.6f));
+			ImGui::PushFont(ps2xschrift::fett(), ImGui::GetFontSize() * 1.85f);
+			ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
+			ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
+			ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+			ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetFontSize() * 1.0f, ImGui::GetFontSize() * 0.3f));
+			for (const auto& e : kSeiten)
 			{
-				ImGui::TextDisabled("%s:", tr("Preset"));
-				ImGui::SameLine();
-				if (ImGui::Button(tr("Remaster (sharp)")))
-				{ c.upscale = 9; c.autoMax = 0; c.aniso = 16; c.filter = 2; c.cas = 1; c.casSharp = 25; c.fxaa = false; c.tv = 0; c.shadeboost = false; c.dither = 0; c.camBlur = 0; c.nachzieh = 0; c.scope = 0; c.aspect = 4; }
-				ImGui::SameLine();
-				if (ImGui::Button(tr("Original look")))
-				{ c.upscale = 1; c.aniso = 0; c.filter = 2; c.cas = 0; c.fxaa = false; c.tv = 5; c.shadeboost = false; c.aspect = 2; c.dither = 2; c.camBlur = 1; c.nachzieh = 1; c.scope = 0; c.padModern = 0; c.padSens = 100; c.unlockAll = 0; }
-				ImGui::SameLine();
-				if (ImGui::Button(tr("Performance")))
-				{ c.upscale = 2; c.aniso = 4; c.filter = 2; c.cas = 1; c.casSharp = 40; c.fxaa = false; c.tv = 0; }
-				ImGui::SameLine();
-				if (ImGui::Button(tr("Weak PC")))   // 1.4.3: older PCs, onboard graphics: original resolution, no extra filters
-				{ c.upscale = 1; c.autoMax = 0; c.aniso = 0; c.filter = 2; c.cas = 0; c.fxaa = false; c.tv = 0; c.shadeboost = false; c.dither = 0; }
-				if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Original resolution without extra filters: for older PCs, laptops and onboard graphics."));
-				head(tr("Resolution & filtering"));
-				static const char* kRes[] = {"1x  original (512x448)", "2x  (~720p)", "3x  (~1080p)", "4x  (~1440p)", "5x", "6x  (~4K)", "7x", "8x  (~5K)", "Auto (best for this screen, smooth edges)"};
-				int r = c.upscale - 1;
-				if (combo(tr("Internal resolution"), &r, kRes, 9)) { c.upscale = r + 1; c.autoMax = 0; }   // a new choice forgets what auto learned
+				if (!e.da) continue;
+				const bool akt = s_seite == e.id;
+				ImGui::PushStyleColor(ImGuiCol_Button, akt ? mGelb : ImVec4(0, 0, 0, 0));
+				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, akt ? mGelb : mFeld);
+				ImGui::PushStyleColor(ImGuiCol_ButtonActive, mGelb);
+				ImGui::PushStyleColor(ImGuiCol_Text, akt ? ImVec4(0.043f, 0.059f, 0.090f, 1.0f) : ImVec4(0.67f, 0.71f, 0.77f, 1.0f));
+				std::string lbl = e.name; for (auto& ch : lbl) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+				if (ImGui::Button((lbl + "##s" + std::to_string(e.id)).c_str(), ImVec2(-1, ImGui::GetFontSize() * 1.6f))) s_seite = e.id;
+				ImGui::PopStyleColor(4);
+			}
+			ImGui::PopStyleVar(4);
+			ImGui::PopFont();
+		}
+		ImGui::EndChild();
+		// content: page title, then the page (scrolls); the footer stays
+		ImGui::SetCursorPos(ImVec2(leisteW + ImGui::GetFontSize() * 2.0f, ImGui::GetFontSize() * 1.4f));
+		ImGui::BeginChild("##inhalt", ImVec2(-ImGui::GetFontSize() * 1.6f, -fussH), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground); if (menuFit < 0.999f) menuFontScale(menuFit);
+		{
+			const char* titel = ""; for (const auto& e : kSeiten) if (e.id == s_seite) titel = e.name;
+			std::string t = titel; for (auto& ch : t) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+			ImGui::PushFont(ps2xschrift::fett(), ImGui::GetFontSize() * 3.0f);
+			ImGui::TextUnformatted(t.c_str());
+			ImGui::PopFont();
+			ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.2f));
+		}
+		ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.42f);
+		ImGui::PushFont(ps2xschrift::text(), ImGui::GetFontSize() * 1.6f);   // TS2-like type for the settings themselves
+		{
+			if (s_seite == 0)
+			{
+				{
+					// four preset cards (title + one line); the active one is framed in yellow
+					struct Karte { const char* t; const char* u; int id; };
+					const Karte kK[] = {{tr("Remaster"), tr("2x sharp, effects on"), 0}, {tr("1440p performance"), tr("1x plus FSR, Deck and laptop"), 1}, {tr("Original"), tr("like on the PS2"), 2}, {tr("Weak PC"), tr("1x, no filters"), 3}};
+					const auto aktiv = [&](int id) { switch (id) { case 0: return c.scale == 2 && c.fsr == 0 && c.cas == 1 && c.tv == 0; case 1: return c.scale == 1 && c.fsr == 3 && c.cas == 0; case 2: return c.scale == 1 && c.fsr == 0 && c.tv == 5; default: return c.scale == 1 && c.fsr == 0 && c.cas == 0 && c.tv == 0; } };
+					const float sp = ImGui::GetStyle().ItemSpacing.x, kw = (ImGui::GetContentRegionAvail().x - sp * 3) / 4.0f, kh = ImGui::GetFontSize() * 4.0f;
+					for (const auto& k : kK)
+					{
+						if (k.id) ImGui::SameLine();
+						const ImVec2 p0 = ImGui::GetCursorScreenPos();
+						ImGui::PushID(k.id);
+						const bool klick = ImGui::InvisibleButton("##karte", ImVec2(kw, kh));
+						const bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused(), an = aktiv(k.id);
+						ImDrawList* dl = ImGui::GetWindowDrawList();
+						dl->AddRectFilled(p0, ImVec2(p0.x + kw, p0.y + kh), ImGui::GetColorU32(hov ? mFeldH : mFeld), 6.0f);
+						dl->AddRect(p0, ImVec2(p0.x + kw, p0.y + kh), ImGui::GetColorU32(an ? mGelb : mLinie), 6.0f, 2.0f);
+						ImGui::PushFont(ps2xschrift::fett(), ImGui::GetFontSize() * 1.75f);
+						std::string tt = k.t; for (auto& ch : tt) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+						dl->AddText(ImVec2(p0.x + ImGui::GetFontSize() * 0.6f, p0.y + ImGui::GetFontSize() * 0.35f), ImGui::GetColorU32(mText), tt.c_str());
+						ImGui::PopFont();
+						dl->AddText(ImVec2(p0.x + ImGui::GetFontSize() * 0.75f, p0.y + kh - ImGui::GetFontSize() * 1.6f), ImGui::GetColorU32(mGrau), k.u);
+						ImGui::PopID();
+						if (!klick) continue;
+						switch (k.id)
+						{
+						case 0: c.scale = 2; c.fsr = 0; c.upscale = 9; c.autoMax = 0; c.aniso = 16; c.filter = 2; c.cas = 1; c.casSharp = 25; c.fxaa = false; c.tv = 0; c.shadeboost = false; c.dither = 0; c.camBlur = 0; c.nachzieh = 0; c.scope = 0; c.aspect = 4; break;
+						case 1: c.scale = 1; c.fsr = 3; c.cas = 0; c.fxaa = false; c.tv = 0; c.shadeboost = false; c.aniso = 4; c.filter = 2; break;
+						case 2: c.scale = 1; c.fsr = 0; c.upscale = 1; c.aniso = 0; c.filter = 2; c.cas = 0; c.fxaa = false; c.tv = 5; c.shadeboost = false; c.aspect = 2; c.dither = 2; c.camBlur = 1; c.nachzieh = 1; c.scope = 0; c.padModern = 0; c.padSens = 100; c.unlockAll = 0; break;
+						default: c.scale = 1; c.fsr = 0; c.upscale = 1; c.autoMax = 0; c.aniso = 0; c.filter = 2; c.cas = 0; c.fxaa = false; c.tv = 0; c.shadeboost = false; c.dither = 0; break;
+						}
+					}
+				}
+				head(tr("Picture size"));
 				static const char* kAspEn[] = {"16:9 widescreen (more view)", "As set in the game's options", "4:3 original", "Fill window (stretched)", "Fit any screen (16:9, 16:10, 21:9, 32:9)"};
 				static const char* kAspDe[] = {"16:9 Breitbild (mehr Sichtfeld)", "Wie im Spiel-Optionsmenue", "4:3 Original", "Fenster fuellen (gestreckt)", "Passt zu jedem Bildschirm (16:9, 16:10, 21:9, 32:9)"};
 				combo(tr("Aspect ratio"), &c.aspect, sprache.load() == 1 ? kAspDe : kAspEn, 5);
@@ -4609,25 +4846,15 @@ static const int kBotSetsN = 9;
 					// FOV slider (back 2 Dec): held back since 1.3.3 because the lamp stars vanished at higher values (flareGfx
 					// 0x30A0D0 tested the depth with its own 60 degree projection); the game side now scales that projection.
 					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-					ImGui::SliderInt(tr("Field of view"), &c.fov, 60, 110, c.fov == 60 ? tr("60 (original)") : "%d");
+					regler(tr("Field of view"), &c.fov, 60, 110, c.fov == 60 ? tr("60 (original)") : "%d");
 				}
 				if (c.aspect != before.aspect)
 					ImGui::TextDisabled("%s", tr("Takes full effect after the next area change or restart."));
-				static const char* kFiltEn[] = {"Pixelated (nearest)", "Bilinear (always)", "Bilinear (as PS2)", "Bilinear (no sprites)"};
-				static const char* kFiltDe[] = {"Pixelig (Nearest)", "Bilinear (immer)", "Bilinear (wie PS2)", "Bilinear (ohne Sprites)"};
-				combo(tr("Texture filtering"), &c.filter, sprache.load() == 1 ? kFiltDe : kFiltEn, 4);
-				static const char* kAniEn[] = {"Off", "2x", "4x", "8x", "16x"};
-				static const char* kAniDe[] = {"Aus", "2x", "4x", "8x", "16x"};
-				int ai = c.aniso == 0 ? 0 : c.aniso == 2 ? 1 : c.aniso == 4 ? 2 : c.aniso == 8 ? 3 : 4;
-				if (combo(tr("Anisotropic filtering"), &ai, sprache.load() == 1 ? kAniDe : kAniEn, 5)) c.aniso = ai == 0 ? 0 : (1 << ai);
-				static const char* kTriEn[] = {"Automatic", "As PS2", "Forced (recommended with texture packs)"};
-				static const char* kTriDe[] = {"Automatisch", "Wie PS2", "Erzwungen (empfohlen mit Texturpaketen)"};
-				combo(tr("Trilinear filtering"), &c.tri, sprache.load() == 1 ? kTriDe : kTriEn, 3);
 				head(tr("Renderer"));
 				{
 					// The own GPU renderer draws the GS commands itself, pixel exact to the PS2 at native resolution, and
 					// adds what PCSX2 cannot do for this game: real anti-aliasing and more pictures per second.
-					ImGui::TextDisabled("%s", tr("Draws the game on the GPU exactly like the PS2, with real anti-aliasing and more pictures per second."));
+					hilfe(tr("Draws the game on the GPU exactly like the PS2, with real anti-aliasing and more pictures per second."));
 					if (c.eigenR)
 					{
 						static const char* kAaEn[] = {"Off", "4x", "8x"};
@@ -4655,57 +4882,70 @@ static const int kBotSetsN = 9;
 							static const char* kZwEn[] = {"Interpolate (smoothest)", "Extrapolate (no added delay)"};
 							static const char* kZwDe[] = {"Interpolieren (am fluessigsten)", "Extrapolieren (keine Zusatzverzoegerung)"};
 							combo(tr("In-between frames"), &c.zwischen, sprache.load() == 1 ? kZwDe : kZwEn, 2);
-							ImGui::TextDisabled("%s", tr("The game runs at 60. The renderer builds the pictures in between from the moving geometry. Interpolate shows them one frame later, extrapolate predicts them."));
+							hilfe(tr("The game runs at 60. The renderer builds the pictures in between from the moving geometry. Interpolate shows them one frame later, extrapolate predicts them."));
 						}
 					}
 					if (c.eigenR != before.eigenR || c.kanten != before.kanten || c.fensterHz != before.fensterHz || c.zwischen != before.zwischen || c.fsr != before.fsr || c.api != before.api || c.scale != before.scale)
 						ImGui::TextDisabled("%s", tr("Applies on the next start."));
 				}
 				head(tr("Window"));
-				ImGui::Checkbox(tr("Fullscreen"), &c.fullscreen);
-				ImGui::SameLine(0, ImGui::GetFontSize() * 2);
-				ImGui::Checkbox(tr("V-Sync"), &c.vsync);
-				ImGui::SameLine(0, ImGui::GetFontSize() * 2);
-				ImGui::Checkbox(tr("Show FPS"), &c.showFps);
-				ImGui::Checkbox(tr("Open this menu at start"), &c.startMenu);
+				schalter(tr("Fullscreen"), &c.fullscreen);
+				schalter(tr("V-Sync"), &c.vsync);
+				schalter(tr("Show FPS"), &c.showFps);
+				schalter(tr("Open this menu at start"), &c.startMenu);
 				{
 					// Menu key besides F1 (and the Guide button / Select + Start). ESC always closes the open menu.
 					const char* kMt[] = {tr("F1 only"), "ESC", "F2", "F3", "F4", "^ / `"};
 					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.f);
-					ImGui::Combo(tr("Extra menu key (besides F1)"), &c.menuTaste, kMt, 6);
+					combo(tr("Extra menu key (besides F1)"), &c.menuTaste, kMt, 6);
 				}
-				ImGui::SameLine(0, ImGui::GetFontSize() * 2);
-				ImGui::Checkbox(tr("Input overlay (debug)"), &c.showInput);
-				{ bool mh = c.mmHilfe != 0; if (ImGui::Checkbox(tr("MapMaker key help (keyboard)"), &mh)) c.mmHilfe = mh ? 1 : 0; }
-				ImGui::EndTabItem();
+				schalter(tr("Input overlay (debug)"), &c.showInput);
+				{ bool mh = c.mmHilfe != 0; if (schalter(tr("MapMaker key help (keyboard)"), &mh)) c.mmHilfe = mh ? 1 : 0; }
+				ImGui::Spacing();
+				if (ImGui::CollapsingHeader(tr("Advanced: frame size, texture filtering")))
+				{
+				static const char* kRes[] = {"1x  original (512x448)", "2x  (~720p)", "3x  (~1080p)", "4x  (~1440p)", "5x", "6x  (~4K)", "7x", "8x  (~5K)", "Auto (best for this screen, smooth edges)"};
+				int r = c.upscale - 1;
+				if (combo(tr("Internal resolution"), &r, kRes, 9)) { c.upscale = r + 1; c.autoMax = 0; }   // a new choice forgets what auto learned
+				static const char* kFiltEn[] = {"Pixelated (nearest)", "Bilinear (always)", "Bilinear (as PS2)", "Bilinear (no sprites)"};
+				static const char* kFiltDe[] = {"Pixelig (Nearest)", "Bilinear (immer)", "Bilinear (wie PS2)", "Bilinear (ohne Sprites)"};
+				combo(tr("Texture filtering"), &c.filter, sprache.load() == 1 ? kFiltDe : kFiltEn, 4);
+				static const char* kAniEn[] = {"Off", "2x", "4x", "8x", "16x"};
+				static const char* kAniDe[] = {"Aus", "2x", "4x", "8x", "16x"};
+				int ai = c.aniso == 0 ? 0 : c.aniso == 2 ? 1 : c.aniso == 4 ? 2 : c.aniso == 8 ? 3 : 4;
+				if (combo(tr("Anisotropic filtering"), &ai, sprache.load() == 1 ? kAniDe : kAniEn, 5)) c.aniso = ai == 0 ? 0 : (1 << ai);
+				static const char* kTriEn[] = {"Automatic", "As PS2", "Forced (recommended with texture packs)"};
+				static const char* kTriDe[] = {"Automatisch", "Wie PS2", "Erzwungen (empfohlen mit Texturpaketen)"};
+				combo(tr("Trilinear filtering"), &c.tri, sprache.load() == 1 ? kTriDe : kTriEn, 3);
+				}
 			}
-			if (ImGui::BeginTabItem(tr("Picture")))
+			if (s_seite == 1)
 			{
 				{
 					bool nz = c.nachzieh != 0;
-					if (ImGui::Checkbox(tr("Original frame blending (ghosting when turning)"), &nz)) c.nachzieh = nz ? 1 : 0;
-					ImGui::TextDisabled("%s", tr("The PS2 game blends the previous frame half over the new one. Off = clear picture."));
+					if (schalter(tr("Original frame blending (ghosting when turning)"), &nz)) c.nachzieh = nz ? 1 : 0;
+					hilfe(tr("The PS2 game blends the previous frame half over the new one. Off = clear picture."));
 				}
 				{
 					bool dn = c.camBlur != 0;
-					if (ImGui::Checkbox(tr("Original haze overlay (double image in the distance)"), &dn)) c.camBlur = dn ? 1 : 0;
-					ImGui::TextDisabled("%s", tr("The PS2 game lays a stretched copy of the picture over the screen. At higher resolutions it looks like a second, shifted image. Off = clear picture."));
+					if (schalter(tr("Original haze overlay (double image in the distance)"), &dn)) c.camBlur = dn ? 1 : 0;
+					hilfe(tr("The PS2 game lays a stretched copy of the picture over the screen. At higher resolutions it looks like a second, shifted image. Off = clear picture."));
 				}
 				{
 					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-					ImGui::SliderInt(tr("Red tint when hit"), &c.reizarm, 0, 100, "%d %%");
-					ImGui::TextDisabled("%s", tr("0 % = no red flash over the picture when you get hit (calmer, low stimulus). 100 % = original."));
+					regler(tr("Red tint when hit"), &c.reizarm, 0, 100, "%d %%");
+					hilfe(tr("0 % = no red flash over the picture when you get hit (calmer, low stimulus). 100 % = original."));
 					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-					ImGui::SliderInt(tr("Health arc when hit"), &c.lebensbogen, 0, 100, "%d %%");
+					regler(tr("Health arc when hit"), &c.lebensbogen, 0, 100, "%d %%");
 					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-					ImGui::SliderInt(tr("Muzzle flash"), &c.muendung, 0, 100, "%d %%");
-					ImGui::TextDisabled("%s", tr("0 % = no bright flash at the gun when you shoot (low stimulus). 100 % = original."));
+					regler(tr("Muzzle flash"), &c.muendung, 0, 100, "%d %%");
+					hilfe(tr("0 % = no bright flash at the gun when you shoot (low stimulus). 100 % = original."));
 					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-					ImGui::SliderInt(tr("Explosions"), &c.explosion, 0, 100, "%d %%");
-					ImGui::TextDisabled("%s", tr("Lower = softer explosion flash and fireballs (low stimulus). 100 % = original."));
+					regler(tr("Explosions"), &c.explosion, 0, 100, "%d %%");
+					hilfe(tr("Lower = softer explosion flash and fireballs (low stimulus). 100 % = original."));
 					bool ws = c.weichSchnitt != 0;
-					if (ImGui::Checkbox(tr("Soft scene cuts"), &ws)) c.weichSchnitt = ws ? 1 : 0;
-					ImGui::TextDisabled("%s", tr("Hard camera cuts fade in from dark over a moment instead of jumping in one frame (low stimulus)."));
+					if (schalter(tr("Soft scene cuts"), &ws)) c.weichSchnitt = ws ? 1 : 0;
+					hilfe(tr("Hard camera cuts fade in from dark over a moment instead of jumping in one frame (low stimulus)."));
 				}
 				{
 					const char* kScEn[] = {"Original (default)", "Extra clear"};
@@ -4713,11 +4953,11 @@ static const int kBotSetsN = 9;
 					int sc = c.scope >= 2 ? 1 : 0;
 					if (combo(tr("Sniper scope"), &sc, sprache.load() == 1 ? kScDe : kScEn, 2)) c.scope = sc ? 2 : 0;
 				}
-				ImGui::Checkbox(tr("Anti-aliasing (FXAA)"), &c.fxaa);
+				schalter(tr("Anti-aliasing (FXAA)"), &c.fxaa);
 				static const char* kCasEn[] = {"Off", "Sharpen", "Sharpen + upscale"};
 				static const char* kCasDe[] = {"Aus", "Schaerfen", "Schaerfen + Skalieren"};
 				combo(tr("Sharpening (AMD CAS)"), &c.cas, sprache.load() == 1 ? kCasDe : kCasEn, 3);
-				if (c.cas) ImGui::SliderInt(tr("Sharpening strength"), &c.casSharp, 0, 100);
+				if (c.cas) regler(tr("Sharpening strength"), &c.casSharp, 0, 100);
 				static const char* kDithEn[] = {"Off (clean, recommended)", "Scaled", "Original (unscaled)"};
 				static const char* kDithDe[] = {"Aus (sauber, empfohlen)", "Skaliert", "Original (unskaliert)"};
 				combo(tr("PS2 dithering"), &c.dither, sprache.load() == 1 ? kDithDe : kDithEn, 3);
@@ -4725,12 +4965,12 @@ static const int kBotSetsN = 9;
 				static const char* kTvDe[] = {"Kein Filter", "Scanlines", "Diagonal", "Dreieck", "Welle", "CRT (Lottes)", "4x RGSS", "NxAGSS"};
 				combo(tr("TV / CRT filter"), &c.tv, sprache.load() == 1 ? kTvDe : kTvEn, 8);
 				head(tr("Colour"));
-				ImGui::Checkbox(tr("Colour adjustment"), &c.shadeboost);
+				schalter(tr("Colour adjustment"), &c.shadeboost);
 				if (c.shadeboost)
 				{
-					ImGui::SliderInt(tr("Brightness"), &c.sbB, 1, 100);
-					ImGui::SliderInt(tr("Contrast"), &c.sbC, 1, 100);
-					ImGui::SliderInt(tr("Saturation"), &c.sbS, 1, 100);
+					regler(tr("Brightness"), &c.sbB, 1, 100);
+					regler(tr("Contrast"), &c.sbC, 1, 100);
+					regler(tr("Saturation"), &c.sbS, 1, 100);
 					if (ImGui::Button(tr("Reset colours"))) { c.sbB = c.sbC = c.sbS = 50; }
 				}
 #ifndef _WIN32
@@ -4740,83 +4980,81 @@ static const int kBotSetsN = 9;
 				combo("##fx", &c.fx, sprache.load() == 1 ? kFxDe : kFxEn, 4);
 				ImGui::TextDisabled("%s", tr("Applies at the next start. Home key toggles the effects in game. Needs vkBasalt installed."));
 #endif
-				ImGui::EndTabItem();
 			}
-			if (ImGui::BeginTabItem(tr("Audio")))
+			if (s_seite == 3)
 			{
-				ImGui::SliderInt(tr("Volume"), &c.volume, 0, 200, "%d %%");
-				ImGui::TextDisabled("%s", tr("Original sound chip (SPU2) at 48 kHz. Sound is paused while this menu is open."));
+				regler(tr("Volume"), &c.volume, 0, 200, "%d %%");
+				hilfe(tr("Original sound chip (SPU2) at 48 kHz. Sound is paused while this menu is open."));
 				{
 					const char* kKlEn[] = {"Off", "Chime", "Retro", "Soft"};
 					const char* kKlDe[] = {"Aus", "Glocke", "Retro", "Leise"};
 					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10);
-					ImGui::Combo(tr("Achievement sound"), &c.erfolgKlang, sprache.load() == 1 ? kKlDe : kKlEn, 4);
+					combo(tr("Achievement sound"), &c.erfolgKlang, sprache.load() == 1 ? kKlDe : kKlEn, 4);
 					ImGui::SameLine();
 					if (ImGui::Button(tr("Play")) && c.erfolgKlang > 0) ps2xklang::erfolg(c.erfolgKlang, c.volume);
 					ImGui::TextDisabled("%s", tr("Plays when you unlock an achievement."));
 				}
-				ImGui::EndTabItem();
 			}
-			if (ImGui::BeginTabItem(tr("Controls")))
+			if (s_seite == 2)
 			{
 				head(tr("Gamepad"));
-				ImGui::Checkbox(tr("Rumble"), &c.rumble);
-				if (c.rumble) { ImGui::SameLine(0, ImGui::GetFontSize() * 2); ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12); ImGui::SliderInt(tr("Rumble strength"), &c.rumblePct, 0, 100, "%d %%"); }
-				ImGui::TextDisabled("%s", tr("Any modern gamepad is detected automatically (Xbox, PlayStation, Switch, Deck)."));
+				schalter(tr("Rumble"), &c.rumble);
+				if (c.rumble) { ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12); regler(tr("Rumble strength"), &c.rumblePct, 0, 100, "%d %%"); }
+				hilfe(tr("Any modern gamepad is detected automatically (Xbox, PlayStation, Switch, Deck)."));
 				if (std::strcmp(cfgName(), "ts2-recomp") == 0)
-				{ bool fi = c.fadenkreuzImmer != 0; if (ImGui::Checkbox(tr("Crosshair always on (classic controls, hip fire)"), &fi)) c.fadenkreuzImmer = fi ? 1 : 0;
+				{ bool fi = c.fadenkreuzImmer != 0; if (schalter(tr("Crosshair always on (classic controls, hip fire)"), &fi)) c.fadenkreuzImmer = fi ? 1 : 0;
 				  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Shows the crosshair in the centre also when not aiming. Off = as on the PS2.")); }
 				head(tr("Mouse"));
-				ImGui::Checkbox(tr("Mouse aiming"), &c.maus);
+				schalter(tr("Mouse aiming"), &c.maus);
 				if (c.maus)
 				{
-					ImGui::Checkbox(tr("Mouse and gamepad together"), &c.mausMitPad);
+					schalter(tr("Mouse and gamepad together"), &c.mausMitPad);
 					if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The gamepad (right stick, gyro) no longer releases the mouse. Both can aim at the same time."));
 					float sens = static_cast<float>(c.mausSens) / 10.f;
 					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-					if (ImGui::SliderFloat(tr("Sensitivity"), &sens, 0.1f, 10.f, "%.1f"))
+					if (reglerF(tr("Sensitivity"), &sens, 0.1f, 10.f, "%.1f"))
 						c.mausSens = std::clamp(static_cast<int>(sens * 10.f + 0.5f), 1, 100);
 					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-					ImGui::SliderInt(tr("Zoom sensitivity"), &c.zoomSens, 5, 200, "%d %%");
-					ImGui::Checkbox(tr("Invert vertical"), &c.mausInvert);
-					{ bool aa = c.autoAim != 0; if (ImGui::Checkbox(tr("Auto-aim (pulls the aim to enemies, like on the PS2)"), &aa)) c.autoAim = aa ? 1 : 0;
-						{ bool rz = c.ruhigZiel != 0; if (ImGui::Checkbox(tr("Steady crosshair (no aim sway)"), &rz)) c.ruhigZiel = rz ? 1 : 0;
+					regler(tr("Zoom sensitivity"), &c.zoomSens, 5, 200, "%d %%");
+					schalter(tr("Invert vertical"), &c.mausInvert);
+					{ bool aa = c.autoAim != 0; if (schalter(tr("Auto-aim (pulls the aim to enemies, like on the PS2)"), &aa)) c.autoAim = aa ? 1 : 0;
+						{ bool rz = c.ruhigZiel != 0; if (schalter(tr("Steady crosshair (no aim sway)"), &rz)) c.ruhigZiel = rz ? 1 : 0;
 						  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Off = the original sway while aiming. On: the crosshair stays in the centre and shots go there.")); } }
 					(void)c.mausZielmodus;   // mouse aiming always uses the exact aim mode now (ts2_override maus::tick)
 					{
 						const char* kFkEn[] = {"Cross", "Dot", "Circle", "Off"};
 						const char* kFkDe[] = {"Kreuz", "Punkt", "Kreis", "Aus"};
 						ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-						ImGui::Combo(tr("Crosshair"), &c.fadenkreuz, sprache.load() == 1 ? kFkDe : kFkEn, 4);
+						combo(tr("Crosshair"), &c.fadenkreuz, sprache.load() == 1 ? kFkDe : kFkEn, 4);
 						ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-						ImGui::SliderInt(tr("Look up/down limit"), &c.nickMax, 40, 85, "%d\xC2\xB0");
+						regler(tr("Look up/down limit"), &c.nickMax, 40, 85, "%d\xC2\xB0");
 					}
-					ImGui::TextDisabled("%s", tr("Click into the game to capture the mouse, F1 (menu) releases it."));
+					hilfe(tr("Click into the game to capture the mouse, F1 (menu) releases it."));
 				}
 				if (std::strcmp(cfgName(), "ts2-recomp") == 0)
 				{
 #if defined(__ANDROID__)
 					head(tr("Touch screen"));
-					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14); ImGui::SliderInt(tr("Swipe look speed"), &c.touchLook, 20, 300, "%d %%");
-					ImGui::TextDisabled("%s", tr("Swipe on the right half to look around. Hold R1 and drag to shoot and aim."));
-					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14); ImGui::SliderInt(tr("Gyro aiming"), &c.gyro, 0, 300, c.gyro == 0 ? tr("Off") : "%d %%");
-					ImGui::TextDisabled("%s", tr("Turn the phone to aim. 0 = off. A connected controller always aims with its own stick."));
+					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14); regler(tr("Swipe look speed"), &c.touchLook, 20, 300, "%d %%");
+					hilfe(tr("Swipe on the right half to look around. Hold R1 and drag to shoot and aim."));
+					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14); regler(tr("Gyro aiming"), &c.gyro, 0, 300, c.gyro == 0 ? tr("Off") : "%d %%");
+					hilfe(tr("Turn the phone to aim. 0 = off. A connected controller always aims with its own stick."));
 #endif
 					head(tr("Gamepad"));
 					bool pm = c.padModern != 0;
-					if (ImGui::Checkbox(tr("Modern aiming (right stick turns the view, crosshair fixed in the centre)"), &pm)) c.padModern = pm ? 1 : 0;
-					ImGui::TextDisabled("%s", tr("Off = the original PS2 controls. On: L2 zooms, shots land on the crosshair."));
+					if (schalter(tr("Modern aiming (right stick turns the view, crosshair fixed in the centre)"), &pm)) c.padModern = pm ? 1 : 0;
+					hilfe(tr("Off = the original PS2 controls. On: L2 zooms, shots land on the crosshair."));
 					if (pm)
 					{
-						ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14); ImGui::SliderInt(tr("Turn speed"), &c.padSens, 20, 300, "%d %%");
+						ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14); regler(tr("Turn speed"), &c.padSens, 20, 300, "%d %%");
 						// issue #27: the game's auto-aim with modern aiming too (same switch as for the mouse, bridge option 34)
-						bool aa = c.autoAim != 0; if (ImGui::Checkbox(tr("Auto-aim (pulls the aim to enemies, like on the PS2)"), &aa)) c.autoAim = aa ? 1 : 0;
-						{ bool rz = c.ruhigZiel != 0; if (ImGui::Checkbox(tr("Steady crosshair (no aim sway)"), &rz)) c.ruhigZiel = rz ? 1 : 0;
+						bool aa = c.autoAim != 0; if (schalter(tr("Auto-aim (pulls the aim to enemies, like on the PS2)"), &aa)) c.autoAim = aa ? 1 : 0;
+						{ bool rz = c.ruhigZiel != 0; if (schalter(tr("Steady crosshair (no aim sway)"), &rz)) c.ruhigZiel = rz ? 1 : 0;
 						  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Off = the original sway while aiming. On: the crosshair stays in the centre and shots go there.")); }
 					}
 				}
 				head(tr("Key bindings"));
-				ImGui::TextDisabled("%s", tr("Click a field, then press a key or mouse button. Delete clears, ESC cancels."));
+				hilfe(tr("Click a field, then press a key or mouse button. Delete clears, ESC cancels."));
 				{
 					// take over the result from the window thread
 					const int la = lernAktion.load();
@@ -4862,12 +5100,12 @@ static const int kBotSetsN = 9;
 					for (int i = 0; i < kAnzAktionen; ++i) { c.bel[i][0] = kAktionen[i].std1; c.bel[i][1] = kAktionen[i].std2; }
 					c.belVersion = kBelegungVersion;
 				}
-				ImGui::EndTabItem();
 			}
-			if (onlinePlus() && ImGui::BeginTabItem(tr("Online+"), nullptr, s_opTabWaehlen ? ImGuiTabItemFlags_SetSelected : 0))
+			if (s_opTabWaehlen) s_seite = 6;
+			if (onlinePlus() && s_seite == 6)
 			{
 				s_opTabWaehlen = false;
-				ImGui::SeparatorText(tr("Play online"));
+				head(tr("Play online"));
 				if (online::aktiv())
 				{
 					if (ImGui::Button(tr("Open server browser"))) { s_onlineTabWaehlen = true; Cfg c0 = c; online::aktualisieren(c0.onlineFavs, c0.onlineServer); }
@@ -4882,17 +5120,16 @@ static const int kBotSetsN = 9;
 					ImGui::ProgressBar(lv >= 50 ? 1.0f : static_cast<float>(x - a) / static_cast<float>(std::max(1LL, b - a)), ImVec2(ImGui::GetFontSize() * 18, 0),
 						fmt::format("{} / {} XP", x, lv >= 50 ? x : b).c_str());
 					ImGui::Text("%s: %d    %s: %d", tr("Kills"), ps2xstats::kills(), tr("Hits"), ps2xstats::hits());
-					ImGui::TextDisabled("%s", tr("Hit +10 XP, kill +100 XP. Saved locally; online servers will track it later."));
+					hilfe(tr("Hit +10 XP, kill +100 XP. Saved locally; online servers will track it later."));
 				}
-				ImGui::EndTabItem();
 			}
-			if (ImGui::BeginTabItem(tr("Textures")))
+			if (s_seite == 5)
 			{
 				static std::vector<std::string> quellen; static double lastScan = -1e9;
 				static std::vector<std::string> actCache; static std::string actKey;
 				if (ImGui::GetTime() - lastScan > 2.0) { quellen = listSources(); lastScan = ImGui::GetTime(); actKey.clear(); }
 				static unsigned linked = 0; static bool dirty = false;
-				if (ImGui::Checkbox(tr("HD text (own re-typesetting for text pages without a pack)"), &c.hdText)) dirty = true;
+				if (schalter(tr("HD text (own re-typesetting for text pages without a pack)"), &c.hdText)) dirty = true;
 				head(tr("Texture packs (PCSX2 format)"));
 				if (actKey != c.packs || actKey.empty()) { actCache = activePacks(c.packs); actKey = c.packs.empty() ? std::string("-") : c.packs; }
 				const auto& act = actCache;
@@ -4900,7 +5137,7 @@ static const int kBotSetsN = 9;
 				for (const auto& q : quellen)
 				{
 					bool on = std::find(act.begin(), act.end(), q) != act.end();
-					if (ImGui::Checkbox(q.c_str(), &on)) { setPackActive(c.packs, q, on); dirty = true; }
+					if (schalter(q.c_str(), &on)) { setPackActive(c.packs, q, on); dirty = true; }
 				}
 				ImGui::TextDisabled(tr("New packs: put the archive into the project's 'texturpakete' folder, %s imports it."), startName());
 				ImGui::TextDisabled(tr("Or extracted to %s/<name>/"), quellenDir().c_str());
@@ -4912,33 +5149,33 @@ static const int kBotSetsN = 9;
 					dirty = false;
 				}
 				if (linked) { ImGui::SameLine(); ImGui::TextDisabled(tr("%u files active"), linked); }
-				ImGui::TextDisabled("%s", tr("Large packs are preloaded into video memory (short pause)."));
-				ImGui::EndTabItem();
+				hilfe(tr("Large packs are preloaded into video memory (short pause)."));
 			}
-			if (online::aktiv() && ImGui::BeginTabItem(tr("Online"), nullptr, s_onlineTabWaehlen ? ImGuiTabItemFlags_SetSelected : 0))
+			if (s_onlineTabWaehlen) s_seite = 7;
+			if (online::aktiv() && s_seite == 7)
 			{
 				s_onlineTabWaehlen = false;
 				static bool einmal = false;
 				if (!einmal) { einmal = true; if (online::liste.empty()) online::aktualisieren(c.onlineFavs, c.onlineServer); }
 				onlineTab(c, closeReq);
-				ImGui::EndTabItem();
 			}
 			// Online co-op lobby (story co-op over the online server); PS2XGS_MENU_TAB=koop opens the menu here once (test runs)
 			static bool s_koopWaehlen = [] { const char* e = std::getenv("PS2XGS_MENU_TAB"); return e && std::strcmp(e, "koop") == 0; }();
-			if (online::aktiv() && std::strcmp(cfgName(), "ts2-recomp") == 0 && ImGui::BeginTabItem(tr("Online Co-op"), nullptr, s_koopWaehlen ? ImGuiTabItemFlags_SetSelected : 0))
+			if (s_koopWaehlen) s_seite = 8;
+			if (online::aktiv() && std::strcmp(cfgName(), "ts2-recomp") == 0 && s_seite == 8)
 			{
 				s_koopWaehlen = false;
 				koop::seite();
-				ImGui::EndTabItem();
 			}
 			// PS2XGS_MENU_TAB=crystalcut (test runs): open the menu on this tab once
 			static bool s_ccWaehlen = [] { const char* e = std::getenv("PS2XGS_MENU_TAB"); return e && std::strcmp(e, "crystalcut") == 0; }();
-			if (std::strcmp(cfgName(), "ts2-recomp") == 0 && ImGui::BeginTabItem(tr("Crystal Cut"), nullptr, s_ccWaehlen ? ImGuiTabItemFlags_SetSelected : 0))
+			if (s_ccWaehlen) s_seite = 4;
+			if (std::strcmp(cfgName(), "ts2-recomp") == 0 && s_seite == 4)
 			{
 				s_ccWaehlen = false;
 				{ static bool s_gem = false; if (!s_gem) { s_gem = true; Console.WriteLn(fmt::format("[ps2xmenu] Crystal Cut tab: {} restored options, {} profiles", kAnzCc, profile().size())); } }
 				head(tr("Presets"));
-				ImGui::TextDisabled("%s", tr("A preset changes only the settings it is about. Everything can be changed afterwards."));
+				hilfe(tr("A preset changes only the settings it is about. Everything can be changed afterwards."));
 				static const char* kPre[] = {"Crystal Cut (everything on)", "Original (PS2)", "Steam Deck 60 fps", "Weak PC", "Low stimulus", "1440p performance"};
 				for (int i = 0; i < 6; ++i) { if (i) ImGui::SameLine(); if (ImGui::Button(tr(kPre[i]))) preset(c, i); }
 				// three groups (6 Dec, user): restored content / game modes / game extensions; each with its own "all" switch
@@ -4954,14 +5191,14 @@ static const int kBotSetsN = 9;
 					for (int i = 0; i < kAnzCc; ++i) if (kCc[i].gruppe == gr) alle = alle && c.cc[i];
 					if (gr == 0) alle = alle && c.fruehStimmen;
 					if (gr == 2) alle = alle && c.leichtPlus;
-					if (ImGui::Checkbox((std::string(tr(kGrAlle[gr])) + "##ccalle" + std::to_string(gr)).c_str(), &alle))
+					if (schalter((std::string(tr(kGrAlle[gr])) + "##ccalle" + std::to_string(gr)).c_str(), &alle))
 					{
 						for (int i = 0; i < kAnzCc; ++i) if (kCc[i].gruppe == gr) c.cc[i] = alle ? 1 : 0;
 						if (gr == 0) c.fruehStimmen = alle ? 1 : 0;
 						if (gr == 2) c.leichtPlus = alle ? 1 : 0;
 					}
 					ImGui::Separator();
-					if (ImGui::BeginTable((std::string("##cc") + std::to_string(gr)).c_str(), 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg))
+					if (ImGui::BeginTable((std::string("##cc") + std::to_string(gr)).c_str(), 1, ImGuiTableFlags_SizingStretchProp))   // one column: the switch row, its description below
 					{
 						for (int i = 0; i < kAnzCc; ++i)
 						{
@@ -4969,32 +5206,32 @@ static const int kBotSetsN = 9;
 							ImGui::TableNextRow(); ImGui::TableNextColumn();
 							bool on = c.cc[i] != 0;
 							std::string lab = std::string(tr(kCc[i].name)) + (kCc[i].neustart ? std::string(" ") + tr("(restart)") : std::string()) + "##cc" + std::to_string(i);
-							if (ImGui::Checkbox(lab.c_str(), &on)) c.cc[i] = on ? 1 : 0;
-							ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr(kCc[i].info));
+							if (schalter(lab.c_str(), &on)) c.cc[i] = on ? 1 : 0;
+							ImGui::TableNextColumn(); ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)); ImGui::TextWrapped("%s", tr(kCc[i].info)); ImGui::PopStyleColor();
 						}
 						if (gr == 0)
 						{
 							ImGui::TableNextRow(); ImGui::TableNextColumn();
-							{ bool fs = c.fruehStimmen != 0; if (ImGui::Checkbox(tr("Earlier voice takes (found on the disc)"), &fs)) c.fruehStimmen = fs ? 1 : 0; }
-							ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr("Louie Bignose uses the voice recorded for him first. Takes effect on the next match."));
+							{ bool fs = c.fruehStimmen != 0; if (schalter(tr("Earlier voice takes (found on the disc)"), &fs)) c.fruehStimmen = fs ? 1 : 0; }
+							ImGui::TableNextColumn(); ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)); ImGui::TextWrapped("%s", tr("Louie Bignose uses the voice recorded for him first. Takes effect on the next match.")); ImGui::PopStyleColor();
 						}
 						if (gr == 2)
 						{
 							ImGui::TableNextRow(); ImGui::TableNextColumn();
-							{ bool lp = c.leichtPlus != 0; if (ImGui::Checkbox(tr("Extended Easy Mode (full levels on Easy)"), &lp)) c.leichtPlus = lp ? 1 : 0; }
-							ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr("Normal and Hard do not change."));
+							{ bool lp = c.leichtPlus != 0; if (schalter(tr("Extended Easy Mode (full levels on Easy)"), &lp)) c.leichtPlus = lp ? 1 : 0; }
+							ImGui::TableNextColumn(); ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)); ImGui::TextWrapped("%s", tr("Normal and Hard do not change.")); ImGui::PopStyleColor();
 							ImGui::TableNextRow(); ImGui::TableNextColumn();
-							{ bool mg = c.mmGross != 0; if (ImGui::Checkbox(tr("Big MapMaker memory"), &mg)) c.mmGross = mg ? 1 : 0; }
-							ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr("Four times the MapMaker budget and the extra arcade maps that need it. Off = original memory layout. Restart needed."));
+							{ bool mg = c.mmGross != 0; if (schalter(tr("Big MapMaker memory"), &mg)) c.mmGross = mg ? 1 : 0; }
+							ImGui::TableNextColumn(); ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)); ImGui::TextWrapped("%s", tr("Four times the MapMaker budget and the extra arcade maps that need it. Off = original memory layout. Restart needed.")); ImGui::PopStyleColor();
 							ImGui::TableNextRow(); ImGui::TableNextColumn();
-							{ int g = c.mmGegner; ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.f); if (ImGui::SliderInt(tr("MapMaker enemy spawns (0 = original 10)"), &g, 0, 1000)) c.mmGegner = g; }
-							ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr("How many enemy spawn points a MapMaker map may hold."));
+							{ int g = c.mmGegner; ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.f); if (regler(tr("MapMaker enemy spawns (0 = original 10)"), &g, 0, 1000)) c.mmGegner = g; }
+							ImGui::TableNextColumn(); ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)); ImGui::TextWrapped("%s", tr("How many enemy spawn points a MapMaker map may hold.")); ImGui::PopStyleColor();
 						}
 						ImGui::EndTable();
 					}
 				}
 				head(tr("Profiles"));
-				ImGui::TextDisabled("%s", tr("A profile keeps every setting (picture, controls, sound, restored content). Load it any time."));
+				hilfe(tr("A profile keeps every setting (picture, controls, sound, restored content). Load it any time."));
 				static char s_name[48] = "";
 				static std::string s_meldung;
 				ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.f);
@@ -5030,45 +5267,54 @@ static const int kBotSetsN = 9;
 					ImGui::PopID();
 				}
 				if (!s_meldung.empty()) ImGui::TextColored(ImVec4(0.50f, 1.00f, 0.42f, 1.0f), "%s", s_meldung.c_str());
-				ImGui::EndTabItem();
 			}
-			if (ImGui::BeginTabItem(tr("Save data")))
+			if (s_seite == 9)
 			{
 				ImGui::TextWrapped("%s", memcardInfo().c_str());
 				ImGui::TextDisabled("%s", tr(speicherHinweis()));
-				ImGui::TextDisabled("%s", tr("A backup copy of the save data is made at every start."));
+				hilfe(tr("A backup copy of the save data is made at every start."));
 				if (std::strcmp(cfgName(), "ts2-recomp") == 0)
 				{
 					ImGui::Separator();
 					bool ua = c.unlockAll != 0;
-					if (ImGui::Checkbox(tr("Unlock everything (levels, characters, cheats)"), &ua)) c.unlockAll = ua ? 1 : 0;
+					if (schalter(tr("Unlock everything (levels, characters, cheats)"), &ua)) c.unlockAll = ua ? 1 : 0;
 					ImGui::TextDisabled("%s", tr("Only while this is on. Your own progress and save data stay untouched."));
-					ImGui::TextDisabled("%s", tr("Restored content, presets and profiles: Crystal Cut tab."));
+					hilfe(tr("Restored content, presets and profiles: Crystal Cut tab."));
 					if (!onlinePlus())
 					{
 						ImGui::Separator();
 						bool ch = c.cheatHealth != 0, ca = c.cheatArmor != 0, cm = c.cheatAmmo != 0;
-						if (ImGui::Checkbox(tr("Infinite health"), &ch)) c.cheatHealth = ch ? 1 : 0;
-						if (ImGui::Checkbox(tr("Infinite armor"), &ca)) c.cheatArmor = ca ? 1 : 0;
-						if (ImGui::Checkbox(tr("Infinite ammo"), &cm)) c.cheatAmmo = cm ? 1 : 0;
-						ImGui::TextDisabled("%s", tr("Cheats for single player and split screen. Off in Online+ and in online matches."));
+						if (schalter(tr("Infinite health"), &ch)) c.cheatHealth = ch ? 1 : 0;
+						if (schalter(tr("Infinite armor"), &ca)) c.cheatArmor = ca ? 1 : 0;
+						if (schalter(tr("Infinite ammo"), &cm)) c.cheatAmmo = cm ? 1 : 0;
+						hilfe(tr("Cheats for single player and split screen. Off in Online+ and in online matches."));
 					}
 				}
-				ImGui::EndTabItem();
 			}
-			ImGui::EndTabBar();
 		}
+		ImGui::PopFont();
+		ImGui::PopItemWidth();
 		ImGui::EndChild();
 		// Fusszeile: Buttons unten rechts
 		{
 			const float bw = ImGui::CalcTextSize(tr("  Back to game  ")).x + ImGui::CalcTextSize(tr("  Quit game  ")).x + ImGui::GetStyle().FramePadding.x * 4 + ImGui::GetStyle().ItemSpacing.x;
-			ImGui::Separator();
-			ImGui::SetCursorPosX(ImGui::GetWindowWidth() - bw - ImGui::GetStyle().WindowPadding.x);
-			ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.45f, 0.22f, 0.95f));
-			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.65f, 0.30f, 1.0f));
+			ImGui::SetCursorPos(ImVec2(leisteW + ImGui::GetFontSize() * 2.0f, ImGui::GetWindowHeight() - fussH + ImGui::GetFontSize() * 0.8f));
+			{
+				const char* kLang[] = {"Auto", "English", "Deutsch"};
+				ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
+				int li = c.lang + 1;
+				if (ImGui::Combo("##lang", &li, kLang, 3)) c.lang = li - 1;
+				ImGui::SameLine(0, ImGui::GetFontSize() * 1.2f);
+				ImGui::AlignTextToFramePadding();
+				ImGui::TextDisabled("%s", tr("A select   B back   F1 close   F12 screenshot"));
+			}
+			ImGui::SameLine(ImGui::GetWindowWidth() - bw - ImGui::GetFontSize() * 1.6f);
+			ImGui::PushStyleColor(ImGuiCol_Button, mGelb);
+			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 0.82f, 0.48f, 1.0f));
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.043f, 0.059f, 0.090f, 1.0f));
 			if (ImGui::Button(tr("  Back to game  ")))
 				closeReq = true;
-			ImGui::PopStyleColor(2);
+			ImGui::PopStyleColor(3);
 			ImGui::SameLine();
 			if (ImGui::Button(tr("  Quit game  ")))
 				quitReq = true;
@@ -5077,6 +5323,8 @@ static const int kBotSetsN = 9;
 		if (ImGui::IsWindowAppearing())
 			ImGui::SetKeyboardFocusHere(-1);
 		ImGui::End();
+		ImGui::PopStyleVar(5);
+		ImGui::PopStyleColor(static_cast<int>(std::size(kFarben)));
 
 		const bool changed = !sameCfg(before, c);
 		if (changed)
@@ -6478,6 +6726,23 @@ PS2XGS_API int ps2xgs_texrepl_dir(char* buf, int n)
 	std::snprintf(buf, static_cast<size_t>(n), "%s", d.c_str());
 	return g;
 }
+// own TS2 renderer, zero copy: shared GPU slots for its picture (returns the number of slots, 0 = copy path) and
+// "slot k holds a finished picture of w x h" (see ps2xnull)
+PS2XGS_API int ps2xgs_shared_alloc(unsigned long long bytes, int* fds, unsigned long long* sizes, unsigned char* uuid16)
+{
+	if (!fds || !sizes || bytes == 0) return 0;
+	return ps2xnull::anlegen(bytes, fds, sizes, uuid16);
+}
+PS2XGS_API void ps2xgs_shared_ready(int slot, int width, int height)
+{
+#ifdef PS2X_NULLKOPIE
+	if (slot < 0 || slot > 2 || width <= 0 || height <= 0) return;
+	ps2xnull::w.store(width); ps2xnull::h.store(height); ps2xnull::bereit.store(slot); ps2xnull::letzteMs.store(ps2xosd::jetztMs());
+	ps2xext::lastMs.store(ps2xosd::jetztMs());
+	static const bool hiHz = [] { const char* e = std::getenv("TS2_GS_HZ"); return e && std::atoi(e) > 60; }();
+	if (hiHz) { g_ps2xExtPacing.store(true, std::memory_order_relaxed); GSDumpReplayer::LivePresent(); }
+#endif
+}
 // own TS2 renderer: the game's own finished picture, shown instead of PCSX2's (see ps2xext)
 PS2XGS_API void ps2xgs_external_frame(const unsigned char* rgba, int width, int height, int stride)
 {
@@ -6961,6 +7226,31 @@ PS2XGS_API void ps2xgs_capture_end() { ps2xhot::aufnahmeBeenden(); }
 PS2XGS_API void ps2xgs_screenshot(const char* path)
 {
 	std::string p(path);
+	// 11 Dec 2026: with the own renderer the full picture it sends (2x-4x real resolution, FSR) is saved as it is,
+	// instead of PCSX2's frame (which only had the PS2 size). PS2XGS_SHOT_PCSX2=1 = the old way.
+	static const bool alt = std::getenv("PS2XGS_SHOT_PCSX2") != nullptr;
+#ifdef PS2X_NULLKOPIE
+	// zero copy: the picture is not in CPU memory; PCSX2's frame holds it (merged at its full size)
+	const bool nullAktiv = ps2xosd::jetztMs() - ps2xnull::letzteMs.load() < 500;
+#else
+	const bool nullAktiv = false;
+#endif
+	if (!alt && !nullAktiv && ps2xExtRecent())
+	{
+		std::vector<u32> px; int w = 0, h = 0;
+		{
+			std::lock_guard<std::mutex> lk(ps2xext::mx);
+			w = ps2xext::w; h = ps2xext::h;
+			if (w > 0 && h > 0 && ps2xext::pixels.size() >= static_cast<size_t>(w) * h * 4)
+			{ px.resize(static_cast<size_t>(w) * h); std::memcpy(px.data(), ps2xext::pixels.data(), px.size() * 4); }
+		}
+		if (!px.empty())
+		{
+			for (u32& v : px) v |= 0xFF000000u;   // opaque
+			RGBA8Image img(static_cast<u32>(w), static_cast<u32>(h), std::move(px));
+			if (img.SaveToFile(p.c_str())) { Console.WriteLn(fmt::format("[ps2xgs] screenshot of the own picture {}x{}: {}", w, h, p)); return; }
+		}
+	}
 	gsCall([p]() { ps2xShotAspect(); GSQueueSnapshot(p); });
 }
 

@@ -9228,6 +9228,129 @@ index e3b8f7b..61d5679 100644
  
  	if (m_gpu_timing_enabled)
  		PopTimestampQuery();
+diff --git a/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp b/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp
+index d3dad7e..9354cd3 100644
+--- a/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp
++++ b/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp
+@@ -409,6 +409,9 @@ bool GSDeviceVK::SelectDeviceExtensions(ExtensionList* extension_list, bool enab
+ 
+ 	m_optional_extensions.vk_ext_provoking_vertex = SupportsExtension(VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME, false);
+ 	m_optional_extensions.vk_ext_memory_budget = SupportsExtension(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME, false);
++	// ps2x (zero copy): the own renderer writes its finished picture into memory shared with this device
++	SupportsExtension(VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME, false);
++	SupportsExtension(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, false);
+ 	m_optional_extensions.vk_ext_calibrated_timestamps =
+ 		SupportsExtension(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME, false);
+ 	m_optional_extensions.vk_ext_rasterization_order_attachment_access =
+@@ -6624,3 +6627,72 @@ void GSDeviceVK::SendHWDraw(const GSHWDrawConfig& config, GSTextureVK* draw_rt,
+ 	if (config.ps.HasColorROV() || config.ps.HasDepthROV())
+ 		g_perfmon.Put(GSPerfMon::DrawCallsROV, 1);
+ }
++
++
++// ---- ps2x (11 Dec 2026, zero copy): GPU memory shared with the own TS2 renderer (it imports the fds into OpenGL) ----
++#if !defined(_WIN32) && !defined(__APPLE__)
++namespace
++{
++	struct Ps2xSlot { VkBuffer buf = VK_NULL_HANDLE; VkDeviceMemory mem = VK_NULL_HANDLE; VkDeviceSize size = 0; };
++	Ps2xSlot s_ps2xSlots[3];
++	std::mutex s_ps2xMx;
++	void ps2xFreeSlots(VkDevice dev)
++	{
++		for (Ps2xSlot& sl : s_ps2xSlots)
++		{
++			if (sl.buf) vkDestroyBuffer(dev, sl.buf, nullptr);
++			if (sl.mem) vkFreeMemory(dev, sl.mem, nullptr);
++			sl = Ps2xSlot{};
++		}
++	}
++}
++int ps2xVkSharedAlloc(unsigned long long bytes, int* fds, unsigned long long* sizes, unsigned char* uuid16)
++{
++	GSDeviceVK* d = GSDeviceVK::GetInstance();
++	if (!d || d->GetRenderAPI() != RenderAPI::Vulkan) return 0;
++	std::lock_guard<std::mutex> lk(s_ps2xMx);
++	const VkDevice dev = d->GetDevice();
++	static const auto getFd = reinterpret_cast<PFN_vkGetMemoryFdKHR>(vkGetDeviceProcAddr(dev, "vkGetMemoryFdKHR"));
++	if (!getFd) return 0;
++	vkDeviceWaitIdle(dev);   // only when the picture size changes
++	ps2xFreeSlots(dev);
++	VkPhysicalDeviceMemoryProperties mp{}; vkGetPhysicalDeviceMemoryProperties(d->GetPhysicalDevice(), &mp);
++	for (int i = 0; i < 3; ++i)
++	{
++		VkExternalMemoryBufferCreateInfo ext{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO, nullptr, VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
++		VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, &ext, 0, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_SHARING_MODE_EXCLUSIVE, 0, nullptr};
++		Ps2xSlot& sl = s_ps2xSlots[i];
++		if (vkCreateBuffer(dev, &bi, nullptr, &sl.buf) != VK_SUCCESS) { ps2xFreeSlots(dev); return 0; }
++		VkMemoryRequirements mr{}; vkGetBufferMemoryRequirements(dev, sl.buf, &mr);
++		u32 typ = UINT32_MAX;
++		for (u32 t = 0; t < mp.memoryTypeCount; ++t)
++			if ((mr.memoryTypeBits & (1u << t)) && (mp.memoryTypes[t].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) { typ = t; break; }
++		if (typ == UINT32_MAX) { ps2xFreeSlots(dev); return 0; }
++		VkMemoryDedicatedAllocateInfo ded{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, nullptr, VK_NULL_HANDLE, sl.buf};
++		VkExportMemoryAllocateInfo ex{VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO, &ded, VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
++		VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &ex, mr.size, typ};
++		if (vkAllocateMemory(dev, &ai, nullptr, &sl.mem) != VK_SUCCESS || vkBindBufferMemory(dev, sl.buf, sl.mem, 0) != VK_SUCCESS) { ps2xFreeSlots(dev); return 0; }
++		sl.size = mr.size;
++		VkMemoryGetFdInfoKHR gi{VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, nullptr, sl.mem, VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
++		int fd = -1;
++		if (getFd(dev, &gi, &fd) != VK_SUCCESS || fd < 0) { ps2xFreeSlots(dev); return 0; }
++		fds[i] = fd; sizes[i] = sl.size;
++	}
++	if (uuid16)
++	{
++		VkPhysicalDeviceIDProperties idp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
++		VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &idp};
++		vkGetPhysicalDeviceProperties2(d->GetPhysicalDevice(), &p2);
++		std::memcpy(uuid16, idp.deviceUUID, 16);
++	}
++	return 3;
++}
++bool ps2xVkSharedToTexture(GSTexture* tex, int slot, int width, int height)
++{
++	if (!tex || slot < 0 || slot > 2) return false;
++	std::lock_guard<std::mutex> lk(s_ps2xMx);
++	const VkBuffer b = s_ps2xSlots[slot].buf;
++	if (!b || s_ps2xSlots[slot].size < static_cast<VkDeviceSize>(width) * height * 4) return false;
++	return static_cast<GSTextureVK*>(tex)->ps2xUpdateFromGpuBuffer(b, static_cast<u32>(width), static_cast<u32>(height));
++}
++#endif
+diff --git a/pcsx2/GS/Renderers/Vulkan/GSTextureVK.cpp b/pcsx2/GS/Renderers/Vulkan/GSTextureVK.cpp
+index 0ce82eb..8dd1010 100644
+--- a/pcsx2/GS/Renderers/Vulkan/GSTextureVK.cpp
++++ b/pcsx2/GS/Renderers/Vulkan/GSTextureVK.cpp
+@@ -329,6 +329,18 @@ void GSTextureVK::UpdateFromBuffer(VkCommandBuffer cmdbuf, int level, u32 x, u32
+ 		TransitionSubresourcesToLayout(cmdbuf, level, 1, Layout::TransferDst, old_layout);
+ }
+ 
++bool GSTextureVK::ps2xUpdateFromGpuBuffer(VkBuffer buffer, u32 width, u32 height)
++{
++	if (buffer == VK_NULL_HANDLE || width > static_cast<u32>(m_size.x) || height > static_cast<u32>(m_size.y))
++		return false;
++	const VkCommandBuffer cmdbuf = GetCommandBufferForUpdate();
++	if (IsRenderTarget())
++		m_state = State::Dirty;
++	UpdateFromBuffer(cmdbuf, 0, 0, 0, width, height, height, width, buffer, 0);
++	TransitionToLayout(cmdbuf, Layout::ShaderReadOnly);
++	return true;
++}
++
+ bool GSTextureVK::Update(const GSVector4i& r, const void* data, int pitch, int layer)
+ {
+ 	if (layer >= m_mipmap_levels)
+diff --git a/pcsx2/GS/Renderers/Vulkan/GSTextureVK.h b/pcsx2/GS/Renderers/Vulkan/GSTextureVK.h
+index 006aaaf..9e36c77 100644
+--- a/pcsx2/GS/Renderers/Vulkan/GSTextureVK.h
++++ b/pcsx2/GS/Renderers/Vulkan/GSTextureVK.h
+@@ -69,6 +69,8 @@ public:
+ 	void OverrideImageLayout(Layout new_layout);
+ 
+ 	void TransitionToLayout(VkCommandBuffer command_buffer, Layout new_layout);
++	// ps2x (11 Dec 2026, zero copy): fill the whole texture from a GPU buffer the own renderer wrote (no CPU copy)
++	bool ps2xUpdateFromGpuBuffer(VkBuffer buffer, u32 width, u32 height);
+ 	void TransitionSubresourcesToLayout(
+ 		VkCommandBuffer command_buffer, int start_level, int num_levels, Layout old_layout, Layout new_layout);
+ 
 diff --git a/pcsx2/GSDumpReplayer.cpp b/pcsx2/GSDumpReplayer.cpp
 index 9c31bb8..503a542 100644
 --- a/pcsx2/GSDumpReplayer.cpp
