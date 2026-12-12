@@ -74,7 +74,7 @@ jobs:
           mkdir -p ffm && cd ffm
           gh release download -R BtbN/FFmpeg-Builds latest -p 'ffmpeg-n8.*win64-gpl-shared-8.*.zip' -D . || gh release download -R BtbN/FFmpeg-Builds latest -p '*win64-gpl-shared-8.*.zip' -D .
           ls -la
-          unzip -qo *.zip
+          7z x -y *.zip > /dev/null   # 12 Dec: the Windows runner image has no unzip any more
           D=$(find . -maxdepth 1 -type d -name 'ffmpeg-*' | head -1)
           mkdir -p ../out/ffmpeg   # eigener Unterordner, nicht im DLL-Suchpfad (die Bridge laedt sie mit vollem Pfad)
           for n in avcodec-62 avformat-62 avutil-60 swresample-6 swscale-9; do cp "$D/bin/$n.dll" ../out/ffmpeg/ && echo "$n.dll"; done
