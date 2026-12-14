@@ -1980,8 +1980,8 @@ namespace ps2xmenu
 		int zwischen = 0;        // in-between frames: 0 interpolate (smoothest, one frame later), 1 extrapolate (no added delay)
 		int fsr = 0;             // own renderer: AMD FSR 1 upscaling of the PS2 picture, 0 off, 2 or 3 times
 		int api = 0;             // own renderer: 0 OpenGL, 1 Vulkan (grafik_api / renderer_api)
-		int scale = 1;           // own renderer: real internal resolution, 1 = PS2, 2 = twice the width and height (eigene_aufloesung / render_scale)
-		int fx = 0;              // Effects (vkBasalt): 0 off, 1 original-plus, 2 clear, 3 cinematic - applies on the next start
+		int scale = ps2xAufSteamDeck() ? 1 : 2;   // own renderer: real internal resolution; 14 Dec: default 2x on a PC, 1x on the Steam Deck
+		int fx = 2;              // Effects: 0 off, 1 original-plus, 2 clear, 3 cinematic; 14 Dec: default clear (the own renderer applies it)
 		bool hdText = true;      // Re-typeset text pages (TeX Gyre), takes precedence over packs
 		bool mausMitPad = false; // mouse and gamepad together (issues #20/#25): aiming with the right stick or gyro does not release the captured mouse
 		bool showInput = false;  // Input display top left (debug), separate from the FPS display
