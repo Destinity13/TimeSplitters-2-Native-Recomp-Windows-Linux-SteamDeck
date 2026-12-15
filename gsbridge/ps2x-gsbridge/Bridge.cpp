@@ -1500,6 +1500,7 @@ namespace ps2xext
 	std::atomic<long long> lastMs{0};
 	GSTexture* tex = nullptr;
 	std::atomic<long long> mergedMs{0};   // last time the picture went into PCSX2's merged frame (then no overlay)
+	std::atomic<int> rechteck{0};   // picture rectangle in window pixels (w << 16 | h) for the renderer's own final scaling (option 71)
 	void draw(ImDrawList* dl);
 	// GS thread: upload a new picture into the texture (under mx)
 	bool upload()
@@ -1572,7 +1573,23 @@ void ps2xext::draw(ImDrawList* dl)
 	}
 	if (!tex) return;
 	ps2xImSpiel spiel(dl);
-	dl->AddImage(reinterpret_cast<ImTextureID>(tex->GetNativeHandle()), spiel.o, ImVec2(spiel.o.x + spiel.ds.x, spiel.o.y + spiel.ds.y));
+	// 15 Dec 2026 (user: soft double picture, crooked sizes): the whole picture rectangle (not the part clipped to the window,
+	// issue #25) goes to the renderer (option 71), which scales its picture to exactly that size itself (Lanczos, sharpening
+	// after it). Then this is a 1:1 copy at whole pixels, no second soft stretch. PS2XGS_RECT1ZU1=0 = old way.
+	static const bool einsZuEins = [] { const char* e = std::getenv("PS2XGS_RECT1ZU1"); return !(e && *e == '0'); }();
+	float r4[4] = {0, 0, 0, 0}; ps2xSpielRect(r4);
+	const ImGuiIO& io = ImGui::GetIO();
+	const float ww = static_cast<float>(g_gs_device->GetWindowWidth());
+	const float sk = ww > 0.0f ? io.DisplaySize.x / ww : 1.0f;
+	const int rw = static_cast<int>(std::lround((r4[2] - r4[0]) * sk)), rh = static_cast<int>(std::lround((r4[3] - r4[1]) * sk));
+	if (einsZuEins && rw >= 16 && rh >= 16 && rw < 32768 && rh < 32768)
+	{
+		ps2xext::rechteck.store((rw << 16) | rh);
+		const ImVec2 a0(std::floor(r4[0] * sk + 0.5f), std::floor(r4[1] * sk + 0.5f));
+		dl->AddImage(reinterpret_cast<ImTextureID>(tex->GetNativeHandle()), ImVec2(a0.x - spiel.o.x, a0.y - spiel.o.y), ImVec2(a0.x - spiel.o.x + rw, a0.y - spiel.o.y + rh));
+	}
+	else
+		dl->AddImage(reinterpret_cast<ImTextureID>(tex->GetNativeHandle()), spiel.o, ImVec2(spiel.o.x + spiel.ds.x, spiel.o.y + spiel.ds.y));
 	static long long shown = 0;
 	if ((shown++ % 600) == 0) std::fprintf(stderr, "[ps2xgs] own renderer picture shown %lld (%dx%d in %.0fx%.0f)\n", shown, w, h, spiel.ds.x, spiel.ds.y);
 }
@@ -7536,6 +7553,7 @@ PS2XGS_API int ps2xgs_option(int id, int fallback)
 		const float hz = g_gs_device ? g_gs_device->GetWindowInfo().surface_refresh_rate : 0.0f;
 		return (vs && hz > 1.0f && hz < 1000.0f) ? static_cast<int>(hz * 1000.0f + 0.5f) : 0;
 	}
+	if (id == 71) return ps2xext::rechteck.load();   // own renderer: size of the picture rectangle in window pixels (w << 16 | h), 0 = unknown
 	if (id == 10) return ps2xosd::zoomAktiv.load() ? 1 : 0;
 	if (id == 70) { std::lock_guard<std::mutex> lk(ps2xmenu::m); return ps2xmenu::cfg.filter; }   // own renderer: texture filter of the menu
 	if (id == 19) { static const bool lg = std::getenv("TS2_IMPACT_LOG") != nullptr; if (lg) std::fprintf(stderr, "[Online+] damage %d\n", fallback); ps2xosd::schadenStaerke.store(std::clamp(fallback, 1, 100)); ps2xosd::schadenMs.store(ps2xosd::jetztMs()); return fallback; } // player took damage
