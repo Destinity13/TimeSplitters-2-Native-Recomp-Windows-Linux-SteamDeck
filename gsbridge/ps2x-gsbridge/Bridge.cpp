@@ -31,7 +31,9 @@
 #include "common/CrashHandler.h"
 #include "common/FileSystem.h"
 #include "common/Image.h"
-#if defined(ENABLE_VULKAN) && !defined(_WIN32) && !defined(__APPLE__)
+// 15 Dec 2026: zero copy stays off (bridge 166 failed to load: its Vulkan half lives in a GSDeviceVK.cpp patch that the CI tree
+// does not have, "undefined symbol ps2xVkSharedAlloc"). PS2X_NULLKOPIE_BAUEN=1 at build time turns it back on.
+#if defined(ENABLE_VULKAN) && !defined(_WIN32) && !defined(__APPLE__) && defined(PS2X_NULLKOPIE_BAUEN)
 #define PS2X_NULLKOPIE 1
 // GSDeviceVK.cpp (patch): the Vulkan side of the zero copy path, kept there so the bridge needs no Vulkan/X11 headers
 int ps2xVkSharedAlloc(unsigned long long bytes, int* fds, unsigned long long* sizes, unsigned char* uuid16);
