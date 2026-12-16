@@ -10,3 +10,9 @@ else()
 	set_target_properties(ps2xgs PROPERTIES CXX_VISIBILITY_PRESET hidden C_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 	target_link_options(ps2xgs PRIVATE "-Wl,--exclude-libs,ALL")
 endif()
+
+# 16 Dec 2026 (bridge 168): zero copy picture path on Linux (the own renderer writes its picture into Vulkan memory shared
+# with PCSX2's device; measured: GL thread -20 %, present -74 %, whole game -8.5 % CPU). Its Vulkan half is in pcsx2_ps2x.patch.
+if(NOT WIN32 AND NOT APPLE)
+	target_compile_definitions(ps2xgs PRIVATE PS2X_NULLKOPIE_BAUEN)
+endif()
