@@ -9,21 +9,27 @@ Windows, Linux and Steam Deck · USA and PAL disc · online co-op for 4 PCs · c
 [![Downloads](https://img.shields.io/github/downloads/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/total?style=for-the-badge&label=downloads&color=2ea44f)](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases)
 [![Discord](https://img.shields.io/badge/Discord-join%20us-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/2pG9a8HNSh)
 [![Steam Deck](https://img.shields.io/badge/Steam%20Deck-60%20fps-1a9fff?style=for-the-badge&logo=steamdeck&logoColor=white)](#play-it)
+[![Play on RecompLauncher](https://img.shields.io/badge/play%20on-RecompLauncher-8a2be2?style=for-the-badge)](https://recomplauncher.com)
+[![Achievements](https://img.shields.io/badge/achievements-98-f2c230?style=for-the-badge)](docs/ACHIEVEMENTS.md)
+[![1.6 Beta](https://img.shields.io/badge/1.6%20beta-own%20renderer-e05d44?style=for-the-badge)](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/tag/v1.6.0-beta1)
 
 [![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4?logo=windows&logoColor=white)](#play-it)
 [![Linux](https://img.shields.io/badge/Linux-any%20distro-fcc624?logo=linux&logoColor=black)](#play-it)
 [![Listed on PlayPorted](https://playported.com/badge.svg)](https://playported.com/ports/1340-timesplitters-2/)
+[![Awesome-REA case study](https://img.shields.io/badge/Awesome--REA-case%20study-222?logo=awesomelists&logoColor=white)](https://awesomerea.org/resources/crystal-cut/)
+[![Crystal Engine](https://img.shields.io/badge/renderer-Crystal%20Engine-00b4d8)](https://github.com/Destinity13/crystal-engine)
 [![Verified](https://img.shields.io/badge/verified-frame%20by%20frame-orange)](docs/VERIFICATION.md)
 [![AI-assisted](https://img.shields.io/badge/AI--assisted-Claude-d97757)](#ai-disclosure)
 [![License](https://img.shields.io/badge/license-GPL--3.0-green)](LICENSE)
 
-[Why it's different](#not-emulated-recompiled) · [Numbers](#by-the-numbers) · [Own renderer](#our-own-renderer) · [Play it](#play-it) · [Online](#online) · [Restored content](#restored-from-the-disc) · [Gallery](#gallery) · [FAQ](#faq) · [Discord](https://discord.gg/2pG9a8HNSh)
+[Why it's different](#not-emulated-recompiled) · [Numbers](#by-the-numbers) · [Own renderer](#our-own-renderer) · [Play it](#play-it) · [Achievements](#achievements) · [Online](#online) · [Restored content](#restored-from-the-disc) · [Gallery](#gallery) · [Find us](#where-you-find-us) · [FAQ](#faq) · [Discord](https://discord.gg/2pG9a8HNSh)
 
 </div>
 
 > [!IMPORTANT]
-> **Crystal Cut 1.5.5 is out:** the performance update. Half the CPU time for the game thread, online co-op for up to 4 players, 98 achievements. [Patch notes](news/2026-12-10-patch-notes-1-5-5.md)<br>
+> **Crystal Cut 1.5.5 is the current version:** half the CPU time for the game thread, online co-op for up to 4 players, **98 achievements** right in the game. [Patch notes](news/2026-12-10-patch-notes-1-5-5.md) · [All achievements](docs/ACHIEVEMENTS.md)<br>
 > **Crystal Cut 1.6 Beta 1 is out: our own renderer.** 4x at a locked 60 fps, 69 to 89 % less GPU work, 6x resolution. Public test build. [Download](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/tag/v1.6.0-beta1) · [The big devlog](news/2026-12-17-devlog-new-renderer-1-6-beta-1.md)<br>
+> **Play it on [RecompLauncher](https://recomplauncher.com)** and your unlocks show up on your RecompLauncher profile too.<br>
 > **[Join the Discord](https://discord.gg/2pG9a8HNSh)** for test builds, quick help and people to play online with.
 
 <!-- news:start -->
@@ -59,20 +65,23 @@ That is why it runs at 60 fps on a Steam Deck, why it can play online with up to
 
 ## Our own renderer
 
-<img src="docs/img/own-renderer.png" width="100%" alt="Our own renderer: real anti aliasing, 144 Hz, pixel exact, OpenGL and Vulkan">
+<img src="news/img/2026-12-17-chart-gpu-work.png" width="100%" alt="GPU work of our first own renderer and the new renderer at 1x to 4x">
 
-Up to 1.5.5 the picture is drawn by the graphics part of PCSX2. The next release draws it with **our own GPU renderer**, built from the drawing code of this port and checked pixel by pixel against the old one.
+Up to 1.5.5 the picture was drawn by the graphics part of PCSX2. Since **1.6 Beta** it is drawn by **our own GPU renderer**, written for this game: real render targets, the GPU's own rasterizer, depth test and blending, real GPU textures. The PS2's rules stay exact: same memory layout, same blending, same texture filtering, checked frame by frame.
 
-**Why that is a big deal:** an emulator only knows the finished pixels. We draw every triangle ourselves, so we know where everything is and where it moves. That opens doors no PS2 emulator has:
+| Same PC, same route | First own renderer | New renderer (1.6) |
+|---|---|---|
+| GPU work at 4x | 2422 | **759 (-69 %)** |
+| Lowest fps at 4x | 25.1 | **59.9** |
+| Frames over 20 ms at 4x | 63 | **0** |
+| Graphics card power at 4x | 171 W | **100 W** |
+| Highest resolution without a single drop | 2x | **4x** (6x playable) |
 
-- **Real resolution, no upscaler.** Every pixel computed several times at full detail, textures sampled at full precision. Not a filter that guesses, the real thing. A desktop GPU is at about 6 % today, so there is a lot of room.
-- **Real anti aliasing.** MSAA 4x and 8x smooth the edges where they are drawn. 60.4 fps with 8x on PC.
-- **144 Hz from a 60 fps game.** The game logic stays at 60. The renderer builds the frames in between from the moving geometry.
-- **FSR 3, FSR 4 and DLSS.** Modern upscalers need to know how things move. We have exactly that data.
-- **The Steam Deck at a steady 60.** The game never waits for the GPU anymore: 470 ms of waiting per second became 7 ms.
-- **OpenGL and Vulkan,** both pixel exact.
+- **Real resolution, no upscaler.** At 4x every PS2 pixel is really drawn 16 times, textures sampled at full precision.
+- **Runs on any OpenGL 4.5 graphics card,** not an AMD-only or high-end trick.
+- **The settings do what they say:** resolution 1x to 6x, edge smoothing, AMD CAS, texture quality and filtering, checked on zoomed screenshots.
 
-Before it ships, everything the old graphics could do has to work with it too: resolution, texture packs, HD text, FXAA, CAS, color and TV filters. The old renderer stays in as a hidden fallback. Progress: [devlog](news/2026-12-10-devlog-own-renderer.md)
+The renderer is its own project now: **[Crystal Engine](https://github.com/Destinity13/crystal-engine)**, a GS renderer built for recompiled PS2 games. The whole story with every number: **[the big devlog](news/2026-12-17-devlog-new-renderer-1-6-beta-1.md)**.
 
 ## Original vs Crystal Cut
 
@@ -86,7 +95,7 @@ Before it ships, everything the old graphics could do has to work with it too: r
 | **Controls** | DualShock 2 | any gamepad, mouse and keyboard, modern aiming, everything rebindable |
 | **Content** | what the menus showed | plus 9 Arcade maps, 25 characters, One on One, cut story enemies, found on the disc |
 | **Discs** | USA or PAL, PAL at 50 Hz | one download for both, PAL at 60 Hz, both play together online |
-| **Achievements** | none | 98, right in the game |
+| **Achievements** | none | [98, right in the game](docs/ACHIEVEMENTS.md), also on RecompLauncher |
 
 <table>
 <tr>
@@ -109,6 +118,9 @@ Before it ships, everything the old graphics could do has to work with it too: r
 4. Pick **Original** or **Online+** and press **Start Game**.
 
 Nothing to install. Each package brings its own compiler and prebuilt libraries. Every step with pictures: **[the guide](docs/GUIDE.md)**.
+
+> [!TIP]
+> **Prefer one launcher for all your recompiled games?** Crystal Cut is on **[RecompLauncher](https://recomplauncher.com)**. Install and start it from there and your achievements are synced to your RecompLauncher profile.
 
 <table>
 <tr><th width="33%">🪟 Windows 10 / 11</th><th width="33%">🐧 Linux</th><th width="33%">🎮 Steam Deck</th></tr>
@@ -143,6 +155,17 @@ Updating: start the launcher and press **Update**. Saves and settings are kept.
 <td><sub><b>Options:</b> presets (Crystal Cut, Original, Steam Deck 60 fps, Performance, Low stimulus) and a switch for everything.</sub></td>
 </tr>
 </table>
+
+## Achievements
+
+**98 achievements, 1,434 points**, for everyone, right in the game. A popup shows each unlock, a profile with progress unlocks what it has earned when you load it, and started from RecompLauncher every unlock lands on your RecompLauncher profile too.
+
+| Story | Challenges | Arcade League | Awards | Career |
+|---|---|---|---|---|
+| 34 | 31 | 20 | 3 | 10 |
+| clear every level on every difficulty, co-op counts | gold and platinum in every challenge | gold in every series, up to platinum in all of it | collect arcade awards | kills, headshots, distance, play time |
+
+The full list with how to unlock each one: **[ACHIEVEMENTS](docs/ACHIEVEMENTS.md)**
 
 ## Online
 
@@ -223,6 +246,16 @@ Everything we found, including what can't be played: [1.3.0 patch notes](news/20
 
 <sub>All pictures straight from the port on the author's own disc. No AI upscaling, no texture pack.</sub>
 
+## Where you find us
+
+| | |
+|---|---|
+| **[RecompLauncher](https://recomplauncher.com)** | install, play and get achievements, next to other recompiled games |
+| **[PlayPorted](https://playported.com/ports/1340-timesplitters-2/)** | the catalog of native PC ports, listed as playable |
+| **[Awesome-REA](https://awesomerea.org/resources/crystal-cut/)** | featured as a case study |
+| **[Recompiled games list](https://github.com/wangxiaoxiang5599/recompiled-games-list)** · **[Reverse engineering atlas](https://github.com/jammyfu/reverse-engineering-atlas)** · **[Open ports](https://github.com/Kymie131/openportsgames)** | community lists of recompiled and ported games |
+| **[Discord](https://discord.gg/2pG9a8HNSh)** · **[r/TimeSplitters](https://www.reddit.com/r/timesplitters/)** | the community |
+
 ## FAQ
 
 | | |
@@ -246,6 +279,7 @@ Everything we found, including what can't be played: [1.3.0 patch notes](news/20
 | [ONLINE](docs/ONLINE.md) · [host a gateway](server/README.md) | how online play works |
 | [PERFORMANCE](docs/PERFORMANCE.md) · [VERIFICATION](docs/VERIFICATION.md) · [FINDINGS](docs/FINDINGS.md) | the technical side: measurements, how every change is checked, every bug found against PCSX2 |
 | [BUILDING](docs/BUILDING.md) · [Launcher](launcher/README.md) | how the game is built on your PC, the launcher source |
+| [ACHIEVEMENTS](docs/ACHIEVEMENTS.md) | all 98 achievements and how they unlock |
 | [CHANGELOG](docs/CHANGELOG.md) · [KNOWN_ISSUES](docs/KNOWN_ISSUES.md) · [News](news/README.md) | every release, open issues, all posts |
 | [LEGAL](LEGAL.md) | what you need, what is in the download, licenses, privacy online |
 
@@ -260,7 +294,7 @@ flowchart LR
     V --> B
     I --> B
     RT["runtime: kernel · DMA · timing · network"] --> B
-    B -->|"drawing commands"| GS["own GPU renderer<br/>OpenGL / Vulkan<br/>(PCSX2 GS up to 1.5.5)"]
+    B -->|"drawing commands"| GS["Crystal Engine GPU renderer<br/>(PCSX2 GS up to 1.5.5)"]
     B -->|"sound"| S["SPU2"]
     B -->|"online"| G["gateway"]
 ```
@@ -279,7 +313,7 @@ Everything in detail: **[LEGAL](LEGAL.md)**.
 
 ## Credits
 
-[PS2Recomp](https://github.com/ran-j/PS2Recomp) (recompiler and runtime base) · [PCSX2](https://pcsx2.net) (the hardware reference, GS/SPU2) · [ps2autotests](https://github.com/unknownbrackets/ps2autotests) · ps2sdk and the PS2 homebrew community · c0la for the community servers · Lowkas, who tests every Windows build and still thinks his PC got faster · everyone who reported bugs, sent logs and clips.
+[PS2Recomp](https://github.com/ran-j/PS2Recomp) (recompiler and runtime base) · [PCSX2](https://pcsx2.net) (the hardware reference, GS/SPU2) · [RecompLauncher](https://recomplauncher.com) and the [Recomp Achievements SDK](https://github.com/elripalda/RecompAchievements) · [rcheevos](https://github.com/RetroAchievements/rcheevos) (the achievement rule runtime) · [ps2autotests](https://github.com/unknownbrackets/ps2autotests) · ps2sdk and the PS2 homebrew community · c0la for the community servers · Lowkas, who tests every Windows build and still thinks his PC got faster · everyone who reported bugs, sent logs and clips.
 
 ## AI disclosure
 
