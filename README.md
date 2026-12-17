@@ -23,7 +23,7 @@ Windows, Linux and Steam Deck · USA and PAL disc · online co-op for 4 PCs · c
 
 > [!IMPORTANT]
 > **Crystal Cut 1.5.5 is out:** the performance update. Half the CPU time for the game thread, online co-op for up to 4 players, 98 achievements. [Patch notes](news/2026-12-10-patch-notes-1-5-5.md)<br>
-> **Coming next: our own renderer.** Steady 60 fps on the Steam Deck, real anti aliasing and 144 Hz. [Read the devlog](news/2026-12-10-devlog-own-renderer.md)<br>
+> **Crystal Cut 1.6 Beta 1 is out: our own renderer.** 4x at a locked 60 fps, 69 to 89 % less GPU work, 6x resolution. Public test build. [Download](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/tag/v1.6.0-beta1) · [The big devlog](news/2026-12-17-devlog-new-renderer-1-6-beta-1.md)<br>
 > **[Join the Discord](https://discord.gg/2pG9a8HNSh)** for test builds, quick help and people to play online with.
 
 <!-- news:start -->
@@ -31,7 +31,7 @@ Windows, Linux and Steam Deck · USA and PAL disc · online co-op for 4 PCs · c
 
 <table>
 <tr>
-<td width="50%" valign="top"><a href="news/2026-12-10-devlog-own-renderer.md"><img src="docs/img/own-renderer.png" width="100%" alt=""></a><br><sub>2026-12-10 · Devlog</sub><br><b><a href="news/2026-12-10-devlog-own-renderer.md">Our own renderer: 60 fps on the Steam Deck</a></b></td>
+<td width="50%" valign="top"><a href="news/2026-12-17-devlog-new-renderer-1-6-beta-1.md"><img src="news/img/2026-12-17-chart-gpu-work.png" width="100%" alt=""></a><br><sub>2026-12-17 · Devlog · 1.6 Beta 1</sub><br><b><a href="news/2026-12-17-devlog-new-renderer-1-6-beta-1.md">The new renderer, all the way down</a></b></td>
 <td width="50%" valign="top"><a href="news/2026-12-10-patch-notes-1-5-5.md"><img src="docs/img/by-the-numbers.png" width="100%" alt=""></a><br><sub>2026-12-10 · Release</sub><br><b><a href="news/2026-12-10-patch-notes-1-5-5.md">Crystal Cut 1.5.5: the performance update</a></b></td>
 </tr>
 </table>

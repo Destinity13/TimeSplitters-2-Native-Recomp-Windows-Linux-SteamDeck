@@ -4,6 +4,8 @@ Patch notes, dev logs and what we're working on next. The same posts also show u
 
 | Date | Post | Type |
 |---|---|---|
+| 2026-12-17 | **[Devlog: The new renderer, all the way down (1.6 Beta 1)](2026-12-17-devlog-new-renderer-1-6-beta-1.md)** | Devlog |
+| 2026-12-17 | **[Crystal Cut 1.6 Beta 1: our own renderer (pre-release)](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/tag/v1.6.0-beta1)** | Beta |
 | 2026-12-13 | [Devlog: Our own renderer, part 2](2026-12-13-devlog-own-renderer-part-2.md) | Devlog |
 | 2026-12-04 | **[The TS2 Crystal Cut Discord is live](2026-12-04-discord-is-live.md)** | Community |
 | 2026-12-04 | **[Crystal Cut 1.5: The Rework](2026-12-03-patch-notes-1-5-0.md)** | Release |
