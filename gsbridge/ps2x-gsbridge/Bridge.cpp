@@ -1192,6 +1192,7 @@ using KeySym = unsigned long;
 #define None 0
 #endif
 static Display* s_display = nullptr; // = window exists (points to the HWND)
+static void* s_sdlWin = nullptr;   // Linux only (native Wayland window)
 static Window s_window = None;
 static int ps2x_mkdir(const char* p, int) { return _mkdir(p); }
 static int ps2x_setenv(const char* k, const char* v, int ow) { if (!ow && std::getenv(k)) return 0; return _putenv_s(k, v); }
@@ -1218,6 +1219,7 @@ using KeySym = unsigned long;
 #define None nullptr
 #endif
 static Display* s_display = nullptr; // = window exists (points to the ANativeWindow)
+static void* s_sdlWin = nullptr;   // Linux only (native Wayland window)
 static Window s_window = None;
 static int ps2x_mkdir(const char* p, int m) { return mkdir(p, static_cast<mode_t>(m)); }
 static int ps2x_setenv(const char* k, const char* v, int ow) { return setenv(k, v, ow); }
@@ -1232,6 +1234,11 @@ enum : KeySym { XK_BackSpace = 0xff08, XK_Tab = 0xff09, XK_Return = 0xff0d, XK_E
 #include <sys/stat.h>
 static Display* s_display = nullptr;
 static Window s_window = None;
+// 17 Dec 2026 (user: "that is not the right resolution, crooked numbers"; his KDE: 3440x1440 at 125 %, X11 apps at 150 %):
+// under XWayland the window got 4128x1728 X pixels and KWin shrank the picture again to 3440x1440 (soft, 44 % extra work).
+// On Wayland the window is now a native Wayland surface (SDL3 video, fractional scaling): the picture is exactly the
+// monitor's pixels. PS2XGS_X11=1 = the old X11 window. Hidden test windows stay on X11.
+struct SDL_Window; static SDL_Window* s_sdlWin = nullptr;
 static int ps2x_mkdir(const char* p, int m) { return mkdir(p, static_cast<mode_t>(m)); }
 static int ps2x_setenv(const char* k, const char* v, int ow) { return setenv(k, v, ow); }
 #endif
@@ -1547,6 +1554,7 @@ namespace ps2xext
 	std::atomic<long long> lastMs{0};
 	GSTexture* tex = nullptr;
 	std::atomic<long long> mergedMs{0};   // last time the picture went into PCSX2's merged frame (then no overlay)
+	std::atomic<int> monitorH{0};   // 17 Dec 2026: real pixel height of the monitor the window opened on (option 72)
 	std::atomic<int> rechteck{0};   // picture rectangle in window pixels (w << 16 | h) for the renderer's own final scaling (option 71)
 	void draw(ImDrawList* dl);
 	// GS thread: upload a new picture into the texture (under mx)
@@ -5546,6 +5554,7 @@ namespace ps2xin
 	void toggleFullscreen(Display* d, Window w)
 	{
 		fullscreen = !fullscreen;
+		if (s_sdlWin) { SDL_SetWindowFullscreen(s_sdlWin, fullscreen); return; }
 		XEvent e{};
 		e.xclient.type = ClientMessage;
 		e.xclient.window = w;
@@ -5804,7 +5813,7 @@ namespace ps2xmenu
 			VMManager::ApplySettings();
 			Console.WriteLn(fmt::format("[ps2xmenu] Einstellungen angewendet ({:.0f} ms)", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()));
 		}
-		if (fsPending.exchange(false) && s_display && s_window != None)
+		if (fsPending.exchange(false) && ((s_display && s_window != None) || s_sdlWin))
 		{
 			bool want;
 			{ std::lock_guard<std::mutex> lk(m); want = cfg.fullscreen; }
@@ -6378,9 +6387,275 @@ int FileSystem::OpenFDFileContent(const char*) { return -1; }
 void AndroidUpdatePadVibration(u32, float, float) {}
 #endif
 #else
+// ---------------------------------------------------------------------------------------------------------------------
+// Native Wayland window (17 Dec 2026), see s_sdlWin. Same input paths as the X11 window below: keys go through ps2xKey with
+// X keysyms, buttons through the same capture / menu logic, captured mouse movement as unaccelerated relative counts.
+static bool ps2xSdlGewuenscht()
+{
+	if (const char* e = std::getenv("PS2XGS_X11"); e && *e == '1') return false;
+	if (const char* e = std::getenv("PS2X_HIDE_WINDOW"); e && *e == '1') return false;   // hidden test windows: X11
+	if (const char* e = std::getenv("PS2XGS_WAYLAND"); e && *e == '1') { const char* wd = std::getenv("WAYLAND_DISPLAY"); return wd && *wd; }
+	// Steam Deck / gamescope: stays on the tested X11 window (gamescope scales itself, no mixed monitor scales there)
+	if (std::getenv("GAMESCOPE_WAYLAND_DISPLAY") || std::getenv("SteamDeck") || ps2xAufSteamDeck()) return false;
+	const char* wd = std::getenv("WAYLAND_DISPLAY");
+	return wd && *wd;
+}
+static unsigned long ps2xSdlKeySym(SDL_Keycode k)
+{
+	if (k >= 0x20 && k < 0x7f) return static_cast<unsigned long>(k);   // printable: X keysym = character (unshifted, like XLookupKeysym(.., 0))
+	switch (k)
+	{
+		case SDLK_RETURN: return 0xff0d; case SDLK_ESCAPE: return 0xff1b; case SDLK_BACKSPACE: return 0xff08; case SDLK_TAB: return 0xff09;
+		case SDLK_DELETE: return 0xffff; case SDLK_INSERT: return 0xff63; case SDLK_HOME: return 0xff50; case SDLK_END: return 0xff57;
+		case SDLK_PAGEUP: return 0xff55; case SDLK_PAGEDOWN: return 0xff56; case SDLK_LEFT: return 0xff51; case SDLK_UP: return 0xff52;
+		case SDLK_RIGHT: return 0xff53; case SDLK_DOWN: return 0xff54; case SDLK_LSHIFT: return 0xffe1; case SDLK_RSHIFT: return 0xffe2;
+		case SDLK_LCTRL: return 0xffe3; case SDLK_RCTRL: return 0xffe4; case SDLK_CAPSLOCK: return 0xffe5; case SDLK_LALT: return 0xffe9;
+		case SDLK_RALT: return 0xffea; case SDLK_LGUI: return 0xffeb; case SDLK_RGUI: return 0xffec; case SDLK_PAUSE: return 0xff13;
+		case SDLK_KP_ENTER: return 0xff8d; case SDLK_KP_PLUS: return 0xffab; case SDLK_KP_MINUS: return 0xffad; case SDLK_KP_MULTIPLY: return 0xffaa;
+		case SDLK_KP_DIVIDE: return 0xffaf; case SDLK_KP_PERIOD: return 0xffae;
+		default: break;
+	}
+	if (k >= SDLK_F1 && k <= SDLK_F12) return 0xffbe + static_cast<unsigned long>(k - SDLK_F1);
+	if (k >= SDLK_KP_1 && k <= SDLK_KP_9) return 0xffb1 + static_cast<unsigned long>(k - SDLK_KP_1);
+	if (k == SDLK_KP_0) return 0xffb0;
+	return 0;
+}
+static bool ps2xSdlFangen()
+{
+	if (!s_sdlWin || SDL_GetKeyboardFocus() != s_sdlWin) return false;
+	if (!SDL_SetWindowRelativeMouseMode(s_sdlWin, true)) return false;
+	ps2xin::mausNeu.store(true);
+	ps2xin::mausDX.store(0); ps2xin::mausDY.store(0);
+	ps2xin::mausAktivMs.store(ps2xin::jetztMs()); ps2xin::mausGefangen.store(true);
+	return true;
+}
+static void ps2xSdlLoslassen() { if (s_sdlWin) SDL_SetWindowRelativeMouseMode(s_sdlWin, false); }
+// the monitor the game opens on: the one under the mouse pointer, or PS2XGS_MONITOR (part of the name, or "widest")
+static SDL_DisplayID ps2xSdlMonitor()
+{
+	SDL_DisplayID d = SDL_GetPrimaryDisplay();
+	{ float mx = 0.f, my = 0.f; SDL_GetGlobalMouseState(&mx, &my); SDL_Point pt{static_cast<int>(mx), static_cast<int>(my)}; if (SDL_DisplayID dm = SDL_GetDisplayForPoint(&pt)) d = dm; }
+	if (const char* want = std::getenv("PS2XGS_MONITOR"); want && *want)
+	{
+		int n = 0;
+		if (SDL_DisplayID* ids = SDL_GetDisplays(&n))
+		{
+			int best = 0;
+			for (int i = 0; i < n; ++i)
+			{
+				const char* nm = SDL_GetDisplayName(ids[i]); const SDL_DisplayMode* dm = SDL_GetDesktopDisplayMode(ids[i]);
+				if (std::strcmp(want, "widest") == 0) { if (dm && dm->w > best) { best = dm->w; d = ids[i]; } }
+				else if (nm && std::strstr(nm, want)) { d = ids[i]; break; }
+			}
+			SDL_free(ids);
+		}
+	}
+	return d;
+}
+static int ps2xSdlMonitorPixelHoehe(SDL_DisplayID d)
+{
+	const SDL_DisplayMode* dm = SDL_GetDesktopDisplayMode(d);
+	return dm ? static_cast<int>(std::lround(dm->h * (dm->pixel_density > 0.f ? dm->pixel_density : 1.f))) : 0;
+}
+// 17 Dec 2026: the own renderer asks for the monitor height (its "Auto" resolution) before the window exists: then the
+// monitor is looked up once with a short-lived SDL video connection (closed again; the window thread opens its own).
+static int ps2xMonitorHoehe()
+{
+	if (const int h = ps2xext::monitorH.load()) return h;
+	if (!ps2xSdlGewuenscht()) return 0;
+	SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland");
+	if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) return 0;
+	const int h = ps2xSdlMonitorPixelHoehe(ps2xSdlMonitor());
+	SDL_QuitSubSystem(SDL_INIT_VIDEO);
+	std::fprintf(stderr, "[ps2x] monitor looked up before the window: %d pixels high\n", h);
+	return h;
+}
+static bool ps2xSdlFenster()
+{
+	SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland");
+	SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE, "0");   // raw counts, like XInput2 raw motion
+	SDL_SetHint(SDL_HINT_APP_ID, ps2xmenu::cfgName());
+	if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) { std::fprintf(stderr, "[ps2x] Wayland window not available (%s), using X11\n", SDL_GetError()); return false; }
+	// Window size in logical units: the configured size was meant in pixels; never larger than 85 % of the usable area.
+	const SDL_DisplayID d = ps2xSdlMonitor();
+	{   // all monitors in the log
+		int n = 0;
+		if (SDL_DisplayID* ids = SDL_GetDisplays(&n))
+		{
+			for (int i = 0; i < n; ++i) { const char* nm = SDL_GetDisplayName(ids[i]); const SDL_DisplayMode* dm = SDL_GetDesktopDisplayMode(ids[i]);
+				std::fprintf(stderr, "[ps2x] monitor %d: %s, %dx%d (logical), %d pixels high%s\n", i, nm ? nm : "?", dm ? dm->w : 0, dm ? dm->h : 0, ps2xSdlMonitorPixelHoehe(ids[i]), ids[i] == d ? " <- game" : ""); }
+			SDL_free(ids);
+		}
+	}
+	const float sc = std::max(1.0f, SDL_GetDisplayContentScale(d));
+	int w = static_cast<int>(ps2xFensterMass(false) / sc), h = static_cast<int>(ps2xFensterMass(true) / sc);
+	SDL_Rect ub{}; if (SDL_GetDisplayUsableBounds(d, &ub) && ub.w > 0 && ub.h > 0)
+	{ const float f = std::min({1.0f, ub.w * 0.85f / w, ub.h * 0.85f / h}); w = static_cast<int>(w * f); h = static_cast<int>(h * f); }
+	// the window (and its fullscreen) on the chosen monitor: on Wayland SDL passes this display as the fullscreen output
+	const SDL_PropertiesID cp = SDL_CreateProperties();
+	SDL_SetStringProperty(cp, SDL_PROP_WINDOW_CREATE_TITLE_STRING, ps2xmenu::envOr("PS2X_WINDOW_TITLE", "TimeSplitters 2 (TS2 Native Recomp)"));
+	SDL_SetNumberProperty(cp, SDL_PROP_WINDOW_CREATE_X_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(d));
+	SDL_SetNumberProperty(cp, SDL_PROP_WINDOW_CREATE_Y_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(d));
+	SDL_SetNumberProperty(cp, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, w);
+	SDL_SetNumberProperty(cp, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, h);
+	SDL_SetBooleanProperty(cp, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
+	SDL_SetBooleanProperty(cp, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
+	SDL_Window* win = SDL_CreateWindowWithProperties(cp);
+	SDL_DestroyProperties(cp);
+	if (!win) { std::fprintf(stderr, "[ps2x] Wayland window failed (%s), using X11\n", SDL_GetError()); SDL_QuitSubSystem(SDL_INIT_VIDEO); return false; }
+	const SDL_PropertiesID pr = SDL_GetWindowProperties(win);
+	void* wd = SDL_GetPointerProperty(pr, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr);
+	void* ws = SDL_GetPointerProperty(pr, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr);
+	if (!wd || !ws) { SDL_DestroyWindow(win); SDL_QuitSubSystem(SDL_INIT_VIDEO); std::fprintf(stderr, "[ps2x] no Wayland surface, using X11\n"); return false; }
+	{   // window icon (ARGB like _NET_WM_ICON)
+		if (SDL_Surface* ic = SDL_CreateSurface(static_cast<int>(kTs2IconW), static_cast<int>(kTs2IconH), SDL_PIXELFORMAT_ARGB8888))
+		{
+			for (unsigned i = 0; i < kTs2IconW * kTs2IconH; ++i) static_cast<u32*>(ic->pixels)[(i / kTs2IconW) * (ic->pitch / 4) + i % kTs2IconW] = static_cast<u32>(kTs2Icon[i]);
+			SDL_SetWindowIcon(win, ic); SDL_DestroySurface(ic);
+		}
+	}
+	s_sdlWin = win;
+	ps2xext::monitorH.store(ps2xSdlMonitorPixelHoehe(d));
+	int pw = 0, ph = 0; SDL_GetWindowSizeInPixels(win, &pw, &ph);
+	s_wi.type = WindowInfo::Type::Wayland;
+	s_wi.display_connection = wd;
+	s_wi.window_handle = ws;
+	s_wi.surface_width = static_cast<u32>(pw);
+	s_wi.surface_height = static_cast<u32>(ph);
+	s_wi.surface_scale = SDL_GetWindowDisplayScale(win);
+	std::fprintf(stderr, "[ps2x] native Wayland window: %dx%d pixels (scale %.2f, monitor %s, %d pixels high)\n", pw, ph, s_wi.surface_scale, SDL_GetDisplayName(d) ? SDL_GetDisplayName(d) : "?", ps2xext::monitorH.load());
+	if (const char* fs = std::getenv("PS2XGS_FULLSCREEN"); fs && *fs == '1') { ps2xin::fullscreen = false; ps2xin::toggleFullscreen(nullptr, None); }
+	SDL_ShowWindow(win); SDL_RaiseWindow(win);
+	return true;
+}
+static void ps2xSdlPump(bool forever)
+{
+	do
+	{
+		SDL_Event ev;
+		while (SDL_PollEvent(&ev))
+		{
+			switch (ev.type)
+			{
+				case SDL_EVENT_QUIT:
+				case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+					Console.WriteLn("[ps2x] window closed -> quitting the game");
+					std::fflush(nullptr);
+					std::_Exit(0);
+				case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+					if (ev.window.data1 > 0 && ev.window.data2 > 0)
+					{
+						s_wi.surface_width = static_cast<u32>(ev.window.data1); s_wi.surface_height = static_cast<u32>(ev.window.data2);
+						s_wi.surface_scale = SDL_GetWindowDisplayScale(s_sdlWin);
+						ps2xmenu::fensterGroesse();
+						std::fprintf(stderr, "[ps2x] window now %dx%d pixels\n", ev.window.data1, ev.window.data2);
+					}
+					break;
+				case SDL_EVENT_WINDOW_ENTER_FULLSCREEN: ps2xin::fullscreen = true; break;
+				case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN: ps2xin::fullscreen = false; break;
+				case SDL_EVENT_WINDOW_FOCUS_LOST:
+					if (ps2xin::mausGefangen.exchange(false)) ps2xSdlLoslassen();
+					ps2xin::aktivA.store(0); ps2xin::keyBtns.store(0); ps2xin::keyStick.store(0);
+					break;
+				case SDL_EVENT_KEY_DOWN:
+				case SDL_EVENT_KEY_UP:
+				{
+					if (ev.key.repeat) break;
+					const unsigned long ks = ps2xSdlKeySym(ev.key.key);
+					if (!ks) break;
+					const bool down = ev.type == SDL_EVENT_KEY_DOWN;
+					if (down) { static int s_keys = 0; if (s_keys++ == 0) Console.WriteLn("[ps2x] keyboard active"); if (std::getenv("PS2X_KEYLOG")) std::fprintf(stderr, "[ps2x] key %lx\n", ks); }
+					ps2xKey(static_cast<KeySym>(ks), down, (ev.key.mod & SDL_KMOD_ALT) != 0);
+					break;
+				}
+				case SDL_EVENT_MOUSE_MOTION:
+				{
+					const float dpr = SDL_GetWindowPixelDensity(s_sdlWin);
+					ps2xmenu::mouseX.store(static_cast<int>(ev.motion.x * dpr));
+					ps2xmenu::mouseY.store(static_cast<int>(ev.motion.y * dpr));
+					ps2xin::menuZeigerMs.store(ps2xin::jetztMs());
+					if (!ps2xin::mausGefangen.load() && !ps2xin::menuMausAn() && ps2xMausWill() && !ps2xmenu::open.load() &&
+					    (ps2xAufSteamDeck() ? !ps2xin::padSeitMaus() : ps2xin::mausZurueck()))
+					{
+						if (ps2xSdlFangen() && ps2xin::padFrei.exchange(false)) std::fprintf(stderr, "[maus] captured again by moving the mouse\n");
+					}
+					else if (ps2xin::mausGefangen.load())
+					{
+						static double rx = 0.0, ry = 0.0;
+						if (ps2xin::mausNeu.exchange(false)) { rx = ry = 0.0; break; }
+						rx += ev.motion.xrel; ry += ev.motion.yrel;
+						const int ix = static_cast<int>(rx), iy = static_cast<int>(ry); rx -= ix; ry -= iy;
+						if (ix) ps2xin::mausDX.fetch_add(ix);
+						if (iy) ps2xin::mausDY.fetch_add(iy);
+					}
+					break;
+				}
+				case SDL_EVENT_MOUSE_BUTTON_DOWN:
+				case SDL_EVENT_MOUSE_BUTTON_UP:
+				{
+					// SDL: 1 left, 2 middle, 3 right, 4/5 side buttons -> X numbering 1/2/3 and 8/9
+					unsigned b = ev.button.button; if (b == 4) b = 8; else if (b == 5) b = 9;
+					const bool down = ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+					if (ps2xMausLernen(static_cast<int>(b), down)) break;
+					if (b == 8 || b == 9) { if (ps2xin::mausGefangen.load()) ps2xMausTaste(static_cast<int>(b), down); break; }
+					if (b >= 1 && b <= 3)
+					{
+						const u32 bit = (b == 1) ? 1u : (b == 3) ? 2u : 4u;
+						if (down) ps2xmenu::mouseBtn.fetch_or(bit); else ps2xmenu::mouseBtn.fetch_and(~bit);
+						if (ps2xin::mausGefangen.load()) ps2xMausTaste(static_cast<int>(b), down);
+						else if (ps2xin::menuMausAn() && !ps2xmenu::open.load() && (b == 1 || b == 3))
+						{
+							const u32 t = b == 1 ? ps2xin::CROSS : ps2xin::TRI;
+							if (down) ps2xin::menuBtns.fetch_or(t); else ps2xin::menuBtns.fetch_and(~t);
+						}
+						else if (down && b == 1 && ps2xMausWill()) ps2xSdlFangen();
+					}
+					break;
+				}
+				case SDL_EVENT_MOUSE_WHEEL:
+				{
+					const int n = ev.wheel.integer_y; if (!n) break;
+					const unsigned b = n > 0 ? 4u : 5u;
+					for (int i = 0; i < std::abs(n); ++i)
+					{
+						if (ps2xin::mausGefangen.load()) ps2xMausTaste(static_cast<int>(b), true);
+						else if (ps2xin::menuMausAn() && !ps2xmenu::open.load()) ps2xin::menuRad.fetch_add(b == 4 ? 1 : -1);
+						else ps2xmenu::wheel.fetch_add(b == 4 ? 1 : -1);
+					}
+					break;
+				}
+				default: break;
+			}
+		}
+		if (s_shutdown_requested.load()) return;
+		if (forever)
+		{
+			static int s_cursorAus = -1;
+			const int aus = ps2xmenu::open.load() ? 0 : 1;
+			if (aus != s_cursorAus) { if (aus) SDL_HideCursor(); else SDL_ShowCursor(); s_cursorAus = aus; }
+			if (ps2xin::mausGefangen.load() && !ps2xMausWill())
+			{
+				if (ps2xin::padSeitMaus()) { std::fprintf(stderr, "[maus] released: gamepad in use\n"); ps2xin::padFrei.store(true); }
+				ps2xin::wiederFangen.store(ps2xmenu::open.load() && !ps2xin::padSeitMaus());
+				ps2xin::mausGefangen.store(false);
+				for (int i = 0; i < ps2xmenu::kAnzAktionen; ++i) ps2xin::impulse[i].store(0);
+				ps2xSdlLoslassen();
+			}
+			else if (!ps2xin::mausGefangen.load() && ps2xin::wiederFangen.load() && !ps2xmenu::open.load())
+			{
+				ps2xin::wiederFangen.store(false);
+				if (ps2xMausWill()) ps2xSdlFangen();
+			}
+			static u32 s_tick = 0;
+			if ((++s_tick & 3u) == 0u) ps2xin::pollPad();
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+	} while (forever && !s_shutdown_requested.load());
+}
 bool GSRunner::CreatePlatformWindow()
 {
 	pxAssertRel(!s_display && s_window == None, "Tried to create window when there already was one!");
+	if (!s_sdlWin && ps2xSdlGewuenscht() && ps2xSdlFenster()) return true;
 
 	XInitThreads();
 	s_display = XOpenDisplay(nullptr);
@@ -6458,6 +6733,8 @@ bool GSRunner::CreatePlatformWindow()
 				XMoveWindow(s_display, s_window, x, y);
 				if (XSizeHints* sh = XAllocSizeHints()) { sh->flags = USPosition | PPosition; sh->x = x; sh->y = y; XSetWMNormalHints(s_display, s_window, sh); XFree(sh); }
 				Console.WriteLn("(ps2xgs) window placed on the monitor at %d,%d (%dx%d)", mx, my, mw, mh);
+				std::fprintf(stderr, "[ps2x] X11 window on the monitor at %d,%d (%dx%d X pixels)\n", mx, my, mw, mh);
+				ps2xext::monitorH.store(mh);
 			}
 		}
 	}
@@ -6478,6 +6755,7 @@ bool GSRunner::CreatePlatformWindow()
 
 void GSRunner::DestroyPlatformWindow()
 {
+	if (s_sdlWin) { SDL_DestroyWindow(s_sdlWin); s_sdlWin = nullptr; return; }
 	if (s_display && s_window != None)
 	{
 		XDestroyWindow(s_display, s_window);
@@ -6494,7 +6772,7 @@ void GSRunner::DestroyPlatformWindow()
 std::optional<WindowInfo> GSRunner::GetPlatformWindowInfo()
 {
 	WindowInfo wi;
-	if (s_display && s_window != None)
+	if ((s_display && s_window != None) || s_sdlWin)
 		wi = s_wi;
 	else
 		wi.type = WindowInfo::Type::Surfaceless;
@@ -6503,6 +6781,7 @@ std::optional<WindowInfo> GSRunner::GetPlatformWindowInfo()
 
 void GSRunner::PumpPlatformMessages(bool forever)
 {
+	if (s_sdlWin) { ps2xSdlPump(forever); return; }
 	if (!s_display)
 		return;
 
@@ -7339,7 +7618,7 @@ PS2XGS_API int ps2xgs_pad(unsigned short* pressed, unsigned char* axes4)
 			ps2xmenu::latch.store(false);
 		if (pressed) *pressed = 0;
 		if (axes4) std::memset(axes4, 0x80, 4);
-		return (s_display != nullptr || ps2xin::padOn.load()) ? 1 : 0;
+		return (s_display != nullptr || s_sdlWin != nullptr || ps2xin::padOn.load()) ? 1 : 0;
 	}
 	unsigned char a[4] = {static_cast<unsigned char>(ax), static_cast<unsigned char>(ax >> 8), static_cast<unsigned char>(ax >> 16), static_cast<unsigned char>(ax >> 24)};
 	const u32 ks = ps2xin::keyStick.load();
@@ -7365,7 +7644,7 @@ PS2XGS_API int ps2xgs_pad(unsigned short* pressed, unsigned char* axes4)
 				jt - ps2xin::padAktivMs.load(), jt - ps2xin::mausAktivMs.load());
 		}
 	}
-	return (s_display != nullptr || ps2xin::padOn.load()) ? 1 : 0;
+	return (s_display != nullptr || s_sdlWin != nullptr || ps2xin::padOn.load()) ? 1 : 0;
 }
 
 // Widescreen: 0 = the game decides, 1 = force 16:9, 2 = force 4:3
@@ -7856,6 +8135,15 @@ namespace ps2xstats
 	}
 	void kill() { dazu(100, true); }
 }
+// 17 Dec 2026: the monitor height without starting the bridge (the own renderer starts first and needs it for "Auto")
+PS2XGS_API int ps2xgs_monitor_height()
+{
+#if !defined(_WIN32) && !defined(__ANDROID__) && !defined(__APPLE__)
+	return ps2xMonitorHoehe();
+#else
+	return 0;
+#endif
+}
 PS2XGS_API int ps2xgs_option(int id, int fallback)
 {
 	if (id == 9) { ps2xosd::ego.store(fallback != 0); return fallback; } // Message from the game: first-person view with the mouse active
@@ -7869,6 +8157,11 @@ PS2XGS_API int ps2xgs_option(int id, int fallback)
 		const float hz = g_gs_device ? g_gs_device->GetWindowInfo().surface_refresh_rate : 0.0f;
 		return (vs && hz > 1.0f && hz < 1000.0f) ? static_cast<int>(hz * 1000.0f + 0.5f) : 0;
 	}
+#if !defined(_WIN32) && !defined(__ANDROID__) && !defined(__APPLE__)
+	if (id == 72) return ps2xMonitorHoehe();
+#else
+	if (id == 72) return ps2xext::monitorH.load();
+#endif   // own renderer "auto" resolution: pixel height of the game's monitor, 0 = unknown
 	if (id == 71) return ps2xext::rechteck.load();   // own renderer: size of the picture rectangle in window pixels (w << 16 | h), 0 = unknown
 	if (id == 10) return ps2xosd::zoomAktiv.load() ? 1 : 0;
 	if (id == 70) { std::lock_guard<std::mutex> lk(ps2xmenu::m); return ps2xmenu::cfg.filter; }   // own renderer: texture filter of the menu
