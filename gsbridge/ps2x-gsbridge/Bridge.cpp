@@ -4915,8 +4915,8 @@ static const int kBotSetsN = 9;
 						static const char* kFsrDe[] = {"Aus", "2x", "3x"};
 						int fi = c.fsr == 3 ? 2 : c.fsr == 2 ? 1 : 0;
 						if (combo(tr("AMD FSR 1 upscaling"), &fi, sprache.load() == 1 ? kFsrDe : kFsrEn, 3)) c.fsr = fi == 2 ? 3 : fi == 1 ? 2 : 0;
-						static const char* kApi[] = {"OpenGL", "Vulkan"};
-						combo(tr("Graphics API"), &c.api, kApi, 2);
+						// 17 Dec 2026 (user: the Vulkan switch only confuses): no Graphics API row; the own renderer always runs on OpenGL
+						// until the new renderer has its Vulkan version. grafik_api in the settings file is kept but not used.
 						static const char* kScaleEn[] = {"1x (512x448, like PS2)", "2x (1024x896)", "3x (1536x1344)", "4x (2048x1792)"};
 						static const char* kScaleDe[] = {"1x (512x448, wie PS2)", "2x (1024x896)", "3x (1536x1344)", "4x (2048x1792)"};
 						// 15 Dec 2026 (user: "crooked numbers", two resolution settings): one setting. The renderer reads "aufloesung"
