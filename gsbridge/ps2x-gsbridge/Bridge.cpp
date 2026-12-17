@@ -6434,6 +6434,10 @@ static void ps2xSdlLoslassen() { if (s_sdlWin) SDL_SetWindowRelativeMouseMode(s_
 static SDL_DisplayID ps2xSdlMonitor()
 {
 	SDL_DisplayID d = SDL_GetPrimaryDisplay();
+	// 17 Dec 2026: the monitor under the mouse only where the mouse position is known before a window exists (X11). On Wayland
+	// it is not (0,0 = whatever monitor sits top left: a player's game opened on his portrait side monitor), so the primary one.
+	const char* drv = SDL_GetCurrentVideoDriver();
+	if (!(drv && std::strcmp(drv, "wayland") == 0))
 	{ float mx = 0.f, my = 0.f; SDL_GetGlobalMouseState(&mx, &my); SDL_Point pt{static_cast<int>(mx), static_cast<int>(my)}; if (SDL_DisplayID dm = SDL_GetDisplayForPoint(&pt)) d = dm; }
 	if (const char* want = std::getenv("PS2XGS_MONITOR"); want && *want)
 	{
