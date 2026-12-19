@@ -1593,6 +1593,25 @@ namespace ps2xext
 		return tex != nullptr;
 	}
 }
+void ps2xPacingTick()
+{	// 19 Dec 2026: pacing as the screen sees it. Called after each present (GSRenderer::EndPresentFrame), and with V-Sync the present
+		// waits for the display, so the time between presents is how long the previous picture stayed on screen. Against the 16.7 ms of
+		// a 60 Hz game: "long" = it stayed a refresh too long (a repeat), "short" = one too short. Every 10 s in the log.
+		using clk = std::chrono::steady_clock;
+		static clk::time_point last{}, since = clk::now(); static uint32_t n = 0, lang = 0, kurz = 0; static double mx = 0, summe = 0;
+		const clk::time_point now = clk::now();
+		if (last.time_since_epoch().count() != 0)
+		{
+			const double ms = std::chrono::duration<double, std::milli>(now - last).count();
+			if (ms < 200.0) { ++n; summe += ms; mx = std::max(mx, ms); if (ms > 19.0) ++lang; else if (ms < 14.4) ++kurz; }
+		}
+		last = now;
+		if (now - since >= std::chrono::seconds(10))
+		{
+			std::fprintf(stderr, "[pacing] pictures %u, average %.2f ms, held too long (>19 ms) %u, too short (<14.4 ms) %u, longest %.1f ms\n", n, n ? summe / n : 0.0, lang, kurz, mx);
+			since = now; n = lang = kurz = 0; mx = summe = 0;
+		}
+}
 // GSRenderer::Merge / PresentCurrentFrame: the own renderer's picture becomes PCSX2's frame, scaled to the frame size, so
 // all of PCSX2's post effects (shade boost, FXAA, CAS, TV shaders, sharp bilinear) apply to it. false = no recent picture.
 bool ps2xExtRecent() { return ps2xosd::jetztMs() - ps2xext::lastMs.load() <= 500; }
@@ -2276,7 +2295,7 @@ namespace ps2xmenu
 			else if (k == "leben_unendlich") cfg.cheatHealth = v != 0 ? 1 : 0;
 			else if (k == "ruestung_unendlich") cfg.cheatArmor = v != 0 ? 1 : 0;
 			else if (k == "munition_unendlich") cfg.cheatAmmo = v != 0 ? 1 : 0;
-			else if (k == "sichtfeld") cfg.fov = std::clamp(v, 60, 110);
+			else if (k == "sichtfeld") cfg.fov = std::clamp(v, 60, 120);
 			else if (k == "belegung_version") cfg.belVersion = v;
 			else if (k.rfind("taste_", 0) == 0)
 			{
@@ -4891,7 +4910,7 @@ static const int kBotSetsN = 9;
 					// FOV slider (back 2 Dec): held back since 1.3.3 because the lamp stars vanished at higher values (flareGfx
 					// 0x30A0D0 tested the depth with its own 60 degree projection); the game side now scales that projection.
 					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-					regler(tr("Field of view"), &c.fov, 60, 110, c.fov == 60 ? tr("60 (original)") : "%d");
+					regler(tr("Field of view"), &c.fov, 60, 120, c.fov == 60 ? tr("60 (original)") : "%d");
 				}
 				if (c.aspect != before.aspect)
 					ps2xGrauUmbruch(tr("Takes full effect after the next area change or restart."));
@@ -8158,7 +8177,14 @@ PS2XGS_API int ps2xgs_option(int id, int fallback)
 	if (id == 60)
 	{
 		bool vs; { std::lock_guard<std::mutex> lk(ps2xmenu::m); vs = ps2xmenu::cfg.vsync; }
-		const float hz = g_gs_device ? g_gs_device->GetWindowInfo().surface_refresh_rate : 0.0f;
+		float hz = g_gs_device ? g_gs_device->GetWindowInfo().surface_refresh_rate : 0.0f;
+#if !defined(_WIN32) && !defined(__ANDROID__) && !defined(__APPLE__)
+		// 19 Dec 2026 (user's KDE Wayland, j5002: "display reported 0 Hz", so the host sync never ran there): the native Wayland
+		// window (SDL) never filled in the refresh rate. Asked from SDL: the current mode of the display the window is on now.
+		if (hz <= 1.0f && s_sdlWin)
+			if (const SDL_DisplayID d = SDL_GetDisplayForWindow(static_cast<SDL_Window*>(s_sdlWin)))
+				if (const SDL_DisplayMode* m = SDL_GetCurrentDisplayMode(d)) hz = m->refresh_rate;
+#endif
 		return (vs && hz > 1.0f && hz < 1000.0f) ? static_cast<int>(hz * 1000.0f + 0.5f) : 0;
 	}
 #if !defined(_WIN32) && !defined(__ANDROID__) && !defined(__APPLE__)
