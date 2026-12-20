@@ -18,7 +18,6 @@ An honest list, as of 20 December 2026 (release 1.6.0). Found something else? Pl
 ## Being looked at
 
 - **Night Shift (Amateur League)** may not count the win, the timer stays at 50 seconds (#63).
-- **Skybox in Mexican Mansion** showed black boxes in 1.5.5 (#61). The new renderer fixed black wedges in the 16:9 sky, the exact spot still needs a recheck.
 - **Widescreen effects** in Chicago and Notre Dame (whiskey barrels, hydrants, wine barrels, candle flames) were off in 1.5.5 (#59), to be rechecked with the new renderer.
 - **LAN co-op flow** (#60): Co-op Story missing on the second PC, Join Game stuck on CONNECTING LAN, Network Settings crashing.
 
@@ -31,6 +30,10 @@ An honest list, as of 20 December 2026 (release 1.6.0). Found something else? Pl
 - Button glyphs for Xbox and keyboard (#62).
 - ARM64 builds (#56).
 - HD texture packs.
+
+## Fixed in 1.6
+
+- **Black boxes in the 16:9 sky** (#61, Mexican Mansion and others): they came from the radar rule of the widescreen HUD squeeze, black share of the sky 5.7 % down to 1.3 %.
 
 ## Not a bug
 
