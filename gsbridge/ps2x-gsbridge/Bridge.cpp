@@ -4214,8 +4214,14 @@ static const int kBotSetsN = 9;
 				if (hinweis == 1)
 				{
 					const double sek = std::chrono::duration<double>(std::chrono::steady_clock::now() - hinweisAb).count();
-					bool zu = sek > 40.0;
-					if (sek > 1.5 && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false))) zu = true;
+					// 20 Dec (user on the Steam Deck: the notice could not be closed): ImGui never sees the gamepad here, so the pad
+					// state the game gets counts too: Cross / A, Circle, Start or any mouse click close it; after 20 s it goes by itself.
+					bool zu = sek > 20.0;
+					static u32 padVor = 0xFFFFu;
+					const u32 pad = ps2xosd::btns.load();
+					const bool padNeu = (pad & ~padVor & (0x4000u | 0x2000u | 0x0008u)) != 0;
+					padVor = pad;
+					if (sek > 1.5 && (padNeu || ImGui::IsMouseClicked(0) || ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) || ImGui::IsKeyPressed(ImGuiKey_Space, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false))) zu = true;
 					const ImGuiViewport* vp = ImGui::GetMainViewport();
 					const float fs = ImGui::GetFontSize();
 					ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
@@ -4234,7 +4240,7 @@ static const int kBotSetsN = 9;
 						ImGui::TextWrapped("Something looks wrong? Send your play.log (app/build/play.log) on our Discord in #send-logs or open a GitHub issue. Every report helps.");
 						ImGui::Spacing();
 						ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(170, 180, 200, 255));
-						ImGui::TextWrapped("Press Enter or A to continue. This message is shown once.");
+						ImGui::TextWrapped("Press A, Enter or click to continue (closes by itself after 20 seconds). Shown once.");
 						ImGui::PopStyleColor();
 						if (ImGui::Button("Got it")) zu = true;
 					}
