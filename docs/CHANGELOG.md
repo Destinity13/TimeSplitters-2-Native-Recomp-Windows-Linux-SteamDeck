@@ -5,6 +5,17 @@
 Every runtime build gets a number (`pcNNN`). Only builds that changed something visible are listed; the bug details
 are in [FINDINGS](FINDINGS.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md).
 
+## 21 December 2026: 1.6.4 Nvidia fix
+
+| Area | What changed | Checked |
+|---|---|---|
+| **Nvidia** | specialised draw shaders off on Nvidia (the driver rebuilt them mid match: freezes up to 6 s, about a fifth less fps) | GTX 1050: 18 to 22 fps menu, freezes gone; RTX 3070 player: steady 60 |
+| **Nvidia** | screen effect strips that read their own pixel read a small copy instead of a texture barrier (whole target was unpacked per strip) | 10 deathmatch pictures pixel identical |
+| **AMD / Intel / Deck** | unchanged: both switches only on the NVIDIA driver | full test 35 of 35, 61.7 fps as before, pictures identical |
+| **Steam Deck** | launcher stuck on Running without a window (#64): the AppImage's library path is removed before the game starts | game started with the AppImage library path: bridge and renderer load |
+| **Start** | shader progress shown bottom left, shipped shader list (82), new variants that would hold up a frame are built at the next start | package check, bridge 176 |
+| **Package** | update path 1.6.3 and 1.5.5 to 1.6.4 the launcher's way, saves kept | Linux, Windows laptop |
+
 ## 20 December 2026: 1.6.0 The Renderer Update
 
 | Area | What changed | Checked |

@@ -1,5 +1,11 @@
 [
   {
+    "date": "2026-12-21T00:30:00Z",
+    "title": "1.6.4: Nvidia fix",
+    "tag": "Release",
+    "body": "**Nvidia cards run properly now.**\n- No more freezes of a few seconds in matches\n- Sniper scope and similar effects no longer drag the fps down\n- Steam Deck: launcher no longer gets stuck on Running (#64)\n- AMD, Intel and Steam Deck graphics run exactly like before\n- New: you see the shader preparation at start\nOlder cards like a GTX 1050: set the resolution to 1x."
+  },
+  {
     "date": "2026-12-20T14:00:00Z",
     "title": "Crystal Cut 1.6: The Renderer Update",
     "tag": "Release",
