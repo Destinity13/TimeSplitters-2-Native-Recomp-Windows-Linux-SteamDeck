@@ -1290,6 +1290,7 @@ static void menuFontScale(float s)
 #include <vector>
 #include <fstream>
 #include <sys/stat.h>
+namespace ps2xshader { std::atomic<int> fertig{0}, gesamt{0}; std::atomic<long long> seit{0}, zuletzt{0}; std::mutex m; std::string hinweis; long long hinweisAb = 0; }   // 20 Dec 2026: shader progress from the renderer
 namespace ps2xosd { std::atomic<u32> btns{0}, axes{0x80808080u}, keyBtns{0}; std::atomic<bool> ego{false}, zoomAktiv{false}, mausDa{false}; std::atomic<bool> egoKlassisch{false};
 	// MapMaker key help: the game reports the MapMaker (text id 8), keyboard/mouse use is time-stamped (steady_clock ms)
 	std::atomic<bool> mapmaker{false}; std::atomic<long long> tastMs{0};
@@ -4214,8 +4215,14 @@ static const int kBotSetsN = 9;
 				if (hinweis == 1)
 				{
 					const double sek = std::chrono::duration<double>(std::chrono::steady_clock::now() - hinweisAb).count();
-					bool zu = sek > 40.0;
-					if (sek > 1.5 && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false))) zu = true;
+					// 20 Dec (user on the Steam Deck: the notice could not be closed): ImGui never sees the gamepad here, so the pad
+					// state the game gets counts too: Cross / A, Circle, Start or any mouse click close it; after 20 s it goes by itself.
+					bool zu = sek > 20.0;
+					static u32 padVor = 0xFFFFu;
+					const u32 pad = ps2xosd::btns.load();
+					const bool padNeu = (pad & ~padVor & (0x4000u | 0x2000u | 0x0008u)) != 0;
+					padVor = pad;
+					if (sek > 1.5 && (padNeu || ImGui::IsMouseClicked(0) || ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) || ImGui::IsKeyPressed(ImGuiKey_Space, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false))) zu = true;
 					const ImGuiViewport* vp = ImGui::GetMainViewport();
 					const float fs = ImGui::GetFontSize();
 					ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
@@ -4234,12 +4241,40 @@ static const int kBotSetsN = 9;
 						ImGui::TextWrapped("Something looks wrong? Send your play.log (app/build/play.log) on our Discord in #send-logs or open a GitHub issue. Every report helps.");
 						ImGui::Spacing();
 						ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(170, 180, 200, 255));
-						ImGui::TextWrapped("Press Enter or A to continue. This message is shown once.");
+						ImGui::TextWrapped("Press A, Enter or click to continue (closes by itself after 20 seconds). Shown once.");
 						ImGui::PopStyleColor();
 						if (ImGui::Button("Got it")) zu = true;
 					}
 					ImGui::End();
 					if (zu) { hinweis = 0; std::ofstream o(hinweisDatei); o << "shown\n"; }
+				}
+			}
+			{
+				// 20 Dec 2026 (user: "people must see what happens"): while the renderer prepares its shaders a bar at the bottom
+				// shows it ("Preparing graphics shaders 12 / 62"), 3 s "ready" afterwards; a notice line when new ones wait for the next start
+				const int g = ps2xshader::gesamt.load(), d = ps2xshader::fertig.load();
+				const long long now = ps2xosd::jetztMs(), zu = ps2xshader::zuletzt.load();
+				const bool laeuft = g > 0 && d < g, eben = g > 0 && d >= g && now - zu < 3000;
+				std::string hw; long long hab = 0; { std::lock_guard<std::mutex> lk(ps2xshader::m); hw = ps2xshader::hinweis; hab = ps2xshader::hinweisAb; }
+				const bool zeigHinweis = !hw.empty() && now - hab < 8000;
+				if (laeuft || eben || zeigHinweis)
+				{
+					ImDrawList* dl = ImGui::GetForegroundDrawList();
+					const ImGuiViewport* vp = ImGui::GetMainViewport();
+					const float fs = ImGui::GetFontSize(), bw = std::min(vp->WorkSize.x * 0.42f, fs * 22.f), bh = fs * 0.45f;
+					const ImVec2 p0(vp->WorkPos.x + fs * 1.2f, vp->WorkPos.y + vp->WorkSize.y - fs * 3.4f);
+					std::string txt = laeuft ? fmt::format("Preparing graphics shaders {} / {}", d, g) : eben ? std::string("Graphics shaders ready") : hw;
+					const ImVec2 ts = ImGui::CalcTextSize(txt.c_str());
+					const float w = std::max(bw, ts.x);
+					dl->AddRectFilled(ImVec2(p0.x - fs * 0.6f, p0.y - fs * 0.5f), ImVec2(p0.x + w + fs * 0.6f, p0.y + ts.y + bh + fs * 0.9f), IM_COL32(10, 16, 32, 200), fs * 0.3f);
+					dl->AddText(p0, laeuft ? IM_COL32(255, 205, 60, 255) : IM_COL32(200, 215, 235, 255), txt.c_str());
+					if (laeuft || eben)
+					{
+						const ImVec2 b0(p0.x, p0.y + ts.y + fs * 0.35f);
+						const float f = g > 0 ? std::clamp(static_cast<float>(d) / static_cast<float>(g), 0.f, 1.f) : 1.f;
+						dl->AddRectFilled(b0, ImVec2(b0.x + w, b0.y + bh), IM_COL32(40, 50, 75, 255), bh * 0.5f);
+						dl->AddRectFilled(b0, ImVec2(b0.x + w * f, b0.y + bh), IM_COL32(255, 205, 60, 255), bh * 0.5f);
+					}
 				}
 			}
 			{
@@ -8428,6 +8463,15 @@ PS2XGS_API void ps2xgs_text(int id, const char* text)
 	if (!text) return;
 	if (id == 5) { ps2xmenu::koop::stand(text); return; }   // online co-op lobby state from the game side
 	if (id == 8) { ps2xosd::mapmaker.store(text[0] == '1'); return; }   // the game is in the MapMaker (level 102)
+	if (id == 10)   // renderer: shader preparation "done\ttotal"
+	{
+		const int d = std::atoi(text); const char* t = std::strchr(text, '\t'); const int g = t ? std::atoi(t + 1) : 0;
+		const long long now = ps2xosd::jetztMs();
+		if (ps2xshader::gesamt.load() != g || d == 0) ps2xshader::seit.store(now);
+		ps2xshader::fertig.store(d); ps2xshader::gesamt.store(g); ps2xshader::zuletzt.store(now);
+		return;
+	}
+	if (id == 11) { std::lock_guard<std::mutex> lk(ps2xshader::m); ps2xshader::hinweis = text; ps2xshader::hinweisAb = ps2xosd::jetztMs(); return; }
 	if (id == 9)   // achievement unlocked: "title\tdescription\tpoints\tunlocked\ttotal"
 	{
 		std::vector<std::string> f; std::string t(text); size_t p = 0;
