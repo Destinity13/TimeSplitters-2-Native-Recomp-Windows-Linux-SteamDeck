@@ -11,7 +11,7 @@ Windows, Linux and Steam Deck · USA and PAL disc · online co-op for 4 PCs · c
 [![Steam Deck](https://img.shields.io/badge/Steam%20Deck-60%20fps-1a9fff?style=for-the-badge&logo=steamdeck&logoColor=white)](#play-it)
 [![Play on RecompLauncher](https://img.shields.io/badge/play%20on-RecompLauncher-8a2be2?style=for-the-badge)](https://recomplauncher.com)
 [![Achievements](https://img.shields.io/badge/achievements-98-f2c230?style=for-the-badge)](docs/ACHIEVEMENTS.md)
-[![1.6](https://img.shields.io/badge/1.6-own%20renderer-e05d44?style=for-the-badge)](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/tag/v1.6.0)
+[![1.6](https://img.shields.io/badge/1.6-own%20renderer-e05d44?style=for-the-badge)](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/tag/v1.6.3)
 
 [![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4?logo=windows&logoColor=white)](#play-it)
 [![Linux](https://img.shields.io/badge/Linux-any%20distro-fcc624?logo=linux&logoColor=black)](#play-it)
@@ -27,7 +27,7 @@ Windows, Linux and Steam Deck · USA and PAL disc · online co-op for 4 PCs · c
 </div>
 
 > [!IMPORTANT]
-> **Crystal Cut 1.6 is out: The Renderer Update.** The PCSX2 graphics are gone, every pixel now comes from our own native renderer. 4x at a locked 60 fps, 69 to 89 % less GPU work, up to 6x resolution, Steam Deck at 60, micro stutter fixed. [Download](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/tag/v1.6.0) · [Patch notes](news/2026-12-20-patch-notes-1-6-0.md)<br>
+> **Crystal Cut 1.6 is out: The Renderer Update.** The PCSX2 graphics are gone, every pixel now comes from our own native renderer. 4x at a locked 60 fps, 69 to 89 % less GPU work, up to 6x resolution, Steam Deck at 60, micro stutter fixed. [Download](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/tag/v1.6.3) · [Patch notes](news/2026-12-20-patch-notes-1-6-0.md)<br>
 > **Play it on [RecompLauncher](https://recomplauncher.com)** and your unlocks show up on your RecompLauncher profile too.<br>
 > **[Join the Discord](https://discord.gg/2pG9a8HNSh)** for test builds, quick help and people to play online with.
 
@@ -36,7 +36,7 @@ Windows, Linux and Steam Deck · USA and PAL disc · online co-op for 4 PCs · c
 
 <table>
 <tr>
-<td width="50%" valign="top"><a href="news/2026-12-20-patch-notes-1-6-0.md"><img src="news/img/2026-12-17-chart-gpu-work.png" width="100%" alt=""></a><br><sub>2026-12-20 · Release</sub><br><b><a href="news/2026-12-20-patch-notes-1-6-0.md">Crystal Cut 1.6: The Renderer Update</a></b></td>
+<td width="50%" valign="top"><a href="news/2026-12-20-patch-notes-1-6-0.md"><img src="news/img/2026-12-17-chart-gpu-work.png" width="100%" alt=""></a><br><sub>2026-12-20 · Release</sub><br><b><a href="news/2026-12-20-patch-notes-1-6-0.md">Crystal Cut 1.6.3: The Renderer Update</a></b></td>
 <td width="50%" valign="top"><a href="news/2026-12-17-devlog-new-renderer-1-6-beta-1.md"><img src="docs/img/by-the-numbers.png" width="100%" alt=""></a><br><sub>2026-12-17 · Devlog</sub><br><b><a href="news/2026-12-17-devlog-new-renderer-1-6-beta-1.md">The new renderer, all the way down</a></b></td>
 </tr>
 </table>
