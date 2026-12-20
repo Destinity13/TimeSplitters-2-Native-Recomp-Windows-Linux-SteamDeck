@@ -31,7 +31,9 @@
 #include "common/CrashHandler.h"
 #include "common/FileSystem.h"
 #include "common/Image.h"
-#if defined(ENABLE_VULKAN) && !defined(_WIN32) && !defined(__APPLE__)
+// 15 Dec 2026: zero copy stays off (bridge 166 failed to load: its Vulkan half lives in a GSDeviceVK.cpp patch that the CI tree
+// does not have, "undefined symbol ps2xVkSharedAlloc"). PS2X_NULLKOPIE_BAUEN=1 at build time turns it back on.
+#if defined(ENABLE_VULKAN) && !defined(_WIN32) && !defined(__APPLE__) && defined(PS2X_NULLKOPIE_BAUEN)
 #define PS2X_NULLKOPIE 1
 // GSDeviceVK.cpp (patch): the Vulkan side of the zero copy path, kept there so the bridge needs no Vulkan/X11 headers
 int ps2xVkSharedAlloc(unsigned long long bytes, int* fds, unsigned long long* sizes, unsigned char* uuid16);
@@ -1190,6 +1192,7 @@ using KeySym = unsigned long;
 #define None 0
 #endif
 static Display* s_display = nullptr; // = window exists (points to the HWND)
+static void* s_sdlWin = nullptr;   // Linux only (native Wayland window)
 static Window s_window = None;
 static int ps2x_mkdir(const char* p, int) { return _mkdir(p); }
 static int ps2x_setenv(const char* k, const char* v, int ow) { if (!ow && std::getenv(k)) return 0; return _putenv_s(k, v); }
@@ -1216,6 +1219,7 @@ using KeySym = unsigned long;
 #define None nullptr
 #endif
 static Display* s_display = nullptr; // = window exists (points to the ANativeWindow)
+static void* s_sdlWin = nullptr;   // Linux only (native Wayland window)
 static Window s_window = None;
 static int ps2x_mkdir(const char* p, int m) { return mkdir(p, static_cast<mode_t>(m)); }
 static int ps2x_setenv(const char* k, const char* v, int ow) { return setenv(k, v, ow); }
@@ -1230,6 +1234,11 @@ enum : KeySym { XK_BackSpace = 0xff08, XK_Tab = 0xff09, XK_Return = 0xff0d, XK_E
 #include <sys/stat.h>
 static Display* s_display = nullptr;
 static Window s_window = None;
+// 17 Dec 2026 (user: "that is not the right resolution, crooked numbers"; his KDE: 3440x1440 at 125 %, X11 apps at 150 %):
+// under XWayland the window got 4128x1728 X pixels and KWin shrank the picture again to 3440x1440 (soft, 44 % extra work).
+// On Wayland the window is now a native Wayland surface (SDL3 video, fractional scaling): the picture is exactly the
+// monitor's pixels. PS2XGS_X11=1 = the old X11 window. Hidden test windows stay on X11.
+struct SDL_Window; static SDL_Window* s_sdlWin = nullptr;
 static int ps2x_mkdir(const char* p, int m) { return mkdir(p, static_cast<mode_t>(m)); }
 static int ps2x_setenv(const char* k, const char* v, int ow) { return setenv(k, v, ow); }
 #endif
@@ -1531,6 +1540,13 @@ namespace ps2xnull
 #endif
 }
 
+// 15 Dec 2026 (F1 photo: explanations cut off at the right edge): grey help text that wraps at the window edge
+static void ps2xGrauUmbruch(const char* t)
+{
+	ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+	ImGui::TextWrapped("%s", t);
+	ImGui::PopStyleColor();
+}
 namespace ps2xext
 {
 	std::mutex mx;
@@ -1538,6 +1554,8 @@ namespace ps2xext
 	std::atomic<long long> lastMs{0};
 	GSTexture* tex = nullptr;
 	std::atomic<long long> mergedMs{0};   // last time the picture went into PCSX2's merged frame (then no overlay)
+	std::atomic<int> monitorH{0};   // 17 Dec 2026: real pixel height of the monitor the window opened on (option 72)
+	std::atomic<int> rechteck{0};   // picture rectangle in window pixels (w << 16 | h) for the renderer's own final scaling (option 71)
 	void draw(ImDrawList* dl);
 	// GS thread: upload a new picture into the texture (under mx)
 	bool upload()
@@ -1574,6 +1592,25 @@ namespace ps2xext
 		}
 		return tex != nullptr;
 	}
+}
+void ps2xPacingTick()
+{	// 19 Dec 2026: pacing as the screen sees it. Called after each present (GSRenderer::EndPresentFrame), and with V-Sync the present
+		// waits for the display, so the time between presents is how long the previous picture stayed on screen. Against the 16.7 ms of
+		// a 60 Hz game: "long" = it stayed a refresh too long (a repeat), "short" = one too short. Every 10 s in the log.
+		using clk = std::chrono::steady_clock;
+		static clk::time_point last{}, since = clk::now(); static uint32_t n = 0, lang = 0, kurz = 0; static double mx = 0, summe = 0;
+		const clk::time_point now = clk::now();
+		if (last.time_since_epoch().count() != 0)
+		{
+			const double ms = std::chrono::duration<double, std::milli>(now - last).count();
+			if (ms < 200.0) { ++n; summe += ms; mx = std::max(mx, ms); if (ms > 19.0) ++lang; else if (ms < 14.4) ++kurz; }
+		}
+		last = now;
+		if (now - since >= std::chrono::seconds(10))
+		{
+			std::fprintf(stderr, "[pacing] pictures %u, average %.2f ms, held too long (>19 ms) %u, too short (<14.4 ms) %u, longest %.1f ms\n", n, n ? summe / n : 0.0, lang, kurz, mx);
+			since = now; n = lang = kurz = 0; mx = summe = 0;
+		}
 }
 // GSRenderer::Merge / PresentCurrentFrame: the own renderer's picture becomes PCSX2's frame, scaled to the frame size, so
 // all of PCSX2's post effects (shade boost, FXAA, CAS, TV shaders, sharp bilinear) apply to it. false = no recent picture.
@@ -1630,7 +1667,23 @@ void ps2xext::draw(ImDrawList* dl)
 	}
 	if (!tex) return;
 	ps2xImSpiel spiel(dl);
-	dl->AddImage(reinterpret_cast<ImTextureID>(tex->GetNativeHandle()), spiel.o, ImVec2(spiel.o.x + spiel.ds.x, spiel.o.y + spiel.ds.y));
+	// 15 Dec 2026 (user: soft double picture, crooked sizes): the whole picture rectangle (not the part clipped to the window,
+	// issue #25) goes to the renderer (option 71), which scales its picture to exactly that size itself (Lanczos, sharpening
+	// after it). Then this is a 1:1 copy at whole pixels, no second soft stretch. PS2XGS_RECT1ZU1=0 = old way.
+	static const bool einsZuEins = [] { const char* e = std::getenv("PS2XGS_RECT1ZU1"); return !(e && *e == '0'); }();
+	float r4[4] = {0, 0, 0, 0}; ps2xSpielRect(r4);
+	const ImGuiIO& io = ImGui::GetIO();
+	const float ww = static_cast<float>(g_gs_device->GetWindowWidth());
+	const float sk = ww > 0.0f ? io.DisplaySize.x / ww : 1.0f;
+	const int rw = static_cast<int>(std::lround((r4[2] - r4[0]) * sk)), rh = static_cast<int>(std::lround((r4[3] - r4[1]) * sk));
+	if (einsZuEins && rw >= 16 && rh >= 16 && rw < 32768 && rh < 32768)
+	{
+		ps2xext::rechteck.store((rw << 16) | rh);
+		const ImVec2 a0(std::floor(r4[0] * sk + 0.5f), std::floor(r4[1] * sk + 0.5f));
+		dl->AddImage(reinterpret_cast<ImTextureID>(tex->GetNativeHandle()), ImVec2(a0.x - spiel.o.x, a0.y - spiel.o.y), ImVec2(a0.x - spiel.o.x + rw, a0.y - spiel.o.y + rh));
+	}
+	else
+		dl->AddImage(reinterpret_cast<ImTextureID>(tex->GetNativeHandle()), spiel.o, ImVec2(spiel.o.x + spiel.ds.x, spiel.o.y + spiel.ds.y));
 	static long long shown = 0;
 	if ((shown++ % 600) == 0) std::fprintf(stderr, "[ps2xgs] own renderer picture shown %lld (%dx%d in %.0fx%.0f)\n", shown, w, h, spiel.ds.x, spiel.ds.y);
 }
@@ -1880,7 +1933,7 @@ namespace ps2xmenu
 			{"Gamepad", "Gamepad"}, {"Rumble", "Vibration"}, {"Rumble strength", "Vibrationsstaerke"},
 			{"Any modern gamepad is detected automatically (Xbox, PlayStation, Switch, Deck).", "Jedes moderne Gamepad wird automatisch erkannt (Xbox, PlayStation, Switch, Deck)."},
 			{"Mouse", "Maus"}, {"Mouse aiming", "Maus-Zielen"}, {"Mouse and gamepad together", "Maus und Gamepad zusammen"}, {"The gamepad (right stick, gyro) no longer releases the mouse. Both can aim at the same time.", "Das Gamepad (rechter Stick, Gyro) gibt die Maus nicht mehr frei. Beide können gleichzeitig zielen."}, {"Sensitivity", "Empfindlichkeit"}, {"Zoom sensitivity", "Zoom-Empfindlichkeit"},
-			{"Invert vertical", "Oben/unten vertauscht"}, {"Big MapMaker memory", "Großer MapMaker-Speicher"}, {"Four times the MapMaker budget and the extra arcade maps that need it. Off = original memory layout. Restart needed.", "Vierfaches MapMaker-Budget und die zusätzlichen Arcade-Karten, die es brauchen. Aus = originale Speicheraufteilung. Neustart nötig."}, {"Weak PC", "Schwacher PC"}, {"Original resolution without extra filters: for older PCs, laptops and onboard graphics.", "Originalauflösung ohne Zusatzfilter: für ältere PCs, Laptops und Onboard-Grafik."}, {"Steady crosshair (no aim sway)", "Ruhiges Fadenkreuz (kein Wackeln beim Zielen)"}, {"Off = the original sway while aiming. On: the crosshair stays in the centre and shots go there.", "Aus = das originale Wackeln beim Zielen. An: das Fadenkreuz bleibt in der Mitte und die Schüsse gehen dorthin."}, {"Field of view", "Sichtfeld"}, {"60 (original)", "60 (Original)"}, {"60 = original. Aiming and scopes keep the zoom of the weapon.", "60 = Original. Zielen und Zielfernrohr behalten den Zoom der Waffe."}, {"Field of view: 60 (original). The slider comes back in a later update.", "Sichtfeld: 60 (Original). Der Regler kommt in einem spaeteren Update zurueck."}, {"Infinite health", "Unendlich Leben"}, {"Infinite armor", "Unendlich Ruestung"}, {"Infinite ammo", "Unendlich Munition"}, {"Cheats for single player and split screen. Off in Online+ and in online matches.", "Cheats fuer Einzelspieler und Splitscreen. Aus in Online+ und in Online-Partien."}, {"Auto-aim (pulls the aim to enemies, like on the PS2)", "Zielhilfe (zieht das Ziel zu Gegnern, wie auf der PS2)"}, {"Always hold aim mode (original crosshair, slower walking)", "Zielmodus immer halten (Original-Fadenkreuz, langsameres Laufen)"}, {"Crosshair", "Fadenkreuz"}, {"Crosshair always on (classic controls, hip fire)", "Fadenkreuz immer an (klassische Steuerung, aus der Hüfte)"}, {"Shows the crosshair in the centre also when not aiming. Off = as on the PS2.", "Zeigt das Fadenkreuz auch ohne Zielen in der Mitte. Aus = wie auf der PS2."}, {"Sniper scope", "Zielfernrohr"}, {"Impact effects (Online+)", "Treffer-Effekte (Online+)"}, {"Extra feedback on top of the original game. Off = the game exactly as on the PS2.", "Zusaetzliches Feedback zum Originalspiel. Aus = das Spiel genau wie auf der PS2."}, {"Hit and kill markers", "Treffer- und Kill-Marker"}, {"Play online", "Online spielen"}, {"Open server browser", "Serverbrowser oeffnen"}, {"Join a server, then pick Network Game in the game.", "Server beitreten, dann im Spiel Netzwerkspiel waehlen."}, {"Online play is not available in this start mode.", "Online-Spiel ist in diesem Startmodus nicht verfuegbar."}, {"Effects", "Effekte"}, {"BOT MATCH", "BOT-MATCH"}, {"* = has to be unlocked in the game first (Arcade League / Challenge).", "* = muss erst im Spiel freigeschaltet werden (Arcade-Liga / Challenge)."}, {"Mode", "Modus"}, {"Map", "Karte"}, {"START BOT MATCH", "BOT-MATCH STARTEN"}, {"Jump straight into a match against bots. Pick a mode and a map, the game sets everything up for you.", "Direkt in ein Match gegen Bots. Modus und Karte waehlen, das Spiel stellt alles fuer dich ein."}, {"Don't touch the controller for a few seconds while the menus run.", "Ein paar Sekunden nichts druecken, waehrend die Menues durchlaufen."}, {"Opponents", "Gegner"}, {"Next rank:", "Naechster Rang:"}, {"Recoil punch when firing", "Rueckstoss beim Schiessen"}, {"Multi-kill and streak announcer", "Ansager fuer Multikills und Serien"}, {"Red screen edge when hit", "Roter Bildschirmrand bei Treffern"}, {"PLAY ONLINE", "ONLINE SPIELEN"}, {"PROFILE & STATS", "PROFIL & STATS"}, {"SETTINGS", "EINSTELLUNGEN"}, {"Total XP", "XP gesamt"}, {"XP to next level", "XP bis zum naechsten Level"}, {"  Back to main menu  ", "  Zurueck zum Hauptmenue  "}, {"All other settings: F1 during the game.", "Alle weiteren Einstellungen: F1 im Spiel."}, {"TimeSplitters 2 Online+ - online play, progression and extra impact.", "TimeSplitters 2 Online+ - Online-Spiel, Fortschritt und mehr Wucht."}, {"Hit and kill sounds", "Treffer- und Kill-Sound"}, {"Progress", "Fortschritt"}, {"Kills", "Abschuesse"}, {"Hits", "Treffer"}, {"Hit +10 XP, kill +100 XP. Saved locally; online servers will track it later.", "Treffer +10 XP, Abschuss +100 XP. Lokal gespeichert; Online-Server zaehlen spaeter mit."}, {"Camera kick when hit", "Kamerastoss bei Treffern"}, {"Look up/down limit", "Blick hoch/runter bis"},
+			{"Invert vertical", "Oben/unten vertauscht"}, {"Big MapMaker memory", "Großer MapMaker-Speicher"}, {"Four times the MapMaker budget and the extra arcade maps that need it. Off = original memory layout. Restart needed.", "Vierfaches MapMaker-Budget und die zusätzlichen Arcade-Karten, die es brauchen. Aus = originale Speicheraufteilung. Neustart nötig."}, {"Weak PC", "Schwacher PC"}, {"Original resolution without extra filters: for older PCs, laptops and onboard graphics.", "Originalauflösung ohne Zusatzfilter: für ältere PCs, Laptops und Onboard-Grafik."}, {"Steady crosshair (no aim sway)", "Ruhiges Fadenkreuz (kein Wackeln beim Zielen)"}, {"Off = the original sway while aiming. On: the crosshair stays in the centre and shots go there.", "Aus = das originale Wackeln beim Zielen. An: das Fadenkreuz bleibt in der Mitte und die Schüsse gehen dorthin."}, {"Field of view", "Sichtfeld"}, {"Above 75: experimental in story levels, some walls or rocks can be missing at the screen edges.", "Ueber 75: in Story-Levels experimentell, am Bildrand koennen Waende oder Felsen fehlen."}, {"60 (original)", "60 (Original)"}, {"60 = original. Aiming and scopes keep the zoom of the weapon.", "60 = Original. Zielen und Zielfernrohr behalten den Zoom der Waffe."}, {"Field of view: 60 (original). The slider comes back in a later update.", "Sichtfeld: 60 (Original). Der Regler kommt in einem spaeteren Update zurueck."}, {"Infinite health", "Unendlich Leben"}, {"Infinite armor", "Unendlich Ruestung"}, {"Infinite ammo", "Unendlich Munition"}, {"Cheats for single player and split screen. Off in Online+ and in online matches.", "Cheats fuer Einzelspieler und Splitscreen. Aus in Online+ und in Online-Partien."}, {"Auto-aim (pulls the aim to enemies, like on the PS2)", "Zielhilfe (zieht das Ziel zu Gegnern, wie auf der PS2)"}, {"Always hold aim mode (original crosshair, slower walking)", "Zielmodus immer halten (Original-Fadenkreuz, langsameres Laufen)"}, {"Crosshair", "Fadenkreuz"}, {"Crosshair always on (classic controls, hip fire)", "Fadenkreuz immer an (klassische Steuerung, aus der Hüfte)"}, {"Shows the crosshair in the centre also when not aiming. Off = as on the PS2.", "Zeigt das Fadenkreuz auch ohne Zielen in der Mitte. Aus = wie auf der PS2."}, {"Sniper scope", "Zielfernrohr"}, {"Impact effects (Online+)", "Treffer-Effekte (Online+)"}, {"Extra feedback on top of the original game. Off = the game exactly as on the PS2.", "Zusaetzliches Feedback zum Originalspiel. Aus = das Spiel genau wie auf der PS2."}, {"Hit and kill markers", "Treffer- und Kill-Marker"}, {"Play online", "Online spielen"}, {"Open server browser", "Serverbrowser oeffnen"}, {"Join a server, then pick Network Game in the game.", "Server beitreten, dann im Spiel Netzwerkspiel waehlen."}, {"Online play is not available in this start mode.", "Online-Spiel ist in diesem Startmodus nicht verfuegbar."}, {"Effects", "Effekte"}, {"BOT MATCH", "BOT-MATCH"}, {"* = has to be unlocked in the game first (Arcade League / Challenge).", "* = muss erst im Spiel freigeschaltet werden (Arcade-Liga / Challenge)."}, {"Mode", "Modus"}, {"Map", "Karte"}, {"START BOT MATCH", "BOT-MATCH STARTEN"}, {"Jump straight into a match against bots. Pick a mode and a map, the game sets everything up for you.", "Direkt in ein Match gegen Bots. Modus und Karte waehlen, das Spiel stellt alles fuer dich ein."}, {"Don't touch the controller for a few seconds while the menus run.", "Ein paar Sekunden nichts druecken, waehrend die Menues durchlaufen."}, {"Opponents", "Gegner"}, {"Next rank:", "Naechster Rang:"}, {"Recoil punch when firing", "Rueckstoss beim Schiessen"}, {"Multi-kill and streak announcer", "Ansager fuer Multikills und Serien"}, {"Red screen edge when hit", "Roter Bildschirmrand bei Treffern"}, {"PLAY ONLINE", "ONLINE SPIELEN"}, {"PROFILE & STATS", "PROFIL & STATS"}, {"SETTINGS", "EINSTELLUNGEN"}, {"Total XP", "XP gesamt"}, {"XP to next level", "XP bis zum naechsten Level"}, {"  Back to main menu  ", "  Zurueck zum Hauptmenue  "}, {"All other settings: F1 during the game.", "Alle weiteren Einstellungen: F1 im Spiel."}, {"TimeSplitters 2 Online+ - online play, progression and extra impact.", "TimeSplitters 2 Online+ - Online-Spiel, Fortschritt und mehr Wucht."}, {"Hit and kill sounds", "Treffer- und Kill-Sound"}, {"Progress", "Fortschritt"}, {"Kills", "Abschuesse"}, {"Hits", "Treffer"}, {"Hit +10 XP, kill +100 XP. Saved locally; online servers will track it later.", "Treffer +10 XP, Abschuss +100 XP. Lokal gespeichert; Online-Server zaehlen spaeter mit."}, {"Camera kick when hit", "Kamerastoss bei Treffern"}, {"Look up/down limit", "Blick hoch/runter bis"},
 			{"Click into the game to capture the mouse, F1 (menu) releases it.", "Klick ins Spiel faengt die Maus, F1 (Menue) gibt sie wieder frei."},
 			{"Key bindings", "Tastenbelegung"}, {"Click a field, then press a key or mouse button. Delete clears, ESC cancels.", "Feld anklicken, dann Taste oder Maustaste druecken. Entf leert, ESC bricht ab."},
 			{"Action", "Aktion"}, {"Primary", "Taste 1"}, {"Secondary", "Taste 2"}, {"... press a key ...", "... Taste druecken ..."}, {"Reset to defaults", "Standardbelegung"},
@@ -2024,9 +2077,9 @@ namespace ps2xmenu
 		int autoMax = 0;         // learned upper limit of the auto resolution (frame rate guard, kept between sessions; 0 = none)
 #if defined(__ANDROID__)
 		// Android (5 Dec, AYN Thor / Snapdragon 8 Gen 2): 2x holds 60 fps in the level, 3x drops to 54-58 (GPU readbacks).
-		int upscale = 2, aspect = 4,
+		int upscale = 2, aspect = 0,
 #else
-		int upscale = 9 /* auto: fits the screen, steps down when the PC cannot hold the frame rate */, aspect = 4,
+		int upscale = 9 /* auto: fits the screen, steps down when the PC cannot hold the frame rate */, aspect = 0,
 #endif
 			cas = 1, casSharp = 25, tv = 0, filter = 2, aniso = 16, dither = 2;   /* dither 2 = PCSX2 default "Unscaled" (kb/03, 3 Dec): no grid at high resolution, as the original */
 		int sbB = 50, sbC = 50, sbS = 50, rumblePct = 100, hz = 50, volume = 100, camBlur = 0, nachzieh = 0, reizarm = 100, lebensbogen = 100, muendung = 100, explosion = 100, weichSchnitt = 0, mmHilfe = 1;   // camBlur: haze overlay (off = clear picture)
@@ -2038,8 +2091,8 @@ namespace ps2xmenu
 		int zwischen = 0;        // in-between frames: 0 interpolate (smoothest, one frame later), 1 extrapolate (no added delay)
 		int fsr = 0;             // own renderer: AMD FSR 1 upscaling of the PS2 picture, 0 off, 2 or 3 times
 		int api = 0;             // own renderer: 0 OpenGL, 1 Vulkan (grafik_api / renderer_api)
-		int scale = 1;           // own renderer: real internal resolution, 1 = PS2, 2 = twice the width and height (eigene_aufloesung / render_scale)
-		int fx = 0;              // Effects (vkBasalt): 0 off, 1 original-plus, 2 clear, 3 cinematic - applies on the next start
+		int scale = ps2xAufSteamDeck() ? 1 : 2;   // own renderer: real internal resolution (eigene_aufloesung / render_scale); 14 Dec: default 2x on a PC, 1x on the Steam Deck
+		int fx = 2;              // Effects: 0 off, 1 original-plus, 2 clear, 3 cinematic - applies on the next start; 14 Dec: default clear (the own renderer applies it itself)
 		bool hdText = true;      // Re-typeset text pages (TeX Gyre), takes precedence over packs
 		bool mausMitPad = false; // mouse and gamepad together (issues #20/#25): aiming with the right stick or gyro does not release the captured mouse
 		bool showInput = false;  // Input display top left (debug), separate from the FPS display
@@ -2242,7 +2295,7 @@ namespace ps2xmenu
 			else if (k == "leben_unendlich") cfg.cheatHealth = v != 0 ? 1 : 0;
 			else if (k == "ruestung_unendlich") cfg.cheatArmor = v != 0 ? 1 : 0;
 			else if (k == "munition_unendlich") cfg.cheatAmmo = v != 0 ? 1 : 0;
-			else if (k == "sichtfeld") cfg.fov = std::clamp(v, 60, 110);
+			else if (k == "sichtfeld") cfg.fov = std::clamp(v, 60, 120);
 			else if (k == "belegung_version") cfg.belVersion = v;
 			else if (k.rfind("taste_", 0) == 0)
 			{
@@ -2264,6 +2317,9 @@ namespace ps2xmenu
 			else if (k == "online_favoriten") cfg.onlineFavs = line.substr(eq + 1);
 		}
 		if (aspektAlt && !aspektNeu) cfg.aspect = 4; // 1.0.x default 16:9 -> fit the screen (16:10 without bars)
+		// 20 Dec 2026 (user test at 32:9: graphics errors and the mouse misbehaves): "fit any screen" is held back for 1.6.0,
+		// it comes back fixed later. Saved 4 becomes 16:9. PS2XGS_ASPECT_FIT=1 keeps it (research).
+		{ static const bool fitAn = std::getenv("PS2XGS_ASPECT_FIT") != nullptr; if (cfg.aspect == 4 && !fitAn) cfg.aspect = 0; }
 		belegungPruefen();
 	}
 	void belegungPruefen()
@@ -2313,7 +2369,7 @@ namespace ps2xmenu
 			c.nachzieh = 1; c.camBlur = 1; c.reizarm = 100; c.lebensbogen = 100; c.muendung = 100; c.explosion = 100; c.weichSchnitt = 0;
 			break;
 		case 2: // Steam Deck 60 fps: 2x internal (1280x800), cheap filters, no post effects, frame limiter by V-Sync
-			c.upscale = 2; c.fxaa = false; c.cas = 1; c.casSharp = 25; c.aniso = 4; c.tv = 0; c.fx = 0; c.dither = 0; c.vsync = true; c.aspect = 4;
+			c.upscale = 2; c.fxaa = false; c.cas = 1; c.casSharp = 25; c.aniso = 4; c.tv = 0; c.fx = 0; c.dither = 0; c.vsync = true; c.aspect = 0;
 			break;
 		case 3: // Weak PC: exactly the "Weak PC" button of the Display tab (original resolution, no extra filters)
 			c.upscale = 1; c.autoMax = 0; c.aniso = 0; c.filter = 2; c.cas = 0; c.fxaa = false; c.tv = 0; c.shadeboost = false; c.fx = 0; c.dither = 0;
@@ -4143,6 +4199,50 @@ static const int kBotSetsN = 9;
 				}
 			}
 			{
+				// 20 Dec 2026 (user: players must be told after installing that the renderer was rebuilt natively, the old one is gone
+				// and errors can happen): one-time notice on the first start of 1.6. Marker file in the config folder, shown once,
+				// closed with Enter / A or after 40 s. Never in scripted or hidden test runs.
+				static int hinweis = -1; static std::chrono::steady_clock::time_point hinweisAb;
+				static const std::string hinweisDatei = dir() + "/notice_renderer_1.6.txt";
+				if (hinweis < 0)
+				{
+					const bool test = std::getenv("SOTC_INPUT") || std::getenv("PS2X_HIDE_WINDOW") || std::getenv("PS2XGS_NO_NOTICE") || std::getenv("TS2_LOBBY_TEST");
+					std::ifstream f(hinweisDatei);
+					hinweis = (!test && !f.good() && std::strcmp(cfgName(), "ts2-recomp") == 0) ? 1 : 0;
+					hinweisAb = std::chrono::steady_clock::now();
+				}
+				if (hinweis == 1)
+				{
+					const double sek = std::chrono::duration<double>(std::chrono::steady_clock::now() - hinweisAb).count();
+					bool zu = sek > 40.0;
+					if (sek > 1.5 && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false))) zu = true;
+					const ImGuiViewport* vp = ImGui::GetMainViewport();
+					const float fs = ImGui::GetFontSize();
+					ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+					ImGui::SetNextWindowSize(ImVec2(std::min(vp->WorkSize.x * 0.9f, fs * 34.f), 0.f), ImGuiCond_Always);
+					ImGui::SetNextWindowBgAlpha(0.94f);
+					if (ImGui::Begin("##hinweis16", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize))
+					{
+						ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 205, 60, 255));
+						ImGui::TextWrapped("CRYSTAL CUT 1.6: A BRAND NEW RENDERER");
+						ImGui::PopStyleColor();
+						ImGui::Separator();
+						ImGui::TextWrapped("Every picture you see is now drawn by our own renderer, rebuilt from scratch and running natively on your graphics card. The old emulator graphics are gone for good.");
+						ImGui::Spacing();
+						ImGui::TextWrapped("It is faster, sharper and goes up to 6x resolution. It is also brand new, so you may run into graphics glitches we have not seen yet.");
+						ImGui::Spacing();
+						ImGui::TextWrapped("Something looks wrong? Send your play.log (app/build/play.log) on our Discord in #send-logs or open a GitHub issue. Every report helps.");
+						ImGui::Spacing();
+						ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(170, 180, 200, 255));
+						ImGui::TextWrapped("Press Enter or A to continue. This message is shown once.");
+						ImGui::PopStyleColor();
+						if (ImGui::Button("Got it")) zu = true;
+					}
+					ImGui::End();
+					if (zu) { hinweis = 0; std::ofstream o(hinweisDatei); o << "shown\n"; }
+				}
+			}
+			{
 				// Input display (debug option, default off): what the game currently gets from the pad/keyboard
 				bool show; { std::lock_guard<std::mutex> lk(m); show = cfg.showInput; }
 				if (show)
@@ -4578,10 +4678,13 @@ static const int kBotSetsN = 9;
 		const ImVec2 ds = io.DisplaySize;
 		// Hintergrund abdunkeln
 		ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), ds, IM_COL32(8, 8, 6, 150));
-		const float w = std::min(ds.x * 0.80f, 1240.0f * ImGuiManager::GetGlobalScale());
-		const float h = std::min(ds.y * 0.86f, 820.0f * ImGuiManager::GetGlobalScale());
-		ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-		ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
+		// 15 Dec 2026 (user: the F1 window must be resizable): it opens centred at a calm default size (smaller than before,
+		// it filled ultrawide screens), can be dragged at the edges and corners and moved; the size is kept while the game runs.
+		const float gs = ImGuiManager::GetGlobalScale();
+		const float w0 = std::min(ds.x * 0.62f, 1100.0f * gs), h0 = std::min(ds.y * 0.80f, 760.0f * gs);
+		ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
+		ImGui::SetNextWindowSize(ImVec2(w0, h0), ImGuiCond_FirstUseEver);
+		ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(ds.x, 560.0f * gs), std::min(ds.y, 380.0f * gs)), ds);
 		// 11 Dec 2026 (menu overhaul, user: "too crowded"): calm dark blue with the TS2 yellow, side bar instead of tabs
 		const ImVec4 mGelb(0.949f, 0.706f, 0.227f, 1.0f), mGrund(0.043f, 0.059f, 0.090f, 0.97f), mFeld(0.102f, 0.133f, 0.192f, 1.0f), mFeldH(0.149f, 0.196f, 0.278f, 1.0f);
 		const ImVec4 mText(0.91f, 0.925f, 0.953f, 1.0f), mGrau(0.56f, 0.61f, 0.69f, 1.0f), mLinie(0.122f, 0.165f, 0.231f, 1.0f);
@@ -4598,10 +4701,10 @@ static const int kBotSetsN = 9;
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
 		ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetFontSize() * 0.7f, ImGui::GetFontSize() * 0.55f));
 		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetFontSize() * 0.6f, ImGui::GetFontSize() * 0.32f));
-		ImGui::Begin("##ps2xmenu", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse);
-		// Ultrawide and other short screens: the window is capped at 80 % of the height, but the content is laid out for
-		// the full UI scale, so the lower rows were cut off. Shrink the text so everything fits the capped window.
-		const float menuFit = std::min(1.0f, std::min(h / (820.0f * ImGuiManager::GetGlobalScale()), w / (980.0f * ImGuiManager::GetGlobalScale())));
+		ImGui::Begin("##ps2xmenu", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+		const float w = ImGui::GetWindowSize().x, h = ImGui::GetWindowSize().y;
+		// The content is laid out for the full UI scale; a smaller window shrinks the text so every row still fits.
+		const float menuFit = std::min(1.0f, std::min(h / (820.0f * gs), w / (980.0f * gs)));
 		if (menuFit < 0.999f) menuFontScale(menuFit);
 
 		Cfg c;
@@ -4632,7 +4735,7 @@ static const int kBotSetsN = 9;
 				ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(ps2xRangFarbe(lv)), "%s", ps2xRang(lv));
 				ImGui::EndGroup();
 			}
-			ImGui::TextDisabled("%s", tr("TimeSplitters 2 Online+ - online play, progression and extra impact."));
+			ps2xGrauUmbruch(tr("TimeSplitters 2 Online+ - online play, progression and extra impact."));
 			ImGui::Spacing();
 			static int seite = 0;
 			// PS2XGS_DEMO=<bot match code> (showcase recordings): show every hub page for a moment, then start that bot match
@@ -4692,8 +4795,8 @@ static const int kBotSetsN = 9;
 				if (demoStart) { demoStart = false; botAnfrage.store(demoCode); closeReq = true; }
 				ImGui::PopFont();
 				ImGui::PopStyleColor(2);
-				ImGui::TextDisabled("%s", tr("Don't touch the controller for a few seconds while the menus run."));
-				ImGui::TextDisabled("%s", tr("* = has to be unlocked in the game first (Arcade League / Challenge)."));
+				ps2xGrauUmbruch(tr("Don't touch the controller for a few seconds while the menus run."));
+				ps2xGrauUmbruch(tr("* = has to be unlocked in the game first (Arcade League / Challenge)."));
 			}
 			else if (seite == 4) koop::seite();
 			else if (seite == 1)
@@ -4724,12 +4827,12 @@ static const int kBotSetsN = 9;
 					ImGui::EndTable();
 				}
 				ImGui::Spacing();
-				ImGui::TextDisabled("%s", tr("Hit +10 XP, kill +100 XP. Saved locally; online servers will track it later."));
+				ps2xGrauUmbruch(tr("Hit +10 XP, kill +100 XP. Saved locally; online servers will track it later."));
 			}
 			else
 			{
 				ImGui::Spacing();
-				ImGui::TextDisabled("%s", tr("All other settings: F1 during the game."));
+				ps2xGrauUmbruch(tr("All other settings: F1 during the game."));
 			}
 			ImGui::EndChild();
 			ImGui::Separator();
@@ -4808,8 +4911,8 @@ static const int kBotSetsN = 9;
 				{
 					// four preset cards (title + one line); the active one is framed in yellow
 					struct Karte { const char* t; const char* u; int id; };
-					const Karte kK[] = {{tr("Remaster"), tr("2x sharp, effects on"), 0}, {tr("1440p performance"), tr("1x plus FSR, Deck and laptop"), 1}, {tr("Original"), tr("like on the PS2"), 2}, {tr("Weak PC"), tr("1x, no filters"), 3}};
-					const auto aktiv = [&](int id) { switch (id) { case 0: return c.scale == 2 && c.fsr == 0 && c.cas == 1 && c.tv == 0; case 1: return c.scale == 1 && c.fsr == 3 && c.cas == 0; case 2: return c.scale == 1 && c.fsr == 0 && c.tv == 5; default: return c.scale == 1 && c.fsr == 0 && c.cas == 0 && c.tv == 0; } };
+					const Karte kK[] = {{tr("Remaster"), tr("3x sharp, effects on"), 0}, {tr("1440p performance"), tr("1x plus FSR, Deck and laptop"), 1}, {tr("Original"), tr("like on the PS2"), 2}, {tr("Weak PC"), tr("1x, no filters"), 3}};
+					const auto aktiv = [&](int id) { switch (id) { case 0: return c.scale == 3 && c.fsr == 0 && c.cas == 1 && c.tv == 0; case 1: return c.scale == 1 && c.fsr == 3 && c.cas == 0; case 2: return c.scale == 1 && c.fsr == 0 && c.tv == 5; default: return c.scale == 1 && c.fsr == 0 && c.cas == 0 && c.tv == 0; } };
 					const float sp = ImGui::GetStyle().ItemSpacing.x, kw = (ImGui::GetContentRegionAvail().x - sp * 3) / 4.0f, kh = ImGui::GetFontSize() * 4.0f;
 					for (const auto& k : kK)
 					{
@@ -4821,16 +4924,24 @@ static const int kBotSetsN = 9;
 						ImDrawList* dl = ImGui::GetWindowDrawList();
 						dl->AddRectFilled(p0, ImVec2(p0.x + kw, p0.y + kh), ImGui::GetColorU32(hov ? mFeldH : mFeld), 6.0f);
 						dl->AddRect(p0, ImVec2(p0.x + kw, p0.y + kh), ImGui::GetColorU32(an ? mGelb : mLinie), 6.0f, 2.0f);
-						ImGui::PushFont(ps2xschrift::fett(), ImGui::GetFontSize() * 1.75f);
+						// 15 Dec 2026 (F1 photo: "1440P PERFO", "2x sharp, effects on" cut off): title and line shrink to the card width
+						const float fs0 = ImGui::GetFontSize(), rand = fs0 * 0.6f, platz = kw - 2.0f * rand;
 						std::string tt = k.t; for (auto& ch : tt) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-						dl->AddText(ImVec2(p0.x + ImGui::GetFontSize() * 0.6f, p0.y + ImGui::GetFontSize() * 0.35f), ImGui::GetColorU32(mText), tt.c_str());
+						ImGui::PushFont(ps2xschrift::fett(), fs0 * 1.75f);
+						const float tw = ImGui::CalcTextSize(tt.c_str()).x; ImGui::PopFont();
+						const float tf = fs0 * 1.75f * std::min(1.0f, platz / std::max(1.0f, tw));
+						ImGui::PushFont(ps2xschrift::fett(), tf);
+						dl->AddText(ImVec2(p0.x + rand, p0.y + fs0 * 0.35f), ImGui::GetColorU32(mText), tt.c_str());
 						ImGui::PopFont();
-						dl->AddText(ImVec2(p0.x + ImGui::GetFontSize() * 0.75f, p0.y + kh - ImGui::GetFontSize() * 1.6f), ImGui::GetColorU32(mGrau), k.u);
+						const float uw = ImGui::CalcTextSize(k.u).x, uf = fs0 * std::min(1.0f, platz / std::max(1.0f, uw));
+						ImGui::PushFont(nullptr, uf);
+						dl->AddText(ImVec2(p0.x + rand, p0.y + kh - fs0 * 1.6f), ImGui::GetColorU32(mGrau), k.u);
+						ImGui::PopFont();
 						ImGui::PopID();
 						if (!klick) continue;
 						switch (k.id)
 						{
-						case 0: c.scale = 2; c.fsr = 0; c.upscale = 9; c.autoMax = 0; c.aniso = 16; c.filter = 2; c.cas = 1; c.casSharp = 25; c.fxaa = false; c.tv = 0; c.shadeboost = false; c.dither = 0; c.camBlur = 0; c.nachzieh = 0; c.scope = 0; c.aspect = 4; break;
+						case 0: c.scale = 3; c.fsr = 0; c.upscale = 3; c.autoMax = 0; c.aniso = 16; c.filter = 2; c.cas = 1; c.casSharp = 25; c.fxaa = false; c.tv = 0; c.shadeboost = false; c.dither = 0; c.camBlur = 0; c.nachzieh = 0; c.scope = 0; c.aspect = 4; break;
 						case 1: c.scale = 1; c.fsr = 3; c.cas = 0; c.fxaa = false; c.tv = 0; c.shadeboost = false; c.aniso = 4; c.filter = 2; break;
 						case 2: c.scale = 1; c.fsr = 0; c.upscale = 1; c.aniso = 0; c.filter = 2; c.cas = 0; c.fxaa = false; c.tv = 5; c.shadeboost = false; c.aspect = 2; c.dither = 2; c.camBlur = 1; c.nachzieh = 1; c.scope = 0; c.padModern = 0; c.padSens = 100; c.unlockAll = 0; break;
 						default: c.scale = 1; c.fsr = 0; c.upscale = 1; c.autoMax = 0; c.aniso = 0; c.filter = 2; c.cas = 0; c.fxaa = false; c.tv = 0; c.shadeboost = false; c.dither = 0; break;
@@ -4840,16 +4951,15 @@ static const int kBotSetsN = 9;
 				head(tr("Picture size"));
 				static const char* kAspEn[] = {"16:9 widescreen (more view)", "As set in the game's options", "4:3 original", "Fill window (stretched)", "Fit any screen (16:9, 16:10, 21:9, 32:9)"};
 				static const char* kAspDe[] = {"16:9 Breitbild (mehr Sichtfeld)", "Wie im Spiel-Optionsmenue", "4:3 Original", "Fenster fuellen (gestreckt)", "Passt zu jedem Bildschirm (16:9, 16:10, 21:9, 32:9)"};
-				combo(tr("Aspect ratio"), &c.aspect, sprache.load() == 1 ? kAspDe : kAspEn, 5);
+				combo(tr("Aspect ratio"), &c.aspect, sprache.load() == 1 ? kAspDe : kAspEn, std::getenv("PS2XGS_ASPECT_FIT") ? 5 : 4);   // 20 Dec: "fit any screen" held back
 				if (std::strcmp(cfgName(), "ts2-recomp") == 0)
 				{
-					// FOV slider (back 2 Dec): held back since 1.3.3 because the lamp stars vanished at higher values (flareGfx
-					// 0x30A0D0 tested the depth with its own 60 degree projection); the game side now scales that projection.
-					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-					regler(tr("Field of view"), &c.fov, 60, 110, c.fov == 60 ? tr("60 (original)") : "%d");
+					// 20 Dec 2026 (user: "FOV completely out as an option, that comes later"): the slider is hidden again, the game
+					// side holds 60 (TS2_FOV_MENU=1 reads the menu value again for research). The value in the settings file stays.
+					ps2xGrauUmbruch(tr("Field of view: 60 (original). The slider comes back in a later update."));
 				}
 				if (c.aspect != before.aspect)
-					ImGui::TextDisabled("%s", tr("Takes full effect after the next area change or restart."));
+					ps2xGrauUmbruch(tr("Takes full effect after the next area change or restart."));
 				head(tr("Renderer"));
 				{
 					// The own GPU renderer draws the GS commands itself, pixel exact to the PS2 at native resolution, and
@@ -4870,13 +4980,15 @@ static const int kBotSetsN = 9;
 						static const char* kFsrDe[] = {"Aus", "2x", "3x"};
 						int fi = c.fsr == 3 ? 2 : c.fsr == 2 ? 1 : 0;
 						if (combo(tr("AMD FSR 1 upscaling"), &fi, sprache.load() == 1 ? kFsrDe : kFsrEn, 3)) c.fsr = fi == 2 ? 3 : fi == 1 ? 2 : 0;
-						static const char* kApi[] = {"OpenGL", "Vulkan"};
-						combo(tr("Graphics API"), &c.api, kApi, 2);
+						// 17 Dec 2026 (user: the Vulkan switch only confuses): no Graphics API row; the own renderer always runs on OpenGL
+						// until the new renderer has its Vulkan version. grafik_api in the settings file is kept but not used.
 						static const char* kScaleEn[] = {"1x (512x448, like PS2)", "2x (1024x896)", "3x (1536x1344)", "4x (2048x1792)"};
 						static const char* kScaleDe[] = {"1x (512x448, wie PS2)", "2x (1024x896)", "3x (1536x1344)", "4x (2048x1792)"};
-						int si = std::clamp(c.scale, 1, 4) - 1;
-						if (combo(tr("Internal resolution"), &si, sprache.load() == 1 ? kScaleDe : kScaleEn, 4)) c.scale = si + 1;
-						if (c.scale >= 2) ImGui::TextDisabled("%s", tr("Every PS2 pixel is drawn as 4, 9 or 16 real pixels: more detail, no upscaler. The PS2 pixel the game reads stays exact."));
+						// 15 Dec 2026 (user: "crooked numbers", two resolution settings): one setting. The renderer reads "aufloesung"
+						// first, so this row shows and writes both; the frame size row under Advanced is for the classic graphics only.
+						int si = std::clamp((c.upscale >= 1 && c.upscale <= 4) ? c.upscale : c.scale, 1, 4) - 1;
+						if (combo(tr("Internal resolution"), &si, sprache.load() == 1 ? kScaleDe : kScaleEn, 4)) { c.scale = si + 1; c.upscale = si + 1; c.autoMax = 0; }
+						if (c.scale >= 2) ps2xGrauUmbruch(tr("Every PS2 pixel is drawn as 4, 9 or 16 real pixels: more detail, no upscaler. The PS2 pixel the game reads stays exact."));
 						if (c.fensterHz > 60)
 						{
 							static const char* kZwEn[] = {"Interpolate (smoothest)", "Extrapolate (no added delay)"};
@@ -4886,7 +4998,7 @@ static const int kBotSetsN = 9;
 						}
 					}
 					if (c.eigenR != before.eigenR || c.kanten != before.kanten || c.fensterHz != before.fensterHz || c.zwischen != before.zwischen || c.fsr != before.fsr || c.api != before.api || c.scale != before.scale)
-						ImGui::TextDisabled("%s", tr("Applies on the next start."));
+						ps2xGrauUmbruch(tr("Applies on the next start."));
 				}
 				head(tr("Window"));
 				schalter(tr("Fullscreen"), &c.fullscreen);
@@ -4906,7 +5018,7 @@ static const int kBotSetsN = 9;
 				{
 				static const char* kRes[] = {"1x  original (512x448)", "2x  (~720p)", "3x  (~1080p)", "4x  (~1440p)", "5x", "6x  (~4K)", "7x", "8x  (~5K)", "Auto (best for this screen, smooth edges)"};
 				int r = c.upscale - 1;
-				if (combo(tr("Internal resolution"), &r, kRes, 9)) { c.upscale = r + 1; c.autoMax = 0; }   // a new choice forgets what auto learned
+				if (!c.eigenR && combo(tr("Internal resolution"), &r, kRes, 9)) { c.upscale = r + 1; c.autoMax = 0; }   // classic graphics only (the own renderer row above sets both)
 				static const char* kFiltEn[] = {"Pixelated (nearest)", "Bilinear (always)", "Bilinear (as PS2)", "Bilinear (no sprites)"};
 				static const char* kFiltDe[] = {"Pixelig (Nearest)", "Bilinear (immer)", "Bilinear (wie PS2)", "Bilinear (ohne Sprites)"};
 				combo(tr("Texture filtering"), &c.filter, sprache.load() == 1 ? kFiltDe : kFiltEn, 4);
@@ -4978,7 +5090,7 @@ static const int kBotSetsN = 9;
 				static const char* kFxEn[] = {"Off", "Original+ (SMAA only)", "Clear (SMAA + sharpen + contrast)", "Cinematic (SMAA + sharpen + colour grade)"};
 				static const char* kFxDe[] = {"Aus", "Original+ (nur SMAA)", "Klar (SMAA + Schaerfe + Kontrast)", "Filmisch (SMAA + Schaerfe + Farblook)"};
 				combo("##fx", &c.fx, sprache.load() == 1 ? kFxDe : kFxEn, 4);
-				ImGui::TextDisabled("%s", tr("Applies at the next start. Home key toggles the effects in game. Needs vkBasalt installed."));
+				ps2xGrauUmbruch(tr("Applies at the next start. Home key toggles the effects in game. Needs vkBasalt installed."));
 #endif
 			}
 			if (s_seite == 3)
@@ -4992,7 +5104,7 @@ static const int kBotSetsN = 9;
 					combo(tr("Achievement sound"), &c.erfolgKlang, sprache.load() == 1 ? kKlDe : kKlEn, 4);
 					ImGui::SameLine();
 					if (ImGui::Button(tr("Play")) && c.erfolgKlang > 0) ps2xklang::erfolg(c.erfolgKlang, c.volume);
-					ImGui::TextDisabled("%s", tr("Plays when you unlock an achievement."));
+					ps2xGrauUmbruch(tr("Plays when you unlock an achievement."));
 				}
 			}
 			if (s_seite == 2)
@@ -5109,9 +5221,9 @@ static const int kBotSetsN = 9;
 				if (online::aktiv())
 				{
 					if (ImGui::Button(tr("Open server browser"))) { s_onlineTabWaehlen = true; Cfg c0 = c; online::aktualisieren(c0.onlineFavs, c0.onlineServer); }
-					ImGui::SameLine(); ImGui::TextDisabled("%s", tr("Join a server, then pick Network Game in the game."));
+					ImGui::SameLine(); ps2xGrauUmbruch(tr("Join a server, then pick Network Game in the game."));
 				}
-				else ImGui::TextDisabled("%s", tr("Online play is not available in this start mode."));
+				else ps2xGrauUmbruch(tr("Online play is not available in this start mode."));
 				head(tr("Progress"));
 				{
 					const int lv = ps2xstats::level(); const long long x = ps2xstats::xp();
@@ -5133,14 +5245,18 @@ static const int kBotSetsN = 9;
 				head(tr("Texture packs (PCSX2 format)"));
 				if (actKey != c.packs || actKey.empty()) { actCache = activePacks(c.packs); actKey = c.packs.empty() ? std::string("-") : c.packs; }
 				const auto& act = actCache;
-				if (quellen.empty()) ImGui::TextDisabled("%s", tr("no packs found"));
+				if (quellen.empty()) ps2xGrauUmbruch(tr("no packs found"));
 				for (const auto& q : quellen)
 				{
 					bool on = std::find(act.begin(), act.end(), q) != act.end();
 					if (schalter(q.c_str(), &on)) { setPackActive(c.packs, q, on); dirty = true; }
 				}
 				ImGui::TextDisabled(tr("New packs: put the archive into the project's 'texturpakete' folder, %s imports it."), startName());
-				ImGui::TextDisabled(tr("Or extracted to %s/<name>/"), quellenDir().c_str());
+				{   // 15 Dec 2026: the home folder is shown as ~ (screenshots of the menu get shared; no user name in them)
+					std::string q = quellenDir(); const char* hm = std::getenv("HOME"); if (!hm || !*hm) hm = std::getenv("USERPROFILE");
+					if (hm && *hm && q.rfind(hm, 0) == 0) q = "~" + q.substr(std::strlen(hm));
+					ImGui::TextDisabled(tr("Or extracted to %s/<name>/"), q.c_str());
+				}
 				if (ImGui::Button(dirty ? tr("Apply and reload textures") : tr("Reload textures")))
 				{
 					{ std::lock_guard<std::mutex> lk(m); cfg = c; }
@@ -5186,7 +5302,7 @@ static const int kBotSetsN = 9;
 				for (int gr = 0; gr < 3; ++gr)
 				{
 					head(tr(kGrKopf[gr]));
-					ImGui::TextDisabled("%s", tr(kGrInfo[gr]));
+					ps2xGrauUmbruch(tr(kGrInfo[gr]));
 					bool alle = true;
 					for (int i = 0; i < kAnzCc; ++i) if (kCc[i].gruppe == gr) alle = alle && c.cc[i];
 					if (gr == 0) alle = alle && c.fruehStimmen;
@@ -5271,14 +5387,14 @@ static const int kBotSetsN = 9;
 			if (s_seite == 9)
 			{
 				ImGui::TextWrapped("%s", memcardInfo().c_str());
-				ImGui::TextDisabled("%s", tr(speicherHinweis()));
+				ps2xGrauUmbruch(tr(speicherHinweis()));
 				hilfe(tr("A backup copy of the save data is made at every start."));
 				if (std::strcmp(cfgName(), "ts2-recomp") == 0)
 				{
 					ImGui::Separator();
 					bool ua = c.unlockAll != 0;
 					if (schalter(tr("Unlock everything (levels, characters, cheats)"), &ua)) c.unlockAll = ua ? 1 : 0;
-					ImGui::TextDisabled("%s", tr("Only while this is on. Your own progress and save data stay untouched."));
+					ps2xGrauUmbruch(tr("Only while this is on. Your own progress and save data stay untouched."));
 					hilfe(tr("Restored content, presets and profiles: Crystal Cut tab."));
 					if (!onlinePlus())
 					{
@@ -5306,7 +5422,7 @@ static const int kBotSetsN = 9;
 				if (ImGui::Combo("##lang", &li, kLang, 3)) c.lang = li - 1;
 				ImGui::SameLine(0, ImGui::GetFontSize() * 1.2f);
 				ImGui::AlignTextToFramePadding();
-				ImGui::TextDisabled("%s", tr("A select   B back   F1 close   F12 screenshot"));
+				ps2xGrauUmbruch(tr("A select   B back   F1 close   F12 screenshot"));
 			}
 			ImGui::SameLine(ImGui::GetWindowWidth() - bw - ImGui::GetFontSize() * 1.6f);
 			ImGui::PushStyleColor(ImGuiCol_Button, mGelb);
@@ -5503,6 +5619,7 @@ namespace ps2xin
 	void toggleFullscreen(Display* d, Window w)
 	{
 		fullscreen = !fullscreen;
+		if (s_sdlWin) { SDL_SetWindowFullscreen(s_sdlWin, fullscreen); return; }
 		XEvent e{};
 		e.xclient.type = ClientMessage;
 		e.xclient.window = w;
@@ -5761,7 +5878,7 @@ namespace ps2xmenu
 			VMManager::ApplySettings();
 			Console.WriteLn(fmt::format("[ps2xmenu] Einstellungen angewendet ({:.0f} ms)", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()));
 		}
-		if (fsPending.exchange(false) && s_display && s_window != None)
+		if (fsPending.exchange(false) && ((s_display && s_window != None) || s_sdlWin))
 		{
 			bool want;
 			{ std::lock_guard<std::mutex> lk(m); want = cfg.fullscreen; }
@@ -5897,6 +6014,17 @@ static void ps2xKey(KeySym ks, bool down, bool alt)
 				bool gebunden = false;
 				{ std::lock_guard<std::mutex> lk(ps2xmenu::m); for (int i = 0; i < ps2xmenu::kAnzAktionen; ++i) if (ps2xmenu::cfg.bel[i][0] == static_cast<int>(ks) || ps2xmenu::cfg.bel[i][1] == static_cast<int>(ks)) gebunden = true; }
 				if (!gebunden) ps2xin::waffenTaste.store(static_cast<int>(ks - '0'));
+			}
+			// 20 Dec (user, online co-op: "in the game Esc does not open the pause menu, so you cannot end a game"): in a level an
+			// unbound Esc works as Start (pause / game menu), like in every PC game. In the game's menus Esc stays "back" (above).
+			if (ks == XK_Escape)
+			{
+				int startTaste = 0; bool gebunden = false;
+				{ std::lock_guard<std::mutex> lk(ps2xmenu::m);
+				  for (int i = 0; i < ps2xmenu::kAnzAktionen; ++i)
+				  { if (ps2xmenu::cfg.bel[i][0] == static_cast<int>(ks) || ps2xmenu::cfg.bel[i][1] == static_cast<int>(ks)) gebunden = true;
+				    if (ps2xmenu::kAktionen[i].wert == 0x0008u && !startTaste) startTaste = ps2xmenu::cfg.bel[i][0] > 0 ? ps2xmenu::cfg.bel[i][0] : ps2xmenu::cfg.bel[i][1]; } }
+				if (!gebunden && startTaste > 0 && startTaste < ps2xmenu::kMaus) { ps2xin::key(static_cast<KeySym>(startTaste), down); return; }
 			}
 			ps2xin::key(ks, down);
 		}
@@ -6335,9 +6463,279 @@ int FileSystem::OpenFDFileContent(const char*) { return -1; }
 void AndroidUpdatePadVibration(u32, float, float) {}
 #endif
 #else
+// ---------------------------------------------------------------------------------------------------------------------
+// Native Wayland window (17 Dec 2026), see s_sdlWin. Same input paths as the X11 window below: keys go through ps2xKey with
+// X keysyms, buttons through the same capture / menu logic, captured mouse movement as unaccelerated relative counts.
+static bool ps2xSdlGewuenscht()
+{
+	if (const char* e = std::getenv("PS2XGS_X11"); e && *e == '1') return false;
+	if (const char* e = std::getenv("PS2X_HIDE_WINDOW"); e && *e == '1') return false;   // hidden test windows: X11
+	if (const char* e = std::getenv("PS2XGS_WAYLAND"); e && *e == '1') { const char* wd = std::getenv("WAYLAND_DISPLAY"); return wd && *wd; }
+	// Steam Deck / gamescope: stays on the tested X11 window (gamescope scales itself, no mixed monitor scales there)
+	if (std::getenv("GAMESCOPE_WAYLAND_DISPLAY") || std::getenv("SteamDeck") || ps2xAufSteamDeck()) return false;
+	const char* wd = std::getenv("WAYLAND_DISPLAY");
+	return wd && *wd;
+}
+static unsigned long ps2xSdlKeySym(SDL_Keycode k)
+{
+	if (k >= 0x20 && k < 0x7f) return static_cast<unsigned long>(k);   // printable: X keysym = character (unshifted, like XLookupKeysym(.., 0))
+	switch (k)
+	{
+		case SDLK_RETURN: return 0xff0d; case SDLK_ESCAPE: return 0xff1b; case SDLK_BACKSPACE: return 0xff08; case SDLK_TAB: return 0xff09;
+		case SDLK_DELETE: return 0xffff; case SDLK_INSERT: return 0xff63; case SDLK_HOME: return 0xff50; case SDLK_END: return 0xff57;
+		case SDLK_PAGEUP: return 0xff55; case SDLK_PAGEDOWN: return 0xff56; case SDLK_LEFT: return 0xff51; case SDLK_UP: return 0xff52;
+		case SDLK_RIGHT: return 0xff53; case SDLK_DOWN: return 0xff54; case SDLK_LSHIFT: return 0xffe1; case SDLK_RSHIFT: return 0xffe2;
+		case SDLK_LCTRL: return 0xffe3; case SDLK_RCTRL: return 0xffe4; case SDLK_CAPSLOCK: return 0xffe5; case SDLK_LALT: return 0xffe9;
+		case SDLK_RALT: return 0xffea; case SDLK_LGUI: return 0xffeb; case SDLK_RGUI: return 0xffec; case SDLK_PAUSE: return 0xff13;
+		case SDLK_KP_ENTER: return 0xff8d; case SDLK_KP_PLUS: return 0xffab; case SDLK_KP_MINUS: return 0xffad; case SDLK_KP_MULTIPLY: return 0xffaa;
+		case SDLK_KP_DIVIDE: return 0xffaf; case SDLK_KP_PERIOD: return 0xffae;
+		default: break;
+	}
+	if (k >= SDLK_F1 && k <= SDLK_F12) return 0xffbe + static_cast<unsigned long>(k - SDLK_F1);
+	if (k >= SDLK_KP_1 && k <= SDLK_KP_9) return 0xffb1 + static_cast<unsigned long>(k - SDLK_KP_1);
+	if (k == SDLK_KP_0) return 0xffb0;
+	return 0;
+}
+static bool ps2xSdlFangen()
+{
+	if (!s_sdlWin || SDL_GetKeyboardFocus() != s_sdlWin) return false;
+	if (!SDL_SetWindowRelativeMouseMode(s_sdlWin, true)) return false;
+	ps2xin::mausNeu.store(true);
+	ps2xin::mausDX.store(0); ps2xin::mausDY.store(0);
+	ps2xin::mausAktivMs.store(ps2xin::jetztMs()); ps2xin::mausGefangen.store(true);
+	return true;
+}
+static void ps2xSdlLoslassen() { if (s_sdlWin) SDL_SetWindowRelativeMouseMode(s_sdlWin, false); }
+// the monitor the game opens on: the one under the mouse pointer, or PS2XGS_MONITOR (part of the name, or "widest")
+static SDL_DisplayID ps2xSdlMonitor()
+{
+	SDL_DisplayID d = SDL_GetPrimaryDisplay();
+	// 17 Dec 2026: the monitor under the mouse only where the mouse position is known before a window exists (X11). On Wayland
+	// it is not (0,0 = whatever monitor sits top left: a player's game opened on his portrait side monitor), so the primary one.
+	const char* drv = SDL_GetCurrentVideoDriver();
+	if (!(drv && std::strcmp(drv, "wayland") == 0))
+	{ float mx = 0.f, my = 0.f; SDL_GetGlobalMouseState(&mx, &my); SDL_Point pt{static_cast<int>(mx), static_cast<int>(my)}; if (SDL_DisplayID dm = SDL_GetDisplayForPoint(&pt)) d = dm; }
+	if (const char* want = std::getenv("PS2XGS_MONITOR"); want && *want)
+	{
+		int n = 0;
+		if (SDL_DisplayID* ids = SDL_GetDisplays(&n))
+		{
+			int best = 0;
+			for (int i = 0; i < n; ++i)
+			{
+				const char* nm = SDL_GetDisplayName(ids[i]); const SDL_DisplayMode* dm = SDL_GetDesktopDisplayMode(ids[i]);
+				if (std::strcmp(want, "widest") == 0) { if (dm && dm->w > best) { best = dm->w; d = ids[i]; } }
+				else if (nm && std::strstr(nm, want)) { d = ids[i]; break; }
+			}
+			SDL_free(ids);
+		}
+	}
+	return d;
+}
+static int ps2xSdlMonitorPixelHoehe(SDL_DisplayID d)
+{
+	const SDL_DisplayMode* dm = SDL_GetDesktopDisplayMode(d);
+	return dm ? static_cast<int>(std::lround(dm->h * (dm->pixel_density > 0.f ? dm->pixel_density : 1.f))) : 0;
+}
+// 17 Dec 2026: the own renderer asks for the monitor height (its "Auto" resolution) before the window exists: then the
+// monitor is looked up once with a short-lived SDL video connection (closed again; the window thread opens its own).
+static int ps2xMonitorHoehe()
+{
+	if (const int h = ps2xext::monitorH.load()) return h;
+	if (!ps2xSdlGewuenscht()) return 0;
+	SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland");
+	if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) return 0;
+	const int h = ps2xSdlMonitorPixelHoehe(ps2xSdlMonitor());
+	SDL_QuitSubSystem(SDL_INIT_VIDEO);
+	std::fprintf(stderr, "[ps2x] monitor looked up before the window: %d pixels high\n", h);
+	return h;
+}
+static bool ps2xSdlFenster()
+{
+	SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland");
+	SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE, "0");   // raw counts, like XInput2 raw motion
+	SDL_SetHint(SDL_HINT_APP_ID, ps2xmenu::cfgName());
+	if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) { std::fprintf(stderr, "[ps2x] Wayland window not available (%s), using X11\n", SDL_GetError()); return false; }
+	// Window size in logical units: the configured size was meant in pixels; never larger than 85 % of the usable area.
+	const SDL_DisplayID d = ps2xSdlMonitor();
+	{   // all monitors in the log
+		int n = 0;
+		if (SDL_DisplayID* ids = SDL_GetDisplays(&n))
+		{
+			for (int i = 0; i < n; ++i) { const char* nm = SDL_GetDisplayName(ids[i]); const SDL_DisplayMode* dm = SDL_GetDesktopDisplayMode(ids[i]);
+				std::fprintf(stderr, "[ps2x] monitor %d: %s, %dx%d (logical), %d pixels high%s\n", i, nm ? nm : "?", dm ? dm->w : 0, dm ? dm->h : 0, ps2xSdlMonitorPixelHoehe(ids[i]), ids[i] == d ? " <- game" : ""); }
+			SDL_free(ids);
+		}
+	}
+	const float sc = std::max(1.0f, SDL_GetDisplayContentScale(d));
+	int w = static_cast<int>(ps2xFensterMass(false) / sc), h = static_cast<int>(ps2xFensterMass(true) / sc);
+	SDL_Rect ub{}; if (SDL_GetDisplayUsableBounds(d, &ub) && ub.w > 0 && ub.h > 0)
+	{ const float f = std::min({1.0f, ub.w * 0.85f / w, ub.h * 0.85f / h}); w = static_cast<int>(w * f); h = static_cast<int>(h * f); }
+	// the window (and its fullscreen) on the chosen monitor: on Wayland SDL passes this display as the fullscreen output
+	const SDL_PropertiesID cp = SDL_CreateProperties();
+	SDL_SetStringProperty(cp, SDL_PROP_WINDOW_CREATE_TITLE_STRING, ps2xmenu::envOr("PS2X_WINDOW_TITLE", "TimeSplitters 2 (TS2 Native Recomp)"));
+	SDL_SetNumberProperty(cp, SDL_PROP_WINDOW_CREATE_X_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(d));
+	SDL_SetNumberProperty(cp, SDL_PROP_WINDOW_CREATE_Y_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(d));
+	SDL_SetNumberProperty(cp, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, w);
+	SDL_SetNumberProperty(cp, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, h);
+	SDL_SetBooleanProperty(cp, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
+	SDL_SetBooleanProperty(cp, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
+	SDL_Window* win = SDL_CreateWindowWithProperties(cp);
+	SDL_DestroyProperties(cp);
+	if (!win) { std::fprintf(stderr, "[ps2x] Wayland window failed (%s), using X11\n", SDL_GetError()); SDL_QuitSubSystem(SDL_INIT_VIDEO); return false; }
+	const SDL_PropertiesID pr = SDL_GetWindowProperties(win);
+	void* wd = SDL_GetPointerProperty(pr, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr);
+	void* ws = SDL_GetPointerProperty(pr, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr);
+	if (!wd || !ws) { SDL_DestroyWindow(win); SDL_QuitSubSystem(SDL_INIT_VIDEO); std::fprintf(stderr, "[ps2x] no Wayland surface, using X11\n"); return false; }
+	{   // window icon (ARGB like _NET_WM_ICON)
+		if (SDL_Surface* ic = SDL_CreateSurface(static_cast<int>(kTs2IconW), static_cast<int>(kTs2IconH), SDL_PIXELFORMAT_ARGB8888))
+		{
+			for (unsigned i = 0; i < kTs2IconW * kTs2IconH; ++i) static_cast<u32*>(ic->pixels)[(i / kTs2IconW) * (ic->pitch / 4) + i % kTs2IconW] = static_cast<u32>(kTs2Icon[i]);
+			SDL_SetWindowIcon(win, ic); SDL_DestroySurface(ic);
+		}
+	}
+	s_sdlWin = win;
+	ps2xext::monitorH.store(ps2xSdlMonitorPixelHoehe(d));
+	int pw = 0, ph = 0; SDL_GetWindowSizeInPixels(win, &pw, &ph);
+	s_wi.type = WindowInfo::Type::Wayland;
+	s_wi.display_connection = wd;
+	s_wi.window_handle = ws;
+	s_wi.surface_width = static_cast<u32>(pw);
+	s_wi.surface_height = static_cast<u32>(ph);
+	s_wi.surface_scale = SDL_GetWindowDisplayScale(win);
+	std::fprintf(stderr, "[ps2x] native Wayland window: %dx%d pixels (scale %.2f, monitor %s, %d pixels high)\n", pw, ph, s_wi.surface_scale, SDL_GetDisplayName(d) ? SDL_GetDisplayName(d) : "?", ps2xext::monitorH.load());
+	if (const char* fs = std::getenv("PS2XGS_FULLSCREEN"); fs && *fs == '1') { ps2xin::fullscreen = false; ps2xin::toggleFullscreen(nullptr, None); }
+	SDL_ShowWindow(win); SDL_RaiseWindow(win);
+	return true;
+}
+static void ps2xSdlPump(bool forever)
+{
+	do
+	{
+		SDL_Event ev;
+		while (SDL_PollEvent(&ev))
+		{
+			switch (ev.type)
+			{
+				case SDL_EVENT_QUIT:
+				case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+					Console.WriteLn("[ps2x] window closed -> quitting the game");
+					std::fflush(nullptr);
+					std::_Exit(0);
+				case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+					if (ev.window.data1 > 0 && ev.window.data2 > 0)
+					{
+						s_wi.surface_width = static_cast<u32>(ev.window.data1); s_wi.surface_height = static_cast<u32>(ev.window.data2);
+						s_wi.surface_scale = SDL_GetWindowDisplayScale(s_sdlWin);
+						ps2xmenu::fensterGroesse();
+						std::fprintf(stderr, "[ps2x] window now %dx%d pixels\n", ev.window.data1, ev.window.data2);
+					}
+					break;
+				case SDL_EVENT_WINDOW_ENTER_FULLSCREEN: ps2xin::fullscreen = true; break;
+				case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN: ps2xin::fullscreen = false; break;
+				case SDL_EVENT_WINDOW_FOCUS_LOST:
+					if (ps2xin::mausGefangen.exchange(false)) ps2xSdlLoslassen();
+					ps2xin::aktivA.store(0); ps2xin::keyBtns.store(0); ps2xin::keyStick.store(0);
+					break;
+				case SDL_EVENT_KEY_DOWN:
+				case SDL_EVENT_KEY_UP:
+				{
+					if (ev.key.repeat) break;
+					const unsigned long ks = ps2xSdlKeySym(ev.key.key);
+					if (!ks) break;
+					const bool down = ev.type == SDL_EVENT_KEY_DOWN;
+					if (down) { static int s_keys = 0; if (s_keys++ == 0) Console.WriteLn("[ps2x] keyboard active"); if (std::getenv("PS2X_KEYLOG")) std::fprintf(stderr, "[ps2x] key %lx\n", ks); }
+					ps2xKey(static_cast<KeySym>(ks), down, (ev.key.mod & SDL_KMOD_ALT) != 0);
+					break;
+				}
+				case SDL_EVENT_MOUSE_MOTION:
+				{
+					const float dpr = SDL_GetWindowPixelDensity(s_sdlWin);
+					ps2xmenu::mouseX.store(static_cast<int>(ev.motion.x * dpr));
+					ps2xmenu::mouseY.store(static_cast<int>(ev.motion.y * dpr));
+					ps2xin::menuZeigerMs.store(ps2xin::jetztMs());
+					if (!ps2xin::mausGefangen.load() && !ps2xin::menuMausAn() && ps2xMausWill() && !ps2xmenu::open.load() &&
+					    (ps2xAufSteamDeck() ? !ps2xin::padSeitMaus() : ps2xin::mausZurueck()))
+					{
+						if (ps2xSdlFangen() && ps2xin::padFrei.exchange(false)) std::fprintf(stderr, "[maus] captured again by moving the mouse\n");
+					}
+					else if (ps2xin::mausGefangen.load())
+					{
+						static double rx = 0.0, ry = 0.0;
+						if (ps2xin::mausNeu.exchange(false)) { rx = ry = 0.0; break; }
+						rx += ev.motion.xrel; ry += ev.motion.yrel;
+						const int ix = static_cast<int>(rx), iy = static_cast<int>(ry); rx -= ix; ry -= iy;
+						if (ix) ps2xin::mausDX.fetch_add(ix);
+						if (iy) ps2xin::mausDY.fetch_add(iy);
+					}
+					break;
+				}
+				case SDL_EVENT_MOUSE_BUTTON_DOWN:
+				case SDL_EVENT_MOUSE_BUTTON_UP:
+				{
+					// SDL: 1 left, 2 middle, 3 right, 4/5 side buttons -> X numbering 1/2/3 and 8/9
+					unsigned b = ev.button.button; if (b == 4) b = 8; else if (b == 5) b = 9;
+					const bool down = ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+					if (ps2xMausLernen(static_cast<int>(b), down)) break;
+					if (b == 8 || b == 9) { if (ps2xin::mausGefangen.load()) ps2xMausTaste(static_cast<int>(b), down); break; }
+					if (b >= 1 && b <= 3)
+					{
+						const u32 bit = (b == 1) ? 1u : (b == 3) ? 2u : 4u;
+						if (down) ps2xmenu::mouseBtn.fetch_or(bit); else ps2xmenu::mouseBtn.fetch_and(~bit);
+						if (ps2xin::mausGefangen.load()) ps2xMausTaste(static_cast<int>(b), down);
+						else if (ps2xin::menuMausAn() && !ps2xmenu::open.load() && (b == 1 || b == 3))
+						{
+							const u32 t = b == 1 ? ps2xin::CROSS : ps2xin::TRI;
+							if (down) ps2xin::menuBtns.fetch_or(t); else ps2xin::menuBtns.fetch_and(~t);
+						}
+						else if (down && b == 1 && ps2xMausWill()) ps2xSdlFangen();
+					}
+					break;
+				}
+				case SDL_EVENT_MOUSE_WHEEL:
+				{
+					const int n = ev.wheel.integer_y; if (!n) break;
+					const unsigned b = n > 0 ? 4u : 5u;
+					for (int i = 0; i < std::abs(n); ++i)
+					{
+						if (ps2xin::mausGefangen.load()) ps2xMausTaste(static_cast<int>(b), true);
+						else if (ps2xin::menuMausAn() && !ps2xmenu::open.load()) ps2xin::menuRad.fetch_add(b == 4 ? 1 : -1);
+						else ps2xmenu::wheel.fetch_add(b == 4 ? 1 : -1);
+					}
+					break;
+				}
+				default: break;
+			}
+		}
+		if (s_shutdown_requested.load()) return;
+		if (forever)
+		{
+			static int s_cursorAus = -1;
+			const int aus = ps2xmenu::open.load() ? 0 : 1;
+			if (aus != s_cursorAus) { if (aus) SDL_HideCursor(); else SDL_ShowCursor(); s_cursorAus = aus; }
+			if (ps2xin::mausGefangen.load() && !ps2xMausWill())
+			{
+				if (ps2xin::padSeitMaus()) { std::fprintf(stderr, "[maus] released: gamepad in use\n"); ps2xin::padFrei.store(true); }
+				ps2xin::wiederFangen.store(ps2xmenu::open.load() && !ps2xin::padSeitMaus());
+				ps2xin::mausGefangen.store(false);
+				for (int i = 0; i < ps2xmenu::kAnzAktionen; ++i) ps2xin::impulse[i].store(0);
+				ps2xSdlLoslassen();
+			}
+			else if (!ps2xin::mausGefangen.load() && ps2xin::wiederFangen.load() && !ps2xmenu::open.load())
+			{
+				ps2xin::wiederFangen.store(false);
+				if (ps2xMausWill()) ps2xSdlFangen();
+			}
+			static u32 s_tick = 0;
+			if ((++s_tick & 3u) == 0u) ps2xin::pollPad();
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+	} while (forever && !s_shutdown_requested.load());
+}
 bool GSRunner::CreatePlatformWindow()
 {
 	pxAssertRel(!s_display && s_window == None, "Tried to create window when there already was one!");
+	if (!s_sdlWin && ps2xSdlGewuenscht() && ps2xSdlFenster()) return true;
 
 	XInitThreads();
 	s_display = XOpenDisplay(nullptr);
@@ -6415,6 +6813,8 @@ bool GSRunner::CreatePlatformWindow()
 				XMoveWindow(s_display, s_window, x, y);
 				if (XSizeHints* sh = XAllocSizeHints()) { sh->flags = USPosition | PPosition; sh->x = x; sh->y = y; XSetWMNormalHints(s_display, s_window, sh); XFree(sh); }
 				Console.WriteLn("(ps2xgs) window placed on the monitor at %d,%d (%dx%d)", mx, my, mw, mh);
+				std::fprintf(stderr, "[ps2x] X11 window on the monitor at %d,%d (%dx%d X pixels)\n", mx, my, mw, mh);
+				ps2xext::monitorH.store(mh);
 			}
 		}
 	}
@@ -6435,6 +6835,7 @@ bool GSRunner::CreatePlatformWindow()
 
 void GSRunner::DestroyPlatformWindow()
 {
+	if (s_sdlWin) { SDL_DestroyWindow(s_sdlWin); s_sdlWin = nullptr; return; }
 	if (s_display && s_window != None)
 	{
 		XDestroyWindow(s_display, s_window);
@@ -6451,7 +6852,7 @@ void GSRunner::DestroyPlatformWindow()
 std::optional<WindowInfo> GSRunner::GetPlatformWindowInfo()
 {
 	WindowInfo wi;
-	if (s_display && s_window != None)
+	if ((s_display && s_window != None) || s_sdlWin)
 		wi = s_wi;
 	else
 		wi.type = WindowInfo::Type::Surfaceless;
@@ -6460,6 +6861,7 @@ std::optional<WindowInfo> GSRunner::GetPlatformWindowInfo()
 
 void GSRunner::PumpPlatformMessages(bool forever)
 {
+	if (s_sdlWin) { ps2xSdlPump(forever); return; }
 	if (!s_display)
 		return;
 
@@ -7296,7 +7698,7 @@ PS2XGS_API int ps2xgs_pad(unsigned short* pressed, unsigned char* axes4)
 			ps2xmenu::latch.store(false);
 		if (pressed) *pressed = 0;
 		if (axes4) std::memset(axes4, 0x80, 4);
-		return (s_display != nullptr || ps2xin::padOn.load()) ? 1 : 0;
+		return (s_display != nullptr || s_sdlWin != nullptr || ps2xin::padOn.load()) ? 1 : 0;
 	}
 	unsigned char a[4] = {static_cast<unsigned char>(ax), static_cast<unsigned char>(ax >> 8), static_cast<unsigned char>(ax >> 16), static_cast<unsigned char>(ax >> 24)};
 	const u32 ks = ps2xin::keyStick.load();
@@ -7322,7 +7724,7 @@ PS2XGS_API int ps2xgs_pad(unsigned short* pressed, unsigned char* axes4)
 				jt - ps2xin::padAktivMs.load(), jt - ps2xin::mausAktivMs.load());
 		}
 	}
-	return (s_display != nullptr || ps2xin::padOn.load()) ? 1 : 0;
+	return (s_display != nullptr || s_sdlWin != nullptr || ps2xin::padOn.load()) ? 1 : 0;
 }
 
 // Widescreen: 0 = the game decides, 1 = force 16:9, 2 = force 4:3
@@ -7813,6 +8215,15 @@ namespace ps2xstats
 	}
 	void kill() { dazu(100, true); }
 }
+// 17 Dec 2026: the monitor height without starting the bridge (the own renderer starts first and needs it for "Auto")
+PS2XGS_API int ps2xgs_monitor_height()
+{
+#if !defined(_WIN32) && !defined(__ANDROID__) && !defined(__APPLE__)
+	return ps2xMonitorHoehe();
+#else
+	return 0;
+#endif
+}
 PS2XGS_API int ps2xgs_option(int id, int fallback)
 {
 	if (id == 9) { ps2xosd::ego.store(fallback != 0); return fallback; } // Message from the game: first-person view with the mouse active
@@ -7823,9 +8234,22 @@ PS2XGS_API int ps2xgs_option(int id, int fallback)
 	if (id == 60)
 	{
 		bool vs; { std::lock_guard<std::mutex> lk(ps2xmenu::m); vs = ps2xmenu::cfg.vsync; }
-		const float hz = g_gs_device ? g_gs_device->GetWindowInfo().surface_refresh_rate : 0.0f;
+		float hz = g_gs_device ? g_gs_device->GetWindowInfo().surface_refresh_rate : 0.0f;
+#if !defined(_WIN32) && !defined(__ANDROID__) && !defined(__APPLE__)
+		// 19 Dec 2026 (user's KDE Wayland, j5002: "display reported 0 Hz", so the host sync never ran there): the native Wayland
+		// window (SDL) never filled in the refresh rate. Asked from SDL: the current mode of the display the window is on now.
+		if (hz <= 1.0f && s_sdlWin)
+			if (const SDL_DisplayID d = SDL_GetDisplayForWindow(static_cast<SDL_Window*>(s_sdlWin)))
+				if (const SDL_DisplayMode* m = SDL_GetCurrentDisplayMode(d)) hz = m->refresh_rate;
+#endif
 		return (vs && hz > 1.0f && hz < 1000.0f) ? static_cast<int>(hz * 1000.0f + 0.5f) : 0;
 	}
+#if !defined(_WIN32) && !defined(__ANDROID__) && !defined(__APPLE__)
+	if (id == 72) return ps2xMonitorHoehe();
+#else
+	if (id == 72) return ps2xext::monitorH.load();
+#endif   // own renderer "auto" resolution: pixel height of the game's monitor, 0 = unknown
+	if (id == 71) return ps2xext::rechteck.load();   // own renderer: size of the picture rectangle in window pixels (w << 16 | h), 0 = unknown
 	if (id == 10) return ps2xosd::zoomAktiv.load() ? 1 : 0;
 	if (id == 70) { std::lock_guard<std::mutex> lk(ps2xmenu::m); return ps2xmenu::cfg.filter; }   // own renderer: texture filter of the menu
 	if (id == 19) { static const bool lg = std::getenv("TS2_IMPACT_LOG") != nullptr; if (lg) std::fprintf(stderr, "[Online+] damage %d\n", fallback); ps2xosd::schadenStaerke.store(std::clamp(fallback, 1, 100)); ps2xosd::schadenMs.store(ps2xosd::jetztMs()); return fallback; } // player took damage

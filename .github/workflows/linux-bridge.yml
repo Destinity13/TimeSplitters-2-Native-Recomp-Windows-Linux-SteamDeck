@@ -28,8 +28,13 @@ jobs:
           sudo apt-get -y -q install build-essential clang-17 lld-17 llvm-17 cmake curl extra-cmake-modules git libaio-dev \
             libasound2-dev libcurl4-openssl-dev libdbus-1-dev libegl-dev libevdev-dev libfontconfig-dev libfreetype-dev \
             libharfbuzz-dev libopengl-dev libpcap-dev libpulse-dev libssl-dev libudev-dev libwayland-dev libx11-dev \
-            libx11-xcb-dev libxcb1-dev libxext-dev libxkbcommon-x11-dev libxrandr-dev libxi-dev nasm ninja-build patchelf \
+            libx11-xcb-dev libxcb1-dev libxext-dev libxkbcommon-x11-dev libxrandr-dev libxi-dev wayland-protocols libdecor-0-dev libxkbcommon-dev libegl-dev libxss-dev libxcursor-dev libxinerama-dev libxfixes-dev libxtst-dev nasm ninja-build patchelf \
             pkg-config zlib1g-dev
+      - name: SDL3 mit Video (Bridge 169, natives Wayland-Fenster)
+        run: |
+          S=pcsx2/.github/workflows/scripts/linux/build-dependencies-runner.sh
+          sed -i 's/-DSDL_VIDEO=OFF/-DSDL_VIDEO=ON -DSDL_WAYLAND=ON -DSDL_WAYLAND_SHARED=ON -DSDL_WAYLAND_LIBDECOR=ON -DSDL_WAYLAND_LIBDECOR_SHARED=ON -DSDL_X11=ON -DSDL_X11_SHARED=ON -DSDL_VULKAN=ON -DSDL_OPENGL=ON -DSDL_OPENGLES=ON -DSDL_KMSDRM=OFF -DSDL_RENDER=OFF -DSDL_GPU=OFF -DSDL_CAMERA=OFF/' "$S"
+          grep -c "SDL_VIDEO=ON" "$S"
       - name: Abhaengigkeiten (Cache)
         id: cache-deps
         uses: actions/cache@v4
@@ -82,7 +87,7 @@ jobs:
             -DCMAKE_C_COMPILER=clang-17 -DCMAKE_CXX_COMPILER=clang++-17 \
             -DCMAKE_EXE_LINKER_FLAGS_INIT="-fuse-ld=lld" -DCMAKE_MODULE_LINKER_FLAGS_INIT="-fuse-ld=lld" -DCMAKE_SHARED_LINKER_FLAGS_INIT="-fuse-ld=lld" \
             -DENABLE_QT_UI=OFF -DENABLE_GSRUNNER=OFF -DENABLE_TESTS=OFF -DENABLE_SETCAP=OFF -DDISABLE_ADVANCE_SIMD=ON \
-            -DUSE_LINKED_FFMPEG=OFF -DCMAKE_DISABLE_FIND_PACKAGE_FFMPEG=ON -DWAYLAND_API=OFF -DUSE_VULKAN=ON -DUSE_OPENGL=ON \
+            -DUSE_LINKED_FFMPEG=OFF -DCMAKE_DISABLE_FIND_PACKAGE_FFMPEG=ON -DWAYLAND_API=ON -DUSE_VULKAN=ON -DUSE_OPENGL=ON \
             -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON > ../cmake.log 2>&1 || { tail -40 ../cmake.log; exit 1; }
           ninja -C build ps2xgs > ../bau.log 2>&1 || { grep -E "error|FAILED" ../bau.log | head -40; exit 1; }
       - name: Paketieren und pruefen

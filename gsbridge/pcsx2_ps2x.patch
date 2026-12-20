@@ -8876,7 +8876,7 @@ index e8b9f37..d608c1d 100644
  
  					// all data available? usually is
 diff --git a/pcsx2/GS/Renderers/Common/GSRenderer.cpp b/pcsx2/GS/Renderers/Common/GSRenderer.cpp
-index 1d77040..ccca36e 100644
+index 1d77040..005ae89 100644
 --- a/pcsx2/GS/Renderers/Common/GSRenderer.cpp
 +++ b/pcsx2/GS/Renderers/Common/GSRenderer.cpp
 @@ -79,6 +79,32 @@ void GSRenderer::UpdateRenderFixes()
@@ -8973,7 +8973,27 @@ index 1d77040..ccca36e 100644
  	{
  		if (BeginPresentFrame(true))
  			EndPresentFrame();
-@@ -955,8 +1005,28 @@ void GSRenderer::StopGSDump()
+@@ -714,6 +764,19 @@ void GSRenderer::VSync(u32 field, bool registers_written, bool idle_frame)
+ 		u32 screenshot_width, screenshot_height;
+ 		std::vector<u32> screenshot_pixels;
+ 
++		// ps2x (13 Dec): with the own renderer and no post effect its picture goes straight to the window and PCSX2 has
++		// no frame of its own, so every screenshot failed ("Failed to render/download screenshot", CAS off). For the
++		// screenshot the own picture is put into a frame here, the same way as for the post effects.
++		if (ps2xExtRecent() && !GSConfig.ShadeBoost && !GSConfig.FXAA && GSConfig.CASMode == GSCASMode::Disabled && GSConfig.TVShader == 0)
++		{
++			const GSVector2i fs(static_cast<int>(640.0f * GetUpscaleMultiplier()), static_cast<int>(448.0f * GetUpscaleMultiplier()));
++			GSTexture* none[3] = {nullptr, nullptr, nullptr};
++			GSVector4 sr[3] = {}, dr[3] = {};
++			g_gs_device->Merge(none, sr, dr, fs, m_regs->PMODE, m_regs->EXTBUF, 0);
++			m_real_size = fs;
++			ps2xExtMerge(g_gs_device->GetCurrent(), fs.x, fs.y);
++		}
++
+ 		if (GSConfig.LinearPresent == GSPostBilinearMode::BilinearSharp)
+ 		{
+ 			const GSTexture* current = g_gs_device->GetCurrent();
+@@ -955,8 +1018,28 @@ void GSRenderer::StopGSDump()
  	m_dump_frames = 0;
  }
  
