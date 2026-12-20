@@ -2077,9 +2077,9 @@ namespace ps2xmenu
 		int autoMax = 0;         // learned upper limit of the auto resolution (frame rate guard, kept between sessions; 0 = none)
 #if defined(__ANDROID__)
 		// Android (5 Dec, AYN Thor / Snapdragon 8 Gen 2): 2x holds 60 fps in the level, 3x drops to 54-58 (GPU readbacks).
-		int upscale = 2, aspect = 4,
+		int upscale = 2, aspect = 0,
 #else
-		int upscale = 9 /* auto: fits the screen, steps down when the PC cannot hold the frame rate */, aspect = 4,
+		int upscale = 9 /* auto: fits the screen, steps down when the PC cannot hold the frame rate */, aspect = 0,
 #endif
 			cas = 1, casSharp = 25, tv = 0, filter = 2, aniso = 16, dither = 2;   /* dither 2 = PCSX2 default "Unscaled" (kb/03, 3 Dec): no grid at high resolution, as the original */
 		int sbB = 50, sbC = 50, sbS = 50, rumblePct = 100, hz = 50, volume = 100, camBlur = 0, nachzieh = 0, reizarm = 100, lebensbogen = 100, muendung = 100, explosion = 100, weichSchnitt = 0, mmHilfe = 1;   // camBlur: haze overlay (off = clear picture)
@@ -2317,6 +2317,9 @@ namespace ps2xmenu
 			else if (k == "online_favoriten") cfg.onlineFavs = line.substr(eq + 1);
 		}
 		if (aspektAlt && !aspektNeu) cfg.aspect = 4; // 1.0.x default 16:9 -> fit the screen (16:10 without bars)
+		// 20 Dec 2026 (user test at 32:9: graphics errors and the mouse misbehaves): "fit any screen" is held back for 1.6.0,
+		// it comes back fixed later. Saved 4 becomes 16:9. PS2XGS_ASPECT_FIT=1 keeps it (research).
+		{ static const bool fitAn = std::getenv("PS2XGS_ASPECT_FIT") != nullptr; if (cfg.aspect == 4 && !fitAn) cfg.aspect = 0; }
 		belegungPruefen();
 	}
 	void belegungPruefen()
@@ -2366,7 +2369,7 @@ namespace ps2xmenu
 			c.nachzieh = 1; c.camBlur = 1; c.reizarm = 100; c.lebensbogen = 100; c.muendung = 100; c.explosion = 100; c.weichSchnitt = 0;
 			break;
 		case 2: // Steam Deck 60 fps: 2x internal (1280x800), cheap filters, no post effects, frame limiter by V-Sync
-			c.upscale = 2; c.fxaa = false; c.cas = 1; c.casSharp = 25; c.aniso = 4; c.tv = 0; c.fx = 0; c.dither = 0; c.vsync = true; c.aspect = 4;
+			c.upscale = 2; c.fxaa = false; c.cas = 1; c.casSharp = 25; c.aniso = 4; c.tv = 0; c.fx = 0; c.dither = 0; c.vsync = true; c.aspect = 0;
 			break;
 		case 3: // Weak PC: exactly the "Weak PC" button of the Display tab (original resolution, no extra filters)
 			c.upscale = 1; c.autoMax = 0; c.aniso = 0; c.filter = 2; c.cas = 0; c.fxaa = false; c.tv = 0; c.shadeboost = false; c.fx = 0; c.dither = 0;
@@ -4948,16 +4951,12 @@ static const int kBotSetsN = 9;
 				head(tr("Picture size"));
 				static const char* kAspEn[] = {"16:9 widescreen (more view)", "As set in the game's options", "4:3 original", "Fill window (stretched)", "Fit any screen (16:9, 16:10, 21:9, 32:9)"};
 				static const char* kAspDe[] = {"16:9 Breitbild (mehr Sichtfeld)", "Wie im Spiel-Optionsmenue", "4:3 Original", "Fenster fuellen (gestreckt)", "Passt zu jedem Bildschirm (16:9, 16:10, 21:9, 32:9)"};
-				combo(tr("Aspect ratio"), &c.aspect, sprache.load() == 1 ? kAspDe : kAspEn, 5);
+				combo(tr("Aspect ratio"), &c.aspect, sprache.load() == 1 ? kAspDe : kAspEn, std::getenv("PS2XGS_ASPECT_FIT") ? 5 : 4);   // 20 Dec: "fit any screen" held back
 				if (std::strcmp(cfgName(), "ts2-recomp") == 0)
 				{
-					// FOV slider (back 2 Dec): held back since 1.3.3 because the lamp stars vanished at higher values (flareGfx
-					// 0x30A0D0 tested the depth with its own 60 degree projection); the game side now scales that projection.
-					ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-					regler(tr("Field of view"), &c.fov, 60, 120, c.fov == 60 ? tr("60 (original)") : "%d");
-					// 19 Dec: the game's room visibility (portals) still assumes 60 degrees; above ~75 story levels can miss walls/rocks.
-					if (c.fov > 75)
-						ps2xGrauUmbruch(tr("Above 75: experimental in story levels, some walls or rocks can be missing at the screen edges."));
+					// 20 Dec 2026 (user: "FOV completely out as an option, that comes later"): the slider is hidden again, the game
+					// side holds 60 (TS2_FOV_MENU=1 reads the menu value again for research). The value in the settings file stays.
+					ps2xGrauUmbruch(tr("Field of view: 60 (original). The slider comes back in a later update."));
 				}
 				if (c.aspect != before.aspect)
 					ps2xGrauUmbruch(tr("Takes full effect after the next area change or restart."));
