@@ -5,6 +5,18 @@
 Every runtime build gets a number (`pcNNN`). Only builds that changed something visible are listed; the bug details
 are in [FINDINGS](FINDINGS.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md).
 
+## 20 December 2026: 1.6.0 The Renderer Update
+
+| Area | What changed | Checked |
+|---|---|---|
+| **Renderer** | PCSX2 GS removed, every picture drawn by our own GPU renderer (render targets, GPU rasterizer, depth test, blending, GPU textures); per draw specialised shaders built on a worker thread and remembered | Siberia 108 s route 1x to 6x; 4x lowest fps 25.1 to 59.9, GPU work 69 % less |
+| **Smoothness** | checkpoint fast path removed (events up to a batch late), host sync to the display refresh, Wayland refresh rate through SDL | Siberia slow frames 7.5 % to 0.1 % |
+| **Steam Deck** | GPU screen effects, finished picture picked up one frame late | 1x average 54.6 to 59.9 fps, worst 32 to 58 |
+| **Input** | Esc pauses in a level (unbound Esc acts as Start) | package build |
+| **Held back** | FOV slider and fit any screen (21:9, 32:9) hidden, FOV fixed at 60, saved fit mode becomes 16:9 | package test: old field_of_view=90 ignored |
+| **Notice** | one-time message on the first start about the new renderer | marker file per config |
+| **Package** | bridge 174 (Linux glibc 2.34, Windows), runtime CPU tiers, profile guided build | full test 35 of 35, setup from the USA disc |
+
 ## 4 December 2026: 1.5.0 The Rework
 
 | Area | What changed | Checked |

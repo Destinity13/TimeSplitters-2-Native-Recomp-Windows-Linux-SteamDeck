@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-12-20T14:00:00Z",
+    "title": "Crystal Cut 1.6: The Renderer Update",
+    "tag": "Release",
+    "body": "**The PCSX2 graphics are gone. Every pixel now comes from our own renderer, written for TimeSplitters 2.**\n- **4x resolution at a locked 60 fps**, up to 6x now\n- **69 to 89 % less GPU work**, up to 71 W less from your card\n- **Steam Deck holds 60:** worst moments went from 32 to 58 fps\n- **Micro stutter fixed:** slow frames 7.5 % down to 0.1 %\n- Synced to your display (60 to 240 Hz), Esc pauses the game\nThe renderer is brand new: if something looks off, send your play.log in #send-logs on Discord.",
+    "url": "https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/blob/main/news/2026-12-20-patch-notes-1-6-0.md"
+  },
+  {
     "date": "2026-12-09T08:10:00Z",
     "title": "Four new community servers",
     "tag": "Community",

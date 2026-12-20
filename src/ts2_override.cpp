@@ -55,6 +55,10 @@ static inline void backtrace_symbols_fd(void *const *, int, int) {}
 #include "ps2_syscalls.h"
 #include "ps2_stubs.h"
 #include "ps2_recompiled_functions.h"
+#include <atomic>
+extern std::atomic<bool> g_ps2xDownloadSelten;
+extern std::atomic<uint32_t> g_ps2xDlZeilen;   // runtime (ps2_memory.cpp): row band of the next depth download (lamp test)
+extern std::atomic<uint64_t> g_ps2xPath1Packets;   // ps2_memory.cpp: VU1 packets drawn (fast loading: does the game draw?)
 bool ps2xGsBridgeMenuOpen();   // gs_frontend.cpp
 namespace ts2_dtoa_test { void versuch(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt); }   // TS2_DTOA_TEST
 extern "C" { extern bool (*g_ps2xCdOverlay)(unsigned lsn, unsigned sectors, unsigned char *out); }   // early: patched archives (ts2_nachliefern)
@@ -62,6 +66,13 @@ extern std::atomic<uint64_t> g_ps2xBildwechsel;   // gs_frontend.cpp: real frame
 bool ps2xGsBridgePad(uint16_t &pressed, uint8_t axes[4]);   // gs_frontend.cpp
 #include <atomic>
 #include <cstdint>
+
+// 11 Dec 2026 (match-end hang): guard for game calls from C++ with a made-up return address (see EeScheduler.cpp)
+extern int g_ps2xHostRuf;
+struct Ts2HostRuf { Ts2HostRuf() { ++g_ps2xHostRuf; } ~Ts2HostRuf() { if (g_ps2xHostRuf > 0) --g_ps2xHostRuf; } Ts2HostRuf(const Ts2HostRuf &) = delete; };
+#define TS2_HR_CAT2(a, b) a##b
+#define TS2_HR_CAT(a, b) TS2_HR_CAT2(a, b)
+#define TS2_HOSTRUF Ts2HostRuf TS2_HR_CAT(ts2Hr_, __COUNTER__)
 extern std::atomic<uint64_t> g_ps2xInputTick;                 // gs_frontend.cpp (input recording / jump)
 
 // TS2_SKIP_FN / TS2_SKIP_FN_AB (diagnosis): fixed slots so a skipped function can still run its original before the start tick
@@ -74,6 +85,7 @@ template <int I> void fn(uint8_t *r, R5900Context *c, PS2Runtime *rt)
     c->pc = GPR_U32(c, 31);
 }
 }
+extern std::atomic<int> g_ps2xKoopVersteckAnz;                   // ps2_memory.cpp: how many hidden views a frame has (players - 1)
 extern std::atomic<uint64_t> g_ps2xKoopVersteckTick;          // ps2_memory.cpp: hidden co-op views drawn this frame (scissor fix)
 bool ps2xInputReplaying();                                    // gs_frontend.cpp
 int ps2xRecAnchor(uint64_t t, float *v);                       // gs_frontend.cpp
@@ -84,12 +96,33 @@ int ps2xRecAnchor(uint64_t t, float *v);                       // gs_frontend.cp
 // it for the in-game HUD and moved narrow word pieces to the screen edges (overlapping letters). Found by RAM diff
 // playing / paused / playing (17 Nov). TS2_PAUSE_ADR=<hex> picks another candidate word, TS2_PAUSELOG=1 logs the
 // candidates whenever one changes.
+// 7 Dec (Discord: online match, the joining player's mouse and aiming did nothing): *(0x59DC0C) is the array of player
+// objects (0xD60 each) and object 0 is player 1 of the match, the HOST on every PC. In an online match the mouse layer finds
+// the own object (maus::spielerBasis) and stores its index here; every "own player" feature (aiming, zoom, hit markers,
+// weapon keys, HUD) reads it through ts2EigenerSpieler(). Offline and in co-op the index stays 0 = unchanged.
+static std::atomic<int> g_ts2EigenerK{0};
+static inline uint32_t ts2EigenerSpieler(const uint8_t *r)
+{
+    uint32_t p = 0; std::memcpy(&p, r + 0x0059DC0Cu, 4);
+    const int k = g_ts2EigenerK.load(std::memory_order_relaxed);
+    return k > 0 ? p + static_cast<uint32_t>(k) * 0xD60u : p;
+}
 extern std::atomic<int> g_ps2xSpielPause;
+namespace ts2netplay { bool aktiv(); }
+static void ts2ProfilTick(const uint8_t *r, uint64_t t);
 static void ts2PauseTick(uint8_t *rdram, uint64_t t)
 {
     static const uint32_t adr = [] { const char *e = std::getenv("TS2_PAUSE_ADR"); return e && *e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 16)) : 0x59D7FCu; }();
     auto r32 = [&](uint32_t a) { uint32_t v = 0; std::memcpy(&v, rdram + (a & (PS2_RAM_SIZE - 4u)), 4); return v; };
-    g_ps2xSpielPause.store(adr && r32(adr) == 1u ? 1 : 0, std::memory_order_relaxed);
+    // 8 Dec (j3591 / j3594): with 2+ players the game pauses through the word right after it (0x59D800 = 1 from the tick a player
+    // opens the pause menu until he continues, whoever paused; 0x59D7FC stays 0). So in online co-op the pause was never seen:
+    // D-pad up/down stayed masked in the pause menu (permanent aim mode), the title rule of issue #16 never applied.
+    // TS2_KOOP_PAUSE=0 = old behaviour.
+    static const bool koopPause = [] { const char *e = std::getenv("TS2_KOOP_PAUSE"); return !(e && *e == '0'); }();
+    // j3639: with 3 players the word 0x59D800 stays 0 when player 3 pauses (2 players: 1), but 0x4AEEF4 is 1 from the tick any
+    // player opens the pause menu until he continues, with 2 and 3 players (0 in play). Both count.
+    const bool mehr = koopPause && adr && ts2netplay::aktiv() && (r32(adr + 4u) == 1u || r32(0x004AEEF4u) == 1u);
+    g_ps2xSpielPause.store((adr && r32(adr) == 1u) || mehr ? 1 : 0, std::memory_order_relaxed);
     static const bool log = std::getenv("TS2_PAUSELOG") != nullptr;
     if (!log) return;
     static const uint32_t kand[] = {0x1D2CF0u, 0x4AEEF4u, 0x59D1A8u, 0x59D7FCu, 0x59D800u, 0x59DEC0u, 0x59DECCu, 0x5A8DC8u, 0x5A8E60u};
@@ -109,8 +142,35 @@ extern std::atomic<unsigned> g_ps2xPadPuls;
 static const volatile uint8_t kTs2Formattabelle[11] = {0x1E, 0x3F, 0x29, 0x2E, 0x33, 0x34, 0x33, 0x2E, 0x23, 0x6B, 0x69};
 static std::atomic<uint32_t> g_ts2Formatsumme{0};
 static constexpr bool kTs2PalBuild = false;   // pal/tools/override_pal.py sets true in the PAL copy
-namespace ts2netplay { void start(); void tick(uint8_t *rdram, uint64_t t); bool aktiv(); int ich(); int anzahl(); }
-namespace ts2koopbild { inline std::atomic<uint32_t> vp[4] = {0u, 0u, 0u, 0u}; }   // viewport structs of the two co-op cameras (differ per PC on purpose: not part of the sync hash)   // online co-op (lockstep), end of file
+namespace ts2netplay { void start(); void tick(uint8_t *rdram, uint64_t t); bool aktiv(); int ich(); int anzahl(); inline std::atomic<unsigned> g_ruhigMaske{0}, g_keinAutoMaske{0}, g_eigenZielMaske{0}, g_blickMaske{0}; inline std::atomic<float> g_blickNick[4] = {};
+    inline std::atomic<bool> g_vorDa{false}; inline std::atomic<float> g_vorG{0.f}, g_vorN{0.f};   // own view as the comfort layer has it right now (ahead of the lockstep by the input delay): the own picture is drawn with it
+    // index of the player the game works on right now (*(0x59DC10) inside the record array *(0x59DC0C)), -1 = none
+    inline int aktuellerK(const uint8_t *r) { uint32_t feld = 0, cur = 0; std::memcpy(&feld, r + 0x0059DC0Cu, 4); std::memcpy(&cur, r + 0x0059DC10u, 4); feld &= 0x07FFFFFFu; cur &= 0x07FFFFFFu;
+        if (feld < 0x100000u || cur < feld || (cur - feld) % 0xD60u != 0u) return -1; const uint32_t k = (cur - feld) / 0xD60u; return k < 4u ? int(k) : -1; }
+    inline bool bitAktuell(const uint8_t *r, const std::atomic<unsigned> &m) { const int k = aktuellerK(r); return k >= 0 && ((m.load(std::memory_order_relaxed) >> k) & 1u) != 0; }
+    inline void ruhigAlle(uint8_t *r) { uint32_t feld = 0; std::memcpy(&feld, r + 0x0059DC0Cu, 4); feld &= 0x07FFFFFFu; const unsigned m = g_ruhigMaske.load(std::memory_order_relaxed);
+        for (uint32_t k = 0; k < 4u; ++k) if (((m >> k) & 1u) && feld >= 0x100000u && feld + k * 0xD60u + 0x8C0u < 0x08000000u) { const float null = 0.f; std::memcpy(r + feld + k * 0xD60u + 0x8B8u, &null, 4); std::memcpy(r + feld + k * 0xD60u + 0x8BCu, &null, 4); } } }   /* g_ruhigMaske: bit k = player k keeps the steady crosshair (applied input, the same on every PC) */
+// Online co-op: the other players' views are not drawn at all on this PC (8 Dec, default). Measured: both PCs stay in sync
+// (j3571 B, j3573 B). Before, they were drawn in full into a one pixel corner, and the GIF stream fix for their scissor rects
+// (ps2xKoopSciFix) lost its end marker whenever the hidden view was paused: on the guest (own view drawn after the hidden one)
+// the own pause menu lost its backdrop and the "Game Paused" text never showed (video j3587 A). TS2_KOOP_NODRAW=0 = old way.
+// 8 Dec, later: OFF again. j3588 B (fight, the guest fires): DESYNC from tick 8940 on, 111 checks, the two PCs ended in different
+// states (one at GAME OVER, one playing on). Drawing a player's view changes game state (as j2079 said), a view that is not drawn
+// on one PC makes that PC's simulation differ. The views stay drawn; the scissor fix got a proper end instead (ps2xKoopSciFix).
+// TS2_KOOP_NODRAW=1 = research only.
+static inline bool ts2KoopNodraw() { static const bool v = [] { const char *e = std::getenv("TS2_KOOP_NODRAW"); return e && *e == '1'; }(); return v; }
+// The own player's camera: offline the game's current camera *(0x59DB7C); in online co-op that pointer changes between the
+// players' cameras within a frame, the own one is the camera of this PC's player record (+8)
+static inline uint32_t ts2EigeneKamera(const uint8_t *r)
+{
+    uint32_t c = 0; std::memcpy(&c, r + 0x0059DB7Cu, 4);
+    if (!ts2netplay::aktiv()) return c;
+    uint32_t feld = 0; std::memcpy(&feld, r + 0x0059DC0Cu, 4); feld &= 0x07FFFFFFu;
+    const uint32_t pr = feld + static_cast<uint32_t>(std::clamp(ts2netplay::ich(), 0, 3)) * 0xD60u;
+    if (feld >= 0x100000u && pr + 0x10u < 0x08000000u) { uint32_t k = 0; std::memcpy(&k, r + pr + 8u, 4); if ((k & 0x07FFFFFFu) >= 0x100000u) return k; }
+    return c;
+}
+namespace ts2koopbild { inline std::atomic<uint32_t> vp[4] = {0u, 0u, 0u, 0u}; inline std::atomic<int32_t> rect[4][4] = {}; inline std::atomic<uint32_t> rectTick[4] = {}; }   /* rect: last rect each player's view got after the full screen override (TS2_VPZU log) */   // viewport structs of the two co-op cameras (differ per PC on purpose: not part of the sync hash)   // online co-op (lockstep), end of file
 extern void (*g_ps2xVblankHookEe)(uint64_t);   // EeScheduler.cpp: per-VBlank work on the EE thread (netplay)
 // every menu item the game creates (0x24C8E0, Online+ edition hook): the lobby plans find menu entries by their text here
 static uint32_t g_menuItemRing[256]; static std::atomic<unsigned> g_menuItemN{0};
@@ -119,7 +179,8 @@ static std::atomic<bool> g_hauptmenue{false};
 static std::atomic<uint64_t> g_lobbyOffenAb{0};   // input tick the lobby screen came up (first update after a pause)
 static std::atomic<uint64_t> g_lobbyScreenTick{0};   // input tick of the last update of the game's lobby screen (0 = never)   // the game's main menu is on screen (checked twice a second, lobby join from the launcher)
 namespace ts2lobby { inline std::atomic<int> art{1};   /* 2 Dec rework: 1 = Multiplayer (arcade modes only), 2 = Co-op Story (story co-op only) */
- void start(); std::vector<std::string> zeilen(); std::vector<std::string> vorschau(); bool aktion(int i); void zeigen();
+/* #60 (12 Dec): the Server Browser shows every open game, Co-op Story only co-op games */ inline bool zeigeModus(int m) { return art.load() == 2 ? m == 0 : true; }
+ void start(); std::vector<std::string> zeilen(); std::vector<std::string> vorschau(); bool aktion(int i); void zeigen(); void neuerServer();
     struct LZ { std::string text; int typ = 0; int idx = 0; };
     struct SP { std::string name, status, figurName, zweite; int team = 0; bool da = false, bereit = false, offen = false; int figur = 0; };   // party bar: one player slot (offen: an open seat of a lobby, says "Open slot")
     std::vector<SP> spieler(); std::string kopfRechts();   // lobby screen row: 0 info, 1 action, 2 map card (idx = picture)
@@ -144,6 +205,7 @@ namespace ts2fig
     inline uint32_t artAlt[4] = {0, 0, 0, 0}; inline bool artGesetzt = false; inline bool cursorZurueck = false;   // after the Select Character screen: cursor back on "Character"   // game type words the Select Character screen needs (restored afterwards)
     inline const bool logAn = std::getenv("TS2_FIGURLOG") != nullptr;   // research log of the Select Character screen
     inline std::atomic<uint32_t> screen{0};    // last screen descriptor the game switched to (0x3D5A98)
+    inline std::atomic<bool> ladeTurbo{false};   // 9 Dec: the game's LOADING screen is up -> full speed (fast loading)
     inline std::atomic<uint64_t> ladeAb{0};    // input tick the lobby's match setup started (loading screen over the menus), 0 = off
     inline std::string name(int i) { std::lock_guard<std::mutex> l(m); return (i >= 0 && i < kN && !namen[i].empty()) ? namen[i] : std::string(); }
     inline int id(int i) { std::lock_guard<std::mutex> l(m); return (i >= 0 && i < kN) ? ids[i] : -1; }
@@ -165,7 +227,7 @@ namespace ts2direkt
     inline std::atomic<int> phase{0};            // 0 idle; host 1 net starting, 2 room open, 3 started; guest 11 joining, 12 picked, 13 in the room
     inline std::atomic<bool> laeuft{false};
     inline std::atomic<int> fehler{0};           // set by the game thread: 1 = network start failed, 2 = timeout, 3 = mode unknown
-    inline std::mutex m; inline std::string modusName, hostName; inline int karte = 0, figur = 0; inline int dxStand = 0;
+    inline std::mutex m; inline std::string modusName, hostName; inline int karte = 0, figur = 0, figurIdx = -1; inline int dxStand = 0;   /* figurIdx: position in the list at 0x9000, resolved on the game thread (8 Dec) */
     inline uint64_t seit = 0;                    // input tick of the current phase
     inline bool (*lauf)(uint8_t *, R5900Context *, PS2Runtime *) = nullptr;
     inline bool gast = false;   // the running start is a guest join
@@ -182,6 +244,7 @@ static void ts2SetEnv(const char *k, const char *v)
     setenv(k, v, 1);
 #endif
 }
+[[noreturn]] void ts2KoopZurueckLobby(const char *grund);   // online co-op: the round is over, every PC goes back into the same lobby (defined with ts2lobby)
 int g_ts2Hz120 = 0;   // read by the generated code of dev builds (tools/ts2_hz120_patch.py, 120 Hz research)
 // rc8: any gamepad input releases a captured mouse (bridge PS2X_PAD_LOEST_ALT), not on the Steam Deck /*RC8PAD*/
 static const int g_ts2PadLoest = [] {
@@ -272,6 +335,30 @@ static constexpr uint32_t ts2G(uint32_t usaOff)
     for (const auto &s : kTs2GpSeg) { if (usaOff >= s.von) d = s.d; if (usaOff >= s.von && usaOff <= s.bis) break; }
     return 0x005A0CF0u - static_cast<uint32_t>(static_cast<int32_t>(usaOff) + d);
 }
+// 8 Dec: name of player 1's profile (signonSet table 0x1EDA278, PAL 0x1EDB278; profiles gp-0x2B14, 0x20D4 each, name at +0),
+// kept for the way back into the lobby after an online co-op round (the co-op process uses its own fresh memory card)
+static std::mutex g_ts2ProfilMx; static std::string g_ts2ProfilName; static int g_ts2ProfilIdx = -1;
+static void ts2ProfilTick(const uint8_t *r, uint64_t t)
+{
+    if (t % 60u) return;
+    {   // research (TS2_PROFLOG=1): the signon table and the first profile names every 600 ticks
+        static const bool pl = std::getenv("TS2_PROFLOG") != nullptr;
+        if (pl && t % 600u == 0u)
+        {
+            const uint32_t sa = kTs2PalBuild ? 0x01EDB278u : 0x01EDA278u; uint32_t v[4]; std::memcpy(v, r + sa, 16);
+            uint32_t tb = 0; std::memcpy(&tb, r + ts2G(0x2B14u), 4); tb &= PS2_RAM_MASK;
+            std::fprintf(stderr, "[proflog] t=%llu signon %d %d %d %d table %06x gp-0x2B14 at %06x:", (unsigned long long)t, int(v[0]), int(v[1]), int(v[2]), int(v[3]), tb, ts2G(0x2B14u));
+            for (uint32_t k = 0; k < 6u && tb >= 0x100000u && tb + (k + 1u) * 0x20D4u < PS2_RAM_SIZE; ++k) { char nm[17] = {}; std::memcpy(nm, r + tb + k * 0x20D4u, 16); for (char &ch : nm) if (ch && (ch < 32 || ch > 126)) ch = '?'; std::fprintf(stderr, " [%u:%s]", k, nm); }
+            std::fprintf(stderr, "\n");
+        }
+    }
+    uint32_t idx = 0, tab = 0; std::memcpy(&idx, r + (kTs2PalBuild ? 0x01EDB278u : 0x01EDA278u), 4); std::memcpy(&tab, r + ts2G(0x2B14u), 4); tab &= PS2_RAM_MASK;
+    if (idx >= 16u || tab < 0x100000u || tab + (idx + 1u) * 0x20D4u >= PS2_RAM_SIZE) return;
+    char nm[17] = {}; std::memcpy(nm, r + tab + idx * 0x20D4u, 16);
+    for (int i = 0; nm[i]; ++i) if (static_cast<unsigned char>(nm[i]) < 32 || static_cast<unsigned char>(nm[i]) > 126) return;
+    if (!nm[0]) return;
+    std::lock_guard<std::mutex> l(g_ts2ProfilMx); if (g_ts2ProfilName != nm) std::fprintf(stderr, "[profil] player 1 plays with profile '%s' (%u)\n", nm, idx); g_ts2ProfilName = nm; g_ts2ProfilIdx = int(idx);
+}
 static std::atomic<int> g_ts2MmSpawns{0};   // settings file "mapmaker_spawns=<n>" (read with the Extended Easy line), 0 = game value
 // Crystal Cut options (19 Nov, user: everything we restored is on by default, every piece has a switch in the menu).
 // One place for all of them: the settings file (settings.ini / einstellungen.ini next to it, written by the bridge
@@ -281,7 +368,15 @@ static std::map<std::string, std::string> g_ts2Opts;
 static std::string ts2OptPfad()
 {
     if (const char *c = std::getenv("PS2XGS_CFG"); c && *c) return c;
-    const char *xdg = std::getenv("XDG_CONFIG_HOME"), *home = std::getenv("HOME"), *name = std::getenv("PS2XGS_CFGNAME");
+    // 5 Dec (Nightman: restored content never shows after 1.3.0 on Windows): same folder as the bridge (dir()) and the
+    // launcher (cfg_dir). On Windows that is %APPDATA%\ts2-recomp; before, HOME/XDG are unset there, so the game read
+    // ".\.config\ts2-recomp" inside the game folder, found nothing and every switch fell back to off.
+    const char *name = std::getenv("PS2XGS_CFGNAME");
+#ifdef _WIN32
+    const char *xdg = std::getenv("APPDATA"), *home = std::getenv("USERPROFILE");
+#else
+    const char *xdg = std::getenv("XDG_CONFIG_HOME"), *home = std::getenv("HOME");
+#endif
     return (xdg && *xdg ? std::string(xdg) : std::string(home ? home : ".") + "/.config") + "/" + (name && *name ? name : "ts2-recomp") + "/einstellungen.ini";
 }
 static void ts2OptLaden()
@@ -346,6 +441,29 @@ int ts2StorySoftLimit(int orig, int count)
     static int s_max = 0; if (count > s_max) { s_max = count; if (std::getenv("TS2_STORY_LIMIT_LOG")) std::fprintf(stderr, "[storylimit] active characters peak %d (soft limit %d)\n", count, n); }
     return n;
 }
+// Virus until all are infected (option "virus_until_all", Discord suggestion, 6 Dec; tools/pal/ts2_virus_patch.py).
+// The round logic 0x234C00 (USA) counts the players who are not infected (bit clear in the mask gp-0x1868) and ends the
+// round (0x233E78) when fewer than 2 are left; in Virus the compare sits in the delay slot 0x234D1C. With the option the
+// round only ends when nobody is left. Only in Virus (mode word 0x4A9080 = 12); Flame Tag (11) shares the code.
+// Checked 6 Dec with the deterministic bot match: without the option GAME OVER at the last survivor (tick 6714), with it
+// at the moment the last one is infected (tick 6761). Scoring stays the game's own.
+static bool ts2VirusModus(const uint8_t *rdram)
+{
+    static bool an = ts2Opt("virus_until_all", "TS2_VIRUS_BIS_ALLE", 0) != 0;
+    if (!an || !rdram) return false;
+    uint32_t m = 0; std::memcpy(&m, rdram + ts2A(0x004A9080u), 4);
+    return m == 12u;
+}
+extern "C" int ts2VirusGrenze(const uint8_t *rdram)
+{
+    const int g = ts2VirusModus(rdram) ? 1 : 2;
+    static const bool lg = std::getenv("TS2_VIRUS_LOG") != nullptr; static int s_alt = 0;
+    if (lg && g != s_alt) { s_alt = g; std::fprintf(stderr, "[virus] round end limit %d (tick %llu)\n", g, (unsigned long long)g_ps2xInputTick.load(std::memory_order_relaxed)); }
+    return g;
+}
+// gp-0x2B18 holds the most recent infected player ("at least one is infected"); the hook stays from the first patch
+// version and changes nothing.
+extern "C" int32_t ts2VirusLetzter(const uint8_t *, int32_t gefunden) { return gefunden; }
 int ts2StoryHardCap() { static const int f2[4] = {2, 3, 4, 6}; const int n = 20 * f2[ts2StoryLimitStufe()] / 2; return n > 60 ? 60 : n; }
 // MapMaker Story co-op start (tools/ts2_koop_patch.py part 2, start chooser 0x2B8D38): a player index >= number of
 // starts (gp-0x2838) lands at (index, 0, 0) = the void. TS2_KOOP_START=1: player 2..4 of a MapMaker story map without own
@@ -462,7 +580,7 @@ static void ts2WaffenTasten(uint8_t *rdram, uint64_t t)
         for (const char *q = e; q && *q;) { char *end = nullptr; const uint64_t tk = std::strtoull(q, &end, 10); if (!end || *end != ':') break;
             const int sl = static_cast<int>(std::strtol(end + 1, &end, 10)); v.push_back({tk, sl}); q = (end && *end == ',') ? end + 1 : nullptr; } return v; }();
     for (const auto &[tk, sl] : test) if (tk == t) taste = sl;
-    uint32_t pl = 0; std::memcpy(&pl, rdram + 0x0059DC0Cu, 4); pl &= PS2_RAM_MASK;
+    uint32_t pl = 0; pl = ts2EigenerSpieler(rdram); pl &= PS2_RAM_MASK;
     if (pl < 0x100000u || pl >= (PS2_RAM_SIZE - 0x1000u)) { ziel = -1; g_ps2xPadPuls.store(0, std::memory_order_relaxed); return; }
     uint32_t slot = 0; std::memcpy(&slot, rdram + pl + 0xD48, 4);
     if (pl != bekanntPl) { bekanntPl = pl; bekannt = 0; runde = false; if (ziel >= 0) { ziel = -1; g_ps2xPadPuls.store(0, std::memory_order_relaxed); } }
@@ -550,6 +668,19 @@ static void ts2SchnittTick(uint8_t *rdram, uint64_t t)
     if (lg) std::fprintf(stderr, "[schnitt] t=%llu jump %.1f\n", static_cast<unsigned long long>(t), std::sqrt(dx * dx + dy * dy + dz * dz));
     if (an) ::ps2xGsBridgeOption(42, 1);
 }
+
+// TS2_TICKZEIT=1 (9 Dec, performance): wall time of every per-VBlank hook, average and maximum every 600 VBlanks -> stderr
+namespace ts2tickzeit {
+    inline const bool an = [] { const char *e = std::getenv("TS2_TICKZEIT"); return e && *e == '1'; }();
+    inline const char *const namen[] = {"ts2PosLog", "ts2SimLog", "ts2Anchor", "ts2Teleport", "ts2Poke", "ts2Schreib32", "ts2PauseTick", "ts2ProfilTick", "ts2SchnittTick", "ts2WidescreenTick", "ts2AnkerTick", "ts2InputTick", "maus::tick", "maus::flug", "ts2PadZoomTick", "harnessOnVBlank", "sotcRamDumpCheck", "ts2Probe", "ts2impact::tick", "ts2botmatch::tick", "ts2feed::tick", "ts2cheat::tick", "ts2rlach::tick", "ts2erfolge::tick", "ts2KoopPosLog"};
+    inline double summe[32] = {}, maxi[32] = {}; inline uint64_t n = 0;
+    struct Uhr { int k; std::chrono::steady_clock::time_point t0; explicit Uhr(int kk) : k(kk) { if (an) t0 = std::chrono::steady_clock::now(); }
+        ~Uhr() { if (!an) return; const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count(); summe[k] += us; if (us > maxi[k]) maxi[k] = us; } };
+    inline void bericht() { if (!an || ++n % 600u) return; std::string z = "[tickzeit] us avg/max:"; char b[96];
+        for (int k = 0; k < 25; ++k) if (summe[k] / 600.0 >= 1.0 || maxi[k] >= 200.0) { std::snprintf(b, sizeof b, " %s %.0f/%.0f", namen[k], summe[k] / 600.0, maxi[k]); z += b; }
+        std::fprintf(stderr, "%s\n", z.c_str()); for (auto &x : summe) x = 0; for (auto &x : maxi) x = 0; }
+}
+#define TS2_TZ(k, call) [&] { ts2tickzeit::Uhr u_(k); return call; }()
 
 namespace { extern uint64_t g_ts2Anker; }   // TS2_ANKER (defined further down in the same unnamed namespace): TS2_TP entries "+N:..." count from it
 static void ts2Teleport(uint8_t *rdram, uint64_t t)
@@ -1002,6 +1133,17 @@ namespace {
     // TS2_PROBE="59D6B4,4D47A0,..;file": writes the 32-bit values at these addresses (hex) every VSync, like the PINE probe of the PCSX2 reference run
     void ts2Probe(const uint8_t *rdram, uint64_t tickNow)
     {
+        // TS2_YAWLOG=file (6 Dec, mouse smoothness measured): every VSync the tick, the game's own frame counter (0x59D6B4)
+        // and the view angles of player 1 (player object 0x59DC0C: yaw +0x148, pitch +0x14C)
+        {
+            static std::FILE *yf = [] { const char *e = std::getenv("TS2_YAWLOG"); return (e && *e) ? std::fopen(e, "w") : nullptr; }();
+            if (yf)
+            {
+                uint32_t ptr = 0, z = 0; std::memcpy(&ptr, rdram + ts2A(0x0059DC0Cu), 4); std::memcpy(&z, rdram + ts2A(0x0059D6B4u), 4); ptr &= PS2_RAM_MASK;
+                float g = 0.f, n = 0.f; if (ptr && ptr + 0x150u <= PS2_RAM_SIZE) { std::memcpy(&g, rdram + ptr + 0x148, 4); std::memcpy(&n, rdram + ptr + 0x14C, 4); }
+                std::fprintf(yf, "%llu %u %.4f %.4f\n", (unsigned long long)tickNow, z, g, n); std::fflush(yf);
+            }
+        }
         // TS2_SPIELERDUMP=file (research for Online+): every 10 VBlanks the player object (pointer 0x59DC0C, 0x1000 bytes)
         // as binary records: u64 tick, u32 pointer, then the bytes (pointer 0 -> zeros)
         {
@@ -1072,7 +1214,9 @@ int ps2xGsBridgeWideMode();
 int ps2xGsBridgeAspectMilli();
 void ps2xGlowPunkte(const float *xy, uint32_t n);
 void ps2xGlowPunktDazu(float x, float y);
+extern std::atomic<float> g_ps2xFovSkal;          // ps2_memory.cpp: 3D radar parts scaled back by this (1 = FOV 60)
 extern std::atomic<uint32_t> g_ps2xVblankUs;      // EeScheduler.cpp: VBlank period override in us (0 = default)
+extern std::atomic<uint32_t> g_ps2xVblankAutoUs;  // EeScheduler.cpp: the game's own rate from SetGsCrt (0 = not set)
 extern std::atomic<float> g_ps2xHudFaktor;        // ps2_memory.cpp: width factor of the 2D squeeze (0.75 = 16:9)
 extern std::atomic<uint64_t> g_ps2xImLevelTick;
 extern std::atomic<int> g_ps2xBildOben;   // ps2_memory.cpp: top of the picture (PAL -32)
@@ -1248,7 +1392,7 @@ namespace
                 return;
             }
         }
-        std::fprintf(stderr, "[TS2] sceCdSearchFile %s -> not found\n", name.c_str());
+        { static int nNf = 0; if (++nNf <= 50 || (nNf % 100000) == 0) std::fprintf(stderr, "[TS2] sceCdSearchFile %s -> not found (%d)\n", name.c_str(), nNf); }   // 15 Dec: a missing disc folder once wrote 11 GB of these
         ret(ctx, 0);
         leave(ctx);
     }
@@ -1615,8 +1759,32 @@ namespace
     void dumpFramePpm(PS2Runtime *rt, const std::string &path, unsigned fbp, unsigned fbw, unsigned psm, unsigned w, unsigned h)
     {
         // PCSX2 GS bridge active: save the picture the way PCSX2 outputs it (PNG next to the .ppm name)
-        if (ps2xGsBridgeScreenshot((path.substr(0, path.size() - 4) + ".png").c_str()))
+        // TS2_SHOT_OWN=1 (own renderer tests): also save our own GS picture next to PCSX2's, from frame buffer TS2_SHOT_FBP
+        static const bool own = std::getenv("TS2_SHOT_OWN") != nullptr;
+        if (ps2xGsBridgeScreenshot((path.substr(0, path.size() - 4) + ".png").c_str()) && !own)
             return;
+        // TS2_SHOT_PRESENT=1: the picture the own renderer hands to the window (what the player sees, before the 4:3/16:9
+        // stretch of the window), saved as <name>.ppm
+        static const bool present = std::getenv("TS2_SHOT_PRESENT") != nullptr;
+        if (own && present)
+        {
+            std::vector<uint8_t> px; uint32_t pw = 0, ph = 0;
+            rt->gs().latchHostPresentationFrame();
+            if (rt->gs().copyLatchedHostPresentationFrame(px, pw, ph, nullptr, nullptr, nullptr) && pw && ph)
+                if (FILE *f = std::fopen(path.c_str(), "wb"))
+                {
+                    std::fprintf(f, "P6\n%u %u\n255\n", pw, ph);
+                    std::vector<unsigned char> row(pw * 3u);
+                    for (uint32_t y = 0; y < ph; ++y)
+                    {
+                        for (uint32_t x = 0; x < pw; ++x) { const uint8_t *c = &px[(size_t(y) * pw + x) * 4u]; row[x * 3u] = c[0]; row[x * 3u + 1u] = c[1]; row[x * 3u + 2u] = c[2]; }
+                        std::fwrite(row.data(), 1, row.size(), f);
+                    }
+                    std::fclose(f);
+                    return;
+                }
+        }
+        if (own) { if (const char *e = std::getenv("TS2_SHOT_FBP")) fbp = static_cast<unsigned>(std::atoi(e)); w = 512; h = 448; }
         if (FILE *f = std::fopen(path.c_str(), "wb"))
         {
             std::fprintf(f, "P6\n%u %u\n255\n", w, h);
@@ -3006,7 +3174,7 @@ namespace
         }
         else
         {
-            std::fprintf(stderr, "[TS2] sceCdSearchFile %s -> not found\n", name.c_str());
+            { static int nNf = 0; if (++nNf <= 50 || (nNf % 100000) == 0) std::fprintf(stderr, "[TS2] sceCdSearchFile %s -> not found (%d)\n", name.c_str(), nNf); }   // 15 Dec: a missing disc folder once wrote 11 GB of these
             ret(ctx, 0);
         }
         leave(ctx);
@@ -3150,7 +3318,11 @@ namespace
     static uint16_t g_skriptPad = 0; static uint8_t g_skriptAx[4] = {0x80, 0x80, 0x80, 0x80}; static bool g_skriptPadDa = false; static uint16_t g_skriptPadRoh = 0; static uint8_t g_skriptRStickRoh[2] = {0x80, 0x80};
     bool g_ts2MiniAktiv = false;   // an uplink minigame draws right now (mouse layer, same thread)
     std::atomic<bool> g_ts2EigenesZiel{false};   // mouse aim mode active: the game's aim HUD is hidden, the port draws its crosshair
-static std::atomic<bool> g_ts2EgoAktiv{false};   // first-person view in a running level (mouse layer, issue #28 flame words)
+static std::atomic<bool> g_ts2EgoAktiv{false};
+static std::atomic<uint64_t> g_ts2LetzteFlare{0};
+static std::atomic<uint32_t> g_ts2ZbBand{0};      // 10 Dec: rows [lo, hi) read from the GPU at the last depth copy (0 = whole picture)
+static std::atomic<uint64_t> g_ts2ZbMiss{0}, g_ts2ZbTests{0};   // samples outside that band when the game reads them (must stay 0)   // VBlank of the last queued lamp flare (zbtest)
+static unsigned g_ts2DiagZbNutzer[4] = {}, g_ts2DiagZbKopien = 0, g_ts2DiagZbGespart = 0;   // first-person view in a running level (mouse layer, issue #28 flame words)
 static int g_ts2UseRuhe = 0;   // VBlanks after a use (X) press in which the mouse / modern aiming leaves the view to the game
 static std::atomic<bool> g_ts2KameraGeschuetz{false}; static std::atomic<bool> g_ts2KameraTerminal{false};   // security camera terminal in use (player +0x158 == 8)   // camera sits close to the player for a while: mounted gun
 static std::atomic<bool> g_ts2RuhigZiel{false};         // steady crosshair active (option 45, issue #35): aim sway held at 0
@@ -3211,16 +3383,168 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
         inline uint32_t kamera(const uint8_t *r)
         {
             uint32_t c = 0; std::memcpy(&c, r + 0x0059DB7Cu, 4);
+            if (ts2netplay::aktiv())
+            {   // online co-op (8 Dec): the current camera pointer changes between the players' cameras during a frame; the own
+                // player's camera is the one in its record (+8), as the full screen view code uses it
+                uint32_t feld = 0; std::memcpy(&feld, r + kSpielerZeiger, 4); feld &= PS2_RAM_MASK;
+                const uint32_t pr = feld + static_cast<uint32_t>(std::clamp(ts2netplay::ich(), 0, 3)) * 0xD60u;
+                if (feld >= 0x100000u && pr + 0x10u < PS2_RAM_SIZE) { uint32_t k2 = 0; std::memcpy(&k2, r + pr + 8u, 4); if ((k2 & PS2_RAM_MASK) >= 0x100000u) return k2; }
+                return c;
+            }
             if (s_ausPad) { s_padKamera = c; s_padKameraTick = g_ps2xInputTick.load(std::memory_order_relaxed); }
             else if (s_padKamera != 0u && g_ps2xInputTick.load(std::memory_order_relaxed) <= s_padKameraTick + 10u) c = s_padKamera;
             return c;
         }
+        // 7 Dec (Discord: in online matches the joining player's mouse does nothing, walking works): *(0x59DC0C) is the
+        // player record array (0xD60 each) and its first record is player 1 of the match, which is the HOST on every PC. The
+        // guest's mouse turned the host's player (overwritten from the network at once) and his own camera stood 37 m from
+        // "the player", so the cutscene rule paused the mouse layer for the whole match (j3546, also in pc874 of 4 Dec).
+        // In an online match the own player is the record the own camera sits on. TS2_MAUS_LOKAL=0 = old behaviour.
+        static int s_lokalK = 0;
+        static bool s_kamVorrang = false; static int s_kamGegen = 0;   // see TS2_MAUS_KAMVORRANG below
+        inline uint32_t spielerBasis(const uint8_t *r)
+        {
+            uint32_t pb = 0; std::memcpy(&pb, r + kSpielerZeiger, 4);
+            static const bool aus = [] { const char *e = std::getenv("TS2_MAUS_LOKAL"); return e && *e == '0'; }();
+            if (ts2netplay::aktiv())
+            {   // online co-op (8 Dec): the own player is this PC's slot, the records are in player order on every PC
+                const int k = std::clamp(ts2netplay::ich(), 0, 3); s_lokalK = k; g_ts2EigenerK.store(k, std::memory_order_relaxed);
+                return k > 0 ? pb + static_cast<uint32_t>(k) * 0xD60u : pb;
+            }
+            if (aus || !ts2lobby::imMatch()) { s_lokalK = 0; s_kamVorrang = false; s_kamGegen = 0; g_ts2EigenerK.store(0, std::memory_order_relaxed); return pb; }
+            const uint32_t feld = pb & PS2_RAM_MASK; uint32_t anz = 0; std::memcpy(&anz, r + ts2G(0x2ABCu), 4);
+            const uint32_t cam = kamera(r) & PS2_RAM_MASK;
+            if (anz < 2u || anz > 16u || feld < 0x100000u || feld + anz * 0xD60u + 0x200u >= PS2_RAM_SIZE || cam < 0x100000u || cam + 0x290u >= PS2_RAM_SIZE)
+                return pb + static_cast<uint32_t>(s_lokalK) * 0xD60u * (static_cast<uint32_t>(s_lokalK) < anz ? 1u : 0u);
+            // The camera pointer switches between the players' cameras during a frame (j3549: on the guest the nearest record
+            // flipped 0/1/0/1). At the pad read the game's CURRENT player *(0x59DC10) is the one reading this PC's pad: that is us.
+            static uint32_t s_padSp = 0; static uint64_t s_padSpTick = 0;
+            if (s_ausPad) { std::memcpy(&s_padSp, r + 0x0059DC10u, 4); s_padSpTick = g_ps2xInputTick.load(std::memory_order_relaxed); }
+            // 9 Dec (DM sweep j3698/j3702, Training Ground with Map Vote off, about 1 run in 3): on the guest the pad reader
+            // *(0x59DC10) stayed on record 0 (the host) for the whole match while the first person camera sat exactly on record 1
+            // (0.00 m). The guest's mouse turned nothing, the match looked like spectating. When the camera sits on one other
+            // record (under 0.5 m) for 60 looks in a row while the pad reader says the current one, the camera wins and keeps
+            // winning while it stays on that record. TS2_MAUS_KAMVORRANG=0 = old way.
+            static const bool kamVorrangAn = [] { const char *e = std::getenv("TS2_MAUS_KAMVORRANG"); return !(e && *e == '0'); }();
+            float kBestD = 1e30f; int kBest = -1;
+            if (kamVorrangAn)
+                for (uint32_t k = 0; k < anz; ++k)
+                {
+                    const uint32_t q = feld + k * 0xD60u;
+                    const float dx = rf(r, cam + 0x27C) - rf(r, q + 0x1A0), dy = rf(r, cam + 0x280) - rf(r, q + 0x1A4), dz = rf(r, cam + 0x284) - rf(r, q + 0x1A8);
+                    const float d = dx * dx + dy * dy + dz * dz;
+                    if (std::isfinite(d) && d < kBestD) { kBestD = d; kBest = static_cast<int>(k); }
+                }
+            if (kamVorrangAn && s_kamVorrang && kBest == s_lokalK && kBestD < 9.f) return pb + static_cast<uint32_t>(s_lokalK) * 0xD60u;
+            // 9 Dec (j3707, TS2_MAUS_LOKAL_LOG=2): in the failing Training Ground runs nobody reads the pad through *(0x59DC10) and
+            // the camera pointer alternates between record 0 and 1 (283/317 of 600 looks), so "30 looks in a row" never happened.
+            // Majority over 600 looks: a record with more than half of the looks (camera under 0.5 m) wins over the current one.
+            if (kamVorrangAn)
+            {
+                static unsigned treffer[16] = {}, looks = 0;
+                if (kBest >= 0 && kBest < 16 && kBestD < 0.25f) ++treffer[kBest];
+                if (++looks >= 600u)
+                {
+                    int top = -1; for (int k = 0; k < 16; ++k) if (top < 0 || treffer[k] > treffer[top]) top = k;
+                    if (top >= 0 && top != s_lokalK && treffer[top] > 300u && static_cast<int>(anz) > top)
+                    {
+                        std::fprintf(stderr, "[maus] online match: own player is record %d of %u (camera on it in %u of 600 looks)\n", top, anz, treffer[top]);
+                        s_lokalK = top; g_ts2EigenerK.store(top, std::memory_order_relaxed);
+                    }
+                    looks = 0; for (auto &x : treffer) x = 0;
+                }
+            }
+            {   // TS2_MAUS_LOKAL_LOG=2 (9 Dec): per 600 looks how often the camera sat on each record (< 0.5 m) and which record read the pad
+                static const bool lg2 = [] { const char *e = std::getenv("TS2_MAUS_LOKAL_LOG"); return e && *e == '2'; }();
+                if (lg2)
+                {
+                    static unsigned kam[17] = {}, pad[17] = {}, n = 0;
+                    ++kam[(kBest >= 0 && kBestD < 0.25f) ? kBest : 16];
+                    const uint32_t sp0 = s_padSp & PS2_RAM_MASK;
+                    ++pad[(sp0 >= feld && sp0 < feld + anz * 0xD60u && (sp0 - feld) % 0xD60u == 0u) ? (sp0 - feld) / 0xD60u : 16];
+                    if (++n >= 600u)
+                    {
+                        std::string z = "[mauslokal2] cam"; for (int k = 0; k < 17; ++k) if (kam[k]) z += " " + (k == 16 ? std::string("none") : std::to_string(k)) + ":" + std::to_string(kam[k]);
+                        z += " | pad"; for (int k = 0; k < 17; ++k) if (pad[k]) z += " " + (k == 16 ? std::string("none") : std::to_string(k)) + ":" + std::to_string(pad[k]);
+                        z += " | own " + std::to_string(s_lokalK);
+                        std::fprintf(stderr, "%s\n", z.c_str()); n = 0; for (auto &x : kam) x = 0; for (auto &x : pad) x = 0;
+                    }
+                }
+            }
+            {
+                const uint32_t sp = s_padSp & PS2_RAM_MASK;
+                if (sp >= feld && sp < feld + anz * 0xD60u && (sp - feld) % 0xD60u == 0u && g_ps2xInputTick.load(std::memory_order_relaxed) <= s_padSpTick + 30u)
+                {
+                    const int k = static_cast<int>((sp - feld) / 0xD60u);
+                    if (kamVorrangAn && k == s_lokalK && kBest >= 0 && kBest != k && kBestD < 0.25f)
+                    {
+                        if (++s_kamGegen >= 60)
+                        {
+                            std::fprintf(stderr, "[maus] online match: own player is record %d of %u (camera on it, the pad reader stayed on record %d)\n", kBest, anz, k);
+                            s_lokalK = kBest; g_ts2EigenerK.store(kBest, std::memory_order_relaxed); s_kamVorrang = true; s_kamGegen = 0;
+                            return pb + static_cast<uint32_t>(kBest) * 0xD60u;
+                        }
+                    }
+                    else s_kamGegen = 0;
+                    // 8 Dec (j3617, 3 PC deathmatch): one pad read with the host's record current (around a respawn) switched guest 1 to
+                    // record 0 at once; his mouse then turned the HOST's player on his PC (yaw 360 -> 344.7 there only) and his own turn
+                    // differed from what the others saw (133.4 vs 148.6). BIG T's report: host jittery, guest's mouse dead. A new record
+                    // now wins only after 30 pad reads in a row agree, like the camera rule. TS2_MAUS_PADHYST=0 = old way.
+                    static const bool hyst = [] { const char *e = std::getenv("TS2_MAUS_PADHYST"); return !(e && *e == '0'); }();
+                    static int s_padKand = -1, s_padFolge = 0; static uint64_t s_padLetzt = 0;
+                    if (k != s_lokalK && hyst)
+                    {
+                        if (s_padSpTick != s_padLetzt) { s_padLetzt = s_padSpTick; if (k == s_padKand) ++s_padFolge; else { s_padKand = k; s_padFolge = 1; } }
+                        if (s_padFolge < 30) return pb + static_cast<uint32_t>(s_lokalK < static_cast<int>(anz) ? s_lokalK : 0) * 0xD60u;
+                    }
+                    if (k == s_lokalK) { s_padKand = -1; s_padFolge = 0; }
+                    if (k != s_lokalK) { std::fprintf(stderr, "[maus] online match: own player is record %d of %u (player reading the pad)\n", k, anz); s_lokalK = k; g_ts2EigenerK.store(k, std::memory_order_relaxed); s_padKand = -1; s_padFolge = 0; }
+                    static const bool lg = [] { const char *e = std::getenv("TS2_MAUS_LOKAL_LOG"); return e && *e == '1'; }(); static uint32_t n = 0;
+                    if (lg && (n++ % 120u) == 0u) std::fprintf(stderr, "[mauslokal] pad record %d yaw0 %.1f yaw1 %.1f\n", k, rf(r, feld + 0x148), rf(r, feld + 0xD60u + 0x148));
+                    return pb + static_cast<uint32_t>(k) * 0xD60u;
+                }
+            }
+            float bestD = 1e30f; int best = -1;
+            for (uint32_t k = 0; k < anz; ++k)
+            {
+                const uint32_t q = feld + k * 0xD60u;
+                const float dx = rf(r, cam + 0x27C) - rf(r, q + 0x1A0), dy = rf(r, cam + 0x280) - rf(r, q + 0x1A4), dz = rf(r, cam + 0x284) - rf(r, q + 0x1A8);
+                const float d = dx * dx + dy * dy + dz * dz;
+                if (std::isfinite(d) && d < bestD) { bestD = d; best = static_cast<int>(k); }
+            }
+            {   // TS2_MAUS_LOKAL_LOG=1 (tests): every 2 s the camera's distance to records 0/1, the chosen record and its yaw
+                static const bool lg = [] { const char *e = std::getenv("TS2_MAUS_LOKAL_LOG"); return e && *e == '1'; }(); static uint32_t n = 0;
+                if (lg && (n++ % 120u) == 0u)
+                {
+                    auto dist = [&](uint32_t k) { const uint32_t q = feld + k * 0xD60u; const float dx = rf(r, cam + 0x27C) - rf(r, q + 0x1A0), dy = rf(r, cam + 0x280) - rf(r, q + 0x1A4), dz = rf(r, cam + 0x284) - rf(r, q + 0x1A8); return std::sqrt(dx * dx + dy * dy + dz * dz); };
+                    std::fprintf(stderr, "[mauslokal] best %d d0 %.2f d1 %.2f yaw0 %.1f yaw1 %.1f\n", best, dist(0), dist(1), rf(r, feld + 0x148), rf(r, feld + 0xD60u + 0x148));
+                }
+            }
+            // j3551: the camera pointer also shows the other player's camera now and then (VBlank thread), so one look is not
+            // enough: a new record wins only after 30 looks in a row put the camera on it (intro / death cameras keep the last one)
+            static int s_kandidat = -1, s_folge = 0;
+            if (best >= 0 && bestD < 9.f && best != s_lokalK) { if (best == s_kandidat) ++s_folge; else { s_kandidat = best; s_folge = 1; } }
+            else { s_kandidat = -1; s_folge = 0; }
+            if (s_folge >= 30)
+            {
+                std::fprintf(stderr, "[maus] online match: own player is record %d of %u (camera %.2f m away)\n", best, anz, std::sqrt(bestD));
+                s_lokalK = best; g_ts2EigenerK.store(best, std::memory_order_relaxed);
+            }
+            return pb + static_cast<uint32_t>(s_lokalK < static_cast<int>(anz) ? s_lokalK : 0) * 0xD60u;
+        }
         static uint64_t s_letzterTick = 0; static int s_schritte = 1;
+        // 9 Dec (lift stairs, Discord Guybrush + own report): mouse smoothing state, see TS2_MAUS_GLATT below
+        static bool s_mausVorgriff = false; static uint64_t s_mausBewegt = 0;
+        static unsigned g_ts2DiagLesen = 0, g_ts2DiagLang = 0, g_ts2DiagGleich = 0, g_ts2DiagVorgriff = 0;   // pad reads / reads after 2+ VBlanks / reads in the same VBlank / mouse steps ahead, since the last diagnosis line
+        static float *g_mausZielG = nullptr, *g_mausZielN = nullptr;   // the layer's own view target (online co-op reads / sets it, see ts2netplay::tick)
         void tick(uint8_t *r, uint64_t tick)
         {
             // 3 Dec: cap 8 (was 4, lost movement when the game read the pad late). A second call in the same VBlank (pad read and
             // VBlank thread, or two pad reads in one frame) turns by 0 VBlanks: before, it counted 1 and the stick / test mouse turned twice.
             s_schritte = s_letzterTick == 0 ? 1 : tick <= s_letzterTick ? 0 : static_cast<int>(std::min<uint64_t>(tick - s_letzterTick, 8u));
+            // 8 Dec (play.log for player reports): game frames that took 2+ VBlanks, counted for the 10 s diagnosis line
+            if (s_letzterTick != 0 && tick > s_letzterTick) { ++g_ts2DiagLesen; if (tick - s_letzterTick >= 2u) ++g_ts2DiagLang; }
+            else if (s_letzterTick != 0) ++g_ts2DiagGleich;
             // 5 Dec (Discord: "slight stuttering when looking around with the right stick, the mouse is smooth"): the game reads
             // pad 1 once per frame at a steady 60 (TS2_LESELOG: 250 reads / 250 VBlanks), but the read lands sometimes just
             // before and sometimes just after a VBlank, so the VBlank count between reads went 1,1,0,2,1 (35-43 of 250). The
@@ -3250,11 +3574,28 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
                     if (schuld < -2) schuld = -2;
                 }
                 else schuld = 0;
+                // 9 Dec (lift stairs: with an even mouse move 126 of 800 VBlanks showed no turn and 124 a double turn, flat floor 2/2):
+                // the game still runs a frame every VBlank there, but its pad read lands right at the VBlank edge, so two reads
+                // fall into one VBlank and none into the next. The second read returned without turning (s_schritte 0), the next
+                // one turned double. The mouse now turns at every read while the reads come about one per VBlank: the early read
+                // gets one VBlank's worth (the last step, carried as a debt) and the late read pays it back. Mounted guns (two reads
+                // per frame), zoom and the stick path keep their rules. TS2_MAUS_GLATT=0 = old behaviour.
+                static const bool mausGlatt = [] { const char *e = std::getenv("TS2_MAUS_GLATT"); return !(e && *e == '0'); }();
+                s_mausVorgriff = false;
+                if (mausGlatt && !stickAn && roh == 0u && s_ausPad && s_letzterTick != 0 && tick - s_mausBewegt <= 2u &&
+                    !g_ts2ZoomAktiv.load(std::memory_order_relaxed) && takt >= 0.75f && takt <= 1.25f)
+                { s_schritte = 1; s_mausVorgriff = true; ++g_ts2DiagVorgriff; }
             }
             // A second call in the same VBlank (the game read pad 1 twice in one frame) changes nothing: the first call already
             // set view, stick and state. Running it again with no new movement released the mounted gun (j2984, pc859: roof MG
             // "mounted gun left", view jumped) and, with the scripted mouse, let go of the zoom (scopetap, j2970).
             if (s_schritte == 0) return;
+            {   // TS2_MAUS_ZEITLOG=file (6 Dec): wall clock of every mouse handover to the game (one line per call:
+                // VBlank tick, VBlanks since the last call, microseconds since the last call)
+                static std::FILE *zf = [] { const char *e = std::getenv("TS2_MAUS_ZEITLOG"); return (e && *e) ? std::fopen(e, "w") : nullptr; }();
+                if (zf) { static auto t0 = std::chrono::steady_clock::now(); const auto jetzt = std::chrono::steady_clock::now();
+                    std::fprintf(zf, "%llu %d %lld\n", (unsigned long long)tick, s_schritte, (long long)std::chrono::duration_cast<std::chrono::microseconds>(jetzt - t0).count()); t0 = jetzt; }
+            }
             int dx = 0, dy = 0;
             bool test = false;
             {   // scripted test mouse: every VBlank since the last call counts
@@ -3263,6 +3604,45 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
             }
             s_letzterTick = tick;
             bool gefangen = test || ::ps2xGsBridgeMouse(dx, dy) != 0;
+            {   // TS2_MAUS_GLATT (see above): early read = one step ahead (the last step), the next read pays it back
+                static float schritt[2] = {0.f, 0.f}, schuldM[2] = {0.f, 0.f}, rest[2] = {0.f, 0.f};
+                static const bool mausGlattAn = [] { const char *e = std::getenv("TS2_MAUS_GLATT"); return !(e && *e == '0'); }();
+                if (mausGlattAn && (gefangen || s_mausVorgriff))
+                {
+                    gefangen = true;   // early read while the mouse is in use: the mouse still owns the view
+                    int *d[2] = {&dx, &dy};
+                    // the debt is paid back only by a LATE read (2+ VBlanks): the read right after an early one usually comes on time
+                    // (3525, 3525 early, 3526, 3528 late), paying back there turned that frame by 0 and the late one double
+                    const bool spaet = !s_mausVorgriff && s_schritte >= 2;
+                    const bool hatteSchuld = schuldM[0] != 0.f || schuldM[1] != 0.f;
+                    const bool tilgt = spaet && hatteSchuld;
+                    for (int k = 0; k < 2; ++k)
+                    {
+                        float aus = static_cast<float>(*d[k]);
+                        if (s_mausVorgriff) { if (std::fabs(schuldM[k]) < 2.f * std::fabs(schritt[k]) + 1e-6f) { aus += schritt[k]; schuldM[k] += schritt[k]; } }
+                        else if (tilgt)
+                        {
+                            // pay back, but never turn against the real move
+                            float neu = aus - schuldM[k];
+                            if ((aus >= 0.f && neu < 0.f) || (aus <= 0.f && neu > 0.f)) neu = 0.f;
+                            aus = neu; schuldM[k] = 0.f;
+                        }
+                        else if (*d[k] == 0) schuldM[k] = 0.f;   // mouse stopped: forget the debt (one step ahead stays, nothing turns back)
+                        if (!s_mausVorgriff)
+                        {
+                            const int n = std::max(1, s_schritte - (tilgt ? 1 : 0));
+                            schritt[k] = aus / static_cast<float>(n);
+                        }
+                        rest[k] += aus; const int ganz = static_cast<int>(rest[k]); rest[k] -= static_cast<float>(ganz); *d[k] = ganz;
+                    }
+                }
+                else { schuldM[0] = schuldM[1] = 0.f; schritt[0] = schritt[1] = 0.f; rest[0] = rest[1] = 0.f; }
+                if (dx != 0 || dy != 0) s_mausBewegt = tick;
+                {   // TS2_MAUS_DXLOG=file (9 Dec, tests): per mouse handover the VBlank tick, VBlanks since the last read and the counts handed to the game
+                    static std::FILE *xf = [] { const char *e = std::getenv("TS2_MAUS_DXLOG"); return (e && *e) ? std::fopen(e, "w") : nullptr; }();
+                    if (xf) { std::fprintf(xf, "%llu %d %d %d\n", (unsigned long long)tick, s_schritte, dx, s_mausVorgriff ? 1 : 0); std::fflush(xf); }
+                }
+            }
             // Modern gamepad aiming (settings menu, Controls; TS2_PAD_MODERN=1 for test runs; off by default, the original
             // controls stay as they are): the right stick turns the view directly, like the mouse does - crosshair fixed in
             // the screen centre, shots land on it, no auto-aim pulling the view. L2 is the zoom/scope button.
@@ -3316,7 +3696,7 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
                 gefangen = true;
             }
             // First-person view? (player object present, yaw/pitch in the valid range) - otherwise touch nothing
-            uint32_t pb = 0; std::memcpy(&pb, r + kSpielerZeiger, 4);
+            uint32_t pb = spielerBasis(r);   // own player (online match: the record of the own camera, see spielerBasis)
             bool ego = pb >= 0x100000u && pb < (PS2_RAM_SIZE - 0x10000u);
             // Co-op research: per player info record (array *(0x59DC0C) = gp-0x25E4, 0xD60 each; 0x59DC10 = gp-0x25E0 is
             // only the CURRENT player). Position at +0x194..+0x1A8 (two vectors, set together at 0x2B96F4), the
@@ -3428,6 +3808,17 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
                             const float ox = rf(r, cam + 0x27C) - rf(r, q + 0x1A0), oy = rf(r, cam + 0x280) - rf(r, q + 0x1A4), oz = rf(r, cam + 0x284) - rf(r, q + 0x1A8);
                             if (ox * ox + oy * oy + oz * oz < 9.f) seq = false;
                         }
+                    }
+                    // 18 Dec 2026 (Lukas, Beta 2c online match, guest with mouse: "laggt, bleibt hängen"; log: 962 "cutscene over" in one match,
+                    // camera 0.1 m from the player each time): the guest's player position from the network jumps for single frames by
+                    // more than 3 m, so the rule above still saw a cutscene for one frame and paused the mouse layer each time. A match
+                    // intro or death camera stays away for seconds: in an online match a cutscene only counts after 20 VBlanks in a row.
+                    // TS2_ONLINE_SEQ_RUHIG=0 = old rule.
+                    {
+                        static const bool ruhigAn = [] { const char *e = std::getenv("TS2_ONLINE_SEQ_RUHIG"); return !(e && *e == '0'); }();
+                        static int seqSeit = 0;
+                        if (ruhigAn && ts2lobby::imMatch()) { seqSeit = seq ? std::min(seqSeit + 1, 100000) : 0; seq = seqSeit >= 20; }
+                        else seqSeit = 0;
                     }
                     // Mounted gun seen by the camera: on a turret the game moves the camera onto the gun, about 1 m away from
                     // the player (user session 17 Nov: 0.7 to 1.3 m), while the held gun object does not change at all, so
@@ -3813,6 +4204,10 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
                 // L2 is released for 3 VBlanks, and once more 1.5 s later in case the game was not ready for input yet.
                 {
                     static bool altDauer = false; static uint32_t altDauerPb = 0; static uint64_t nochmal = 0;
+                    // 8 Dec: while a pause menu is open the aim mode is not held (see the use button below); when the game goes on,
+                    // L2 comes back and needs its press edge like at a level start
+                    { static bool altPause = false; const bool pj = g_ps2xSpielPause.load(std::memory_order_relaxed) != 0;
+                      if (altPause && !pj && dauer) { loslassen = 3; nochmal = tick + 90; } altPause = pj; }
                     if (dauer && (!altDauer || pb != altDauerPb)) { loslassen = 3; nochmal = tick + 90; }
                     else if (dauer && nochmal && tick >= nochmal) { if (!zoomt) loslassen = 3; nochmal = 0; }
                     if (!dauer) nochmal = 0;
@@ -3852,7 +4247,14 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
                 static const bool aus = [] { const char *e = std::getenv("TS2_USE_FREI"); return e && *e == '0'; }();
                 static bool altX = false; static int phase = 0;
                 const bool rohX = ((g_skriptPadDa ? g_skriptPadRoh : static_cast<uint16_t>(g_ps2xPadRoh.load(std::memory_order_relaxed))) & 0x4000u) != 0;
-                if (!aus && zielmodus && rohX && !altX && phase == 0) { phase = 10; std::fprintf(stderr, "[maus] use button: aim mode let go for the press\n"); }
+                // 8 Dec (j3598 A/B, online co-op): in the pause menu this broke the menus for every player with the permanent aim
+                // mode. X on "Restart game" opened the RESTART? dialog and the 7 VBlanks of X plus L2 coming back closed it again
+                // at once (pad host: restart worked, mouse host: never). A pause menu gets the pad as it is: no held L2, no
+                // reworked X. TS2_PAUSE_ROH=0 = old behaviour.
+                static const bool pauseRohAn = [] { const char *e = std::getenv("TS2_PAUSE_ROH"); return !(e && *e == '0'); }();
+                const bool imPauseMenue = pauseRohAn && g_ps2xSpielPause.load(std::memory_order_relaxed) != 0;
+                if (imPauseMenue) phase = 0;
+                if (!aus && zielmodus && rohX && !altX && phase == 0 && !imPauseMenue) { phase = 10; std::fprintf(stderr, "[maus] use button: aim mode let go for the press\n"); }
                 if (!aus && rohX && !altX) g_ts2UseRuhe = 90;   // mounting a gun / taking a stick turns the player: let the game do it
                 altX = rohX;
                 if (phase > 0)
@@ -3862,7 +4264,75 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
                     g_ps2xPadZusatz.store(phase <= 7 ? 0x4000u : 0u, std::memory_order_relaxed);
                     --phase;
                 }
-                else g_ps2xPadZusatz.store(zielmodus ? 0x0100u : 0u, std::memory_order_relaxed);
+                else g_ps2xPadZusatz.store(zielmodus && !imPauseMenue ? 0x0100u : 0u, std::memory_order_relaxed);
+            }
+            // 9 Dec (Discord: "toggle aim doesn't work at all, the Soviet zooms without aiming"): with "Aim Mode: Toggle" in the
+            // game's Preferences every L2 press edge flips the aim mode, so the held L2 of the mouse layer and its short
+            // releases (level start, zoom key, use button) switched it on and off at random. The mode is learned from the
+            // game itself: L2 let go for 3+ VBlanks while the aim mode stays on = Toggle (with Hold it drops in the next game
+            // frame). In Toggle the layer no longer holds L2 but gives one short press whenever the game's aim mode
+            // (player +0x0C bit 2) differs from what it wants (permanent aim / zoom key), at most every 20 VBlanks.
+            // Hold = exactly as before. TS2_ZIEL_TOGGLE=0 = old behaviour.
+            {
+                static const bool anpassen = [] { const char *e = std::getenv("TS2_ZIEL_TOGGLE"); return !(e && *e == '0'); }();
+                static int modus = 0;   // 0 = Hold (game default), 1 = Toggle (learned)
+                static bool altAus = false, beobachten = false; static uint64_t losTick = 0; static int toggleBelege = 0;
+                uint32_t st = 0; const uint32_t pq = pb & PS2_RAM_MASK;
+                if (pq >= 0x100000u && pq < (PS2_RAM_SIZE - 0x1000u)) std::memcpy(&st, r + pq + 0x0Cu, 4);
+                const bool spielZiel = (st & 0x2u) != 0;
+                const uint16_t rohPad = g_skriptPadDa ? g_skriptPadRoh : static_cast<uint16_t>(g_ps2xPadRoh.load(std::memory_order_relaxed));
+                unsigned maske = g_ps2xPadMaske.load(std::memory_order_relaxed), zus = g_ps2xPadZusatz.load(std::memory_order_relaxed);
+                const bool l2Aus = (((rohPad | zus) & ~maske) & 0x0100u) != 0;   // L2 as the game gets it now
+                if (anpassen && ego && pq >= 0x100000u)
+                {
+                    if (altAus && !l2Aus) { losTick = tick; beobachten = spielZiel; }
+                    if (beobachten)
+                    {
+                        if (!spielZiel) { if (modus != 0) std::fprintf(stderr, "[maus] game aim mode: Hold\n"); modus = 0; beobachten = false; }
+                        else if (l2Aus || tick - losTick >= 8u)
+                        {
+                            // 15 Dec 2026 (user: shots land less accurately than in 1.5.1): a game frame that hangs a few VBlanks kept the
+                            // aim mode on past 3 VBlanks with Hold too, the layer wrongly switched to Toggle, stopped holding L2 and the
+                            // game spread the shots around the crosshair. Now 8 VBlanks and two separate sightings are needed.
+                            if (tick - losTick >= 8u && ++toggleBelege >= 2) { if (modus != 1) std::fprintf(stderr, "[maus] game aim mode: Toggle (L2 is pressed only to switch)\n"); modus = 1; }
+                            beobachten = false;
+                        }
+                    }
+                }
+                altAus = l2Aus;
+                static const bool zlog = std::getenv("TS2_ZIEL_LOG") != nullptr;   // tests: aim state every 30 VBlanks
+                if (zlog && tick % 30u == 0u) std::fprintf(stderr, "[ziel] t=%llu want=%d game=%d mode=%s l2=%d\n", (unsigned long long)tick, zielmodus ? 1 : 0, spielZiel ? 1 : 0, modus ? "toggle" : "hold", l2Aus ? 1 : 0);
+                {   // 15 Dec 2026 (user: shots not on the crosshair, cause unknown): shot log in play.log for player reports. On every
+                    // fire press and every half second while held, at most 300 lines: aim mode wanted/held by the game, toggle/hold,
+                    // mouse captured, first person, the game's crosshair sway (+0x8B8/+0x8BC). TS2_SCHUSSLOG=0 = off.
+                    static const bool slog = [] { const char *e = std::getenv("TS2_SCHUSSLOG"); return !(e && *e == '0'); }();
+                    static bool feuerAlt = false; static uint64_t feuerT = 0; static int slN = 0;
+                    const bool feuer = ((rohPad | zus) & 0x0A00u) != 0;
+                    if (slog && feuer && slN < 300 && (!feuerAlt || tick - feuerT >= 30u))
+                    {
+                        float sw0 = 0.f, sw1 = 0.f; if (pq >= 0x100000u && pq < (PS2_RAM_SIZE - 0x1000u)) { std::memcpy(&sw0, r + pq + 0x8B8u, 4); std::memcpy(&sw1, r + pq + 0x8BCu, 4); }
+                        std::fprintf(stderr, "[schuss] t=%llu want=%d game=%d mode=%s l2=%d mouse=%d ego=%d sway %.3f %.3f online=%d\n", (unsigned long long)tick, zielmodus ? 1 : 0, spielZiel ? 1 : 0,
+                                     modus ? "toggle" : "hold", l2Aus ? 1 : 0, gefangen ? 1 : 0, ego ? 1 : 0, sw0, sw1, ts2netplay::aktiv() ? 1 : 0);
+                        feuerT = tick; ++slN;
+                    }
+                    feuerAlt = feuer;
+                }
+                const bool pausiert = g_ps2xSpielPause.load(std::memory_order_relaxed) != 0;
+                if (anpassen && modus == 1 && gefangen && ego && !pausiert && pq >= 0x100000u)
+                {
+                    static int puls = 0; static uint64_t sperre = 0, anSeit = 0; static bool zielVor = false;
+                    // safety net: in Toggle the aim mode stays on by itself. If it drops on its own while it is wanted and no
+                    // press was given, the game is in Hold after all -> back to holding L2 (no spread).
+                    if (spielZiel && !zielVor) anSeit = tick;
+                    if (zielVor && !spielZiel && zielmodus && puls == 0 && tick >= anSeit + 6u && tick > sperre)
+                    { modus = 0; toggleBelege = 0; std::fprintf(stderr, "[maus] game aim mode: Hold (aim mode dropped by itself)\n"); }
+                    zielVor = spielZiel;
+                    if (puls == 0 && zielmodus != spielZiel && tick >= sperre) { puls = 3; sperre = tick + 20u; }
+                    if (puls > 0) { zus |= 0x0100u; maske &= ~0x0100u; --puls; }
+                    else { zus &= ~0x0100u; maske |= 0x0100u; }
+                    g_ps2xPadZusatz.store(zus, std::memory_order_relaxed);
+                    g_ps2xPadMaske.store(maske, std::memory_order_relaxed);
+                }
             }
             g_ts2EigenesZiel.store(dauer && !zoomt, std::memory_order_relaxed);
             g_ts2ZoomAktiv.store(zoomt, std::memory_order_relaxed);
@@ -3878,6 +4348,15 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
             if (tick % 600u == 0u)
                 std::fprintf(stderr, "[maus] gefangen=%d ego=%d dauer=%d zoom=%d (opt10=%d opt7=%d) hudAus=%d korr=%u halt=%u\n", gefangen ? 1 : 0, ego ? 1 : 0, dauer ? 1 : 0, zoomt ? 1 : 0,
                              ::ps2xGsBridgeOption(10, 0), ::ps2xGsBridgeOption(7, 0), (dauer && !zoomt) ? 1 : 0, g_ts2MausKorrektur, g_ts2NickGehalten);
+            // 8 Dec: where the player is and how many game frames were slow (2+ VBlanks) in the last ~10 s, so a player's
+            // play.log shows the exact spot of a slowdown ("[ort]": level, camera x y z, reads, slow frames)
+            if (tick % 600u == 0u)
+            {
+                uint32_t cam = kamera(r) & PS2_RAM_MASK; float x = 0, y = 0, z = 0; uint32_t lv = 0; std::memcpy(&lv, r + ts2A(0x004A9030u) + 0x48u, 4);
+                if (cam >= 0x100000u && cam < (PS2_RAM_SIZE - 0x1000u)) { std::memcpy(&x, r + cam + 0x27C, 4); std::memcpy(&y, r + cam + 0x280, 4); std::memcpy(&z, r + cam + 0x284, 4); }
+                std::fprintf(stderr, "[ort] t=%llu level %u pos %.2f %.2f %.2f frames %u slow %u same %u ahead %u zbusers %u/%u/%u/%u zbcopies %u zbrare %u\n", (unsigned long long)tick, lv, x, y, z, g_ts2DiagLesen, g_ts2DiagLang, g_ts2DiagGleich, g_ts2DiagVorgriff, g_ts2DiagZbNutzer[0], g_ts2DiagZbNutzer[1], g_ts2DiagZbNutzer[2], g_ts2DiagZbNutzer[3], g_ts2DiagZbKopien, g_ts2DiagZbGespart);
+                g_ts2DiagLesen = g_ts2DiagLang = g_ts2DiagGleich = g_ts2DiagVorgriff = 0; g_ts2DiagZbNutzer[0] = g_ts2DiagZbNutzer[1] = g_ts2DiagZbNutzer[2] = g_ts2DiagZbNutzer[3] = g_ts2DiagZbKopien = g_ts2DiagZbGespart = 0;
+            }
             // TS2_POSLOG=1 (tests): player position every 10 ticks (walking speed in aim mode)
             static const bool poslog = std::getenv("TS2_POSLOG") != nullptr;
             if (poslog && ego && pb && tick % 10u == 0u)
@@ -3962,7 +4441,7 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
                 }
                 alt = std::move(neu); altPb = pb;
             }
-            static bool s_aktiv = false; static float s_gier = 0.f, s_nick = 0.f;
+            static bool s_aktiv = false; static float s_gier = 0.f, s_nick = 0.f; g_mausZielG = &s_gier; g_mausZielN = &s_nick;
             if (!gefangen || !ego) { s_aktiv = false; g_ts2PunchDP = g_ts2PunchDY = 0.f; g_ps2xPadRStickSetzen.store(0u, std::memory_order_relaxed); return; }
             // 1 Dec (Siberia roof MG, modern gamepad aiming): pressing X at a mounted gun turns the player towards it in small
             // steps; the "undo what the game turns by itself" rule below reverted every step, so the player never got on the
@@ -4018,6 +4497,17 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
                     if (std::fabs(dg) > 0.0005f || std::fabs(dn) > 0.0005f) ++g_ts2MausKorrektur;   // the game moved the view between two of our calls (#32 diagnosis)
                     nick = std::clamp(s_nick, -grenze, grenze); gier = s_gier; while (gier < 0.f) gier += 360.f; while (gier >= 360.f) gier -= 360.f;
                 }
+            }
+            // 8 Dec (beta2 user test, "the mouse is pulled to the centre as soon as I use a switch or door"): in the 1.5 s after a
+            // use press the view was left to the game completely, and with the aim mode let go for the press the game's look-ahead
+            // pulled the pitch to the horizon. Now only the TURN goes to the game in that time (mounting a gun / taking a stick
+            // turns the player); small pitch changes are still undone. TS2_USE_NICK=0 = old behaviour.
+            static const bool useNickAn = [] { const char *e = std::getenv("TS2_USE_NICK"); return !(e && *e == '0'); }();
+            if (s_aktiv && useRuhe && useNickAn)
+            {
+                const float dn = nick - s_nick;
+                if (std::fabs(dn) < 20.f) nick = std::clamp(s_nick, -grenze, grenze);
+                s_gier = gier;
             }
             s_aktiv = true;
             if (dx != 0 || dy != 0)
@@ -4075,11 +4565,11 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
             }
             wf(r, pb + 0x148, gier);
             wf(r, pb + 0x14C, nick);
-            g_ts2NickHalten = !useRuhe; g_ts2NickSoll = nick; g_ts2NickTick = tick;   // #53
+            g_ts2NickHalten = !useRuhe || useNickAn; g_ts2NickSoll = nick; g_ts2NickTick = tick;   // #53
             {   // TS2_MAUS_TAKTLOG=1 (#32): every call: tick, VBlanks since the last call, yaw, corrections so far
                 static const bool tl = std::getenv("TS2_MAUS_TAKTLOG") != nullptr;
                 if (tl) { float d = gier - s_gier; while (d > 180.f) d -= 360.f; while (d < -180.f) d += 360.f;
-                    std::fprintf(stderr, "[mtakt] t=%llu n=%d gier=%.3f d=%.3f korr=%u\n", (unsigned long long)tick, s_schritte, gier, d, g_ts2MausKorrektur); }
+                    std::fprintf(stderr, "[mtakt] t=%llu n=%d gier=%.3f d=%.3f nick=%.3f ruhe=%d korr=%u\n", (unsigned long long)tick, s_schritte, gier, d, nick, g_ts2UseRuhe, g_ts2MausKorrektur); }
             }
             s_gier = gier; s_nick = nick;
         }
@@ -4093,22 +4583,59 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
         {
             static const bool envAn = [] { const char *e = std::getenv("TS2_FREECAM"); return e && *e == '1'; }();
             static const uint64_t ab = [] { const char *e = std::getenv("TS2_FREECAM_AB"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();
-            const bool an = (envAn && tick >= ab) || ::ps2xGsBridgeOption(8, 0) != 0;
+            // TS2_FREECAM_BIS=<tick> (tests, #57): the env free camera ends there again, so leaving the flight can be tested
+            static const uint64_t bis = [] { const char *e = std::getenv("TS2_FREECAM_BIS"); return e && *e ? std::strtoull(e, nullptr, 10) : ~0ull; }();
+            const bool an = (envAn && tick >= ab && tick < bis) || ::ps2xGsBridgeOption(8, 0) != 0;
             static bool war = false;
             static float px = 0.f, py = 0.f, pz = 0.f;
+            // #57 (Chicago hotel stairs froze after leaving the free camera): the flight moves the player through walls, the
+            // room index (player +0x8A0/+0x8A4, camera +0x294/+0x298, see TS2_TP_RAUM) stays behind, and walking on from the
+            // wrong room hangs the game. So the state from before the flight is saved and put back when the camera is left.
+            static uint8_t sicher[0x10] = {}, sicherBoden[0xC] = {}, sicherVorlage[0xC] = {}, sicherProp[0xC] = {}, sicherRaum[8] = {}, sicherCam[8] = {};
+            static uint32_t sicherPb = 0, sicherPropAdr = 0, sicherCamAdr = 0;
+            static uint8_t kopieGut = 0;   // bit per fixed camera copy that really held the player's point at the start
             uint32_t pb = 0; std::memcpy(&pb, r + kSpielerZeiger, 4);
             // Only inside a level (pitch limit set, view angles valid) - the player object also exists in the title/menu
             const float grenze = rf(r, kNickGrenze);
             const bool ego = pb >= 0x100000u && pb < (PS2_RAM_SIZE - 0x10000u) && rf(r, pb + 0x148) >= 0.f && rf(r, pb + 0x148) < 360.f && grenze > 1.f && grenze <= 90.f;
             if (!an || !ego)
             {
-                if (war) { ps2_stubs::clearPadOverrideState(); war = false; std::fprintf(stderr, "[TS2] free camera off\n"); }
+                if (war)
+                {
+                    ps2_stubs::clearPadOverrideState(); war = false;
+                    // put the player back only into the same level and player object (a level change or death ends the flight too)
+                    if (ego && pb == sicherPb)
+                    {
+                        std::memcpy(r + pb + 0x1A0, sicher, 0xC); std::memcpy(r + pb + 0x194, sicherBoden, 0xC); std::memcpy(r + pb + 0x0F0, sicherVorlage, 0xC);
+                        std::memcpy(r + pb + 0x8A0, sicherRaum, 8);
+                        wf(r, pb + 0x1B4, 0.f); wf(r, pb + 0x1B8, 0.f);
+                        uint32_t prop = 0; std::memcpy(&prop, r + pb + 0x1BC, 4); prop &= PS2_RAM_MASK;
+                        if (prop == sicherPropAdr && prop >= 0x100000u && prop + 0x70u < PS2_RAM_SIZE) std::memcpy(r + prop + 0x58, sicherProp, 0xC);
+                        uint32_t cam = 0; std::memcpy(&cam, r + 0x0059DB7Cu, 4); cam &= PS2_RAM_MASK;
+                        if (cam == sicherCamAdr && cam >= 0x100000u && cam + 0x300u < PS2_RAM_SIZE) std::memcpy(r + cam + 0x294, sicherCam, 8);
+                        std::fprintf(stderr, "[TS2] free camera off, player back at the start point\n");
+                    }
+                    else std::fprintf(stderr, "[TS2] free camera off\n");
+                }
                 return;
             }
             if (!war)
             {
                 px = rf(r, pb + 0x1A0); py = rf(r, pb + 0x1A4); pz = rf(r, pb + 0x1A8);
-                std::fprintf(stderr, "[TS2] free camera on at (%.1f %.1f %.1f)\n", px, py, pz);
+                sicherPb = pb;
+                std::memcpy(sicher, r + pb + 0x1A0, 0xC); std::memcpy(sicherBoden, r + pb + 0x194, 0xC); std::memcpy(sicherVorlage, r + pb + 0x0F0, 0xC);
+                std::memcpy(sicherRaum, r + pb + 0x8A0, 8);
+                sicherPropAdr = 0; { uint32_t prop = 0; std::memcpy(&prop, r + pb + 0x1BC, 4); prop &= PS2_RAM_MASK;
+                    if (prop >= 0x100000u && prop + 0x70u < PS2_RAM_SIZE) { sicherPropAdr = prop; std::memcpy(sicherProp, r + prop + 0x58, 0xC); } }
+                sicherCamAdr = 0; { uint32_t cam = 0; std::memcpy(&cam, r + 0x0059DB7Cu, 4); cam &= PS2_RAM_MASK;
+                    if (cam >= 0x100000u && cam + 0x300u < PS2_RAM_SIZE) { sicherCamAdr = cam; std::memcpy(sicherCam, r + cam + 0x294, 8); } }
+                // The fixed camera copies were found in one level (ts2_350); in other levels the same addresses can be level data.
+                // Only copies that hold the player's eye or ground point right now are written during the flight.
+                kopieGut = 0;
+                { const uint32_t aug[4] = {0x784708u, 0x784750u, 0x7E82B0u, 0x7E837Cu}, bod[4] = {0x7849A8u, 0x7849F0u, 0x7B2368u, 0x7B23B0u};
+                  auto nah = [&](uint32_t a, float y) { return std::fabs(rf(r, a) - px) < 1.f && std::fabs(rf(r, a + 4) - y) < 1.f && std::fabs(rf(r, a + 8) - pz) < 1.f; };
+                  for (int i = 0; i < 4; ++i) { if (nah(aug[i], py)) kopieGut |= static_cast<uint8_t>(1u << i); if (nah(bod[i], py - 1.62f)) kopieGut |= static_cast<uint8_t>(0x10u << i); } }
+                std::fprintf(stderr, "[TS2] free camera on at (%.1f %.1f %.1f), camera copies %02X\n", px, py, pz, kopieGut);
                 war = true;
             }
             // Input: left stick / WASD (forward/sideways), Cross (Space/E) up, L1 (Ctrl/C) down, L2 (Shift) fast
@@ -4137,10 +4664,12 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
             static const bool kopien = [] { const char *e = std::getenv("TS2_FREECAM_KOPIEN"); return !(e && *e == '0'); }();
             if (kopien)
             {
-                for (uint32_t a : {0x784708u, 0x784750u, 0x7E82B0u, 0x7E837Cu})
-                { wf(r, a, px); wf(r, a + 4, py); wf(r, a + 8, pz); }
-                for (uint32_t a : {0x7849A8u, 0x7849F0u, 0x7B2368u, 0x7B23B0u})
-                { wf(r, a, px); wf(r, a + 4, py - 1.62f); wf(r, a + 8, pz); }
+                const uint32_t aug[4] = {0x784708u, 0x784750u, 0x7E82B0u, 0x7E837Cu}, bod[4] = {0x7849A8u, 0x7849F0u, 0x7B2368u, 0x7B23B0u};
+                for (int i = 0; i < 4; ++i)
+                {
+                    if (kopieGut & (1u << i)) { wf(r, aug[i], px); wf(r, aug[i] + 4, py); wf(r, aug[i] + 8, pz); }
+                    if (kopieGut & (0x10u << i)) { wf(r, bod[i], px); wf(r, bod[i] + 4, py - 1.62f); wf(r, bod[i] + 8, pz); }
+                }
             }
             // Freeze game input (no walking, no firing); the mouse view keeps running through tick()
             ps2_stubs::setPadOverrideState(0xFFFFu, 0x80, 0x80, 0x80, 0x80);
@@ -4191,21 +4720,34 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
         // dropped or shown twice every few seconds. Far from it (120/144 Hz, V-Sync off) the VBlank stays at the game's rate.
         // TS2_HOSTSYNC=0 = off, TS2_HOSTSYNC_LOG=1 logs each change. Not with PS2X_VBLANK_AUTO (the game sets the rate itself).
         {
-            static const bool an = [] { const char *e = std::getenv("TS2_HOSTSYNC"); const char *a = std::getenv("PS2X_VBLANK_AUTO");
-                                        return !(e && *e == '0') && !(a && *a == '1'); }();
-            static const double basis = [] { const char *e = std::getenv("PS2X_VBLANK_HZ"); const double h = (e && *e) ? std::atof(e) : 0.0; return (h >= 20.0 && h <= 240.0) ? h : 60.0; }();
-            static uint32_t zaehler = 0, gesetzt = 0;
+            // 19 Dec 2026 (j5001: no [hostsync] line in the user's game): the launcher sets PS2X_VBLANK_AUTO=1, and that switched
+            // the host sync off completely, in every release. Now it runs with it: the game's own rate (SetGsCrt, NTSC 59.94 /
+            // PAL 50) is the base, the display's multiple replaces it, and without one the game's own rate is put back.
+            static const bool an = [] { const char *e = std::getenv("TS2_HOSTSYNC"); return !(e && *e == '0'); }();
+            static const double basisEnv = [] { const char *e = std::getenv("PS2X_VBLANK_HZ"); const double h = (e && *e) ? std::atof(e) : 0.0; return (h >= 20.0 && h <= 240.0) ? h : 60.0; }();
+            const uint32_t autoUs = g_ps2xVblankAutoUs.load(std::memory_order_relaxed);
+            const double basis = autoUs ? 1000000.0 / autoUs : basisEnv;
+            static uint32_t zaehler = 0, gesetzt = 0, letzteAuto = 0;
+            if (autoUs != letzteAuto) { letzteAuto = autoUs; gesetzt = ~0u; }   // the game changed its rate (PAL 50/60): decide again
             if (an && (zaehler++ % 60u) == 0u)
             {
-                const int mhz = ::ps2xGsBridgeOption(60, 0);
+                // lockstep co-op: every PC keeps the game's own rate (the peers' displays differ)
+                const int mhz = ts2netplay::aktiv() ? 0 : ::ps2xGsBridgeOption(60, 0);
                 const double hz = mhz / 1000.0;
                 uint32_t soll = 0;
-                if (mhz > 0 && std::fabs(hz - basis) <= 1.0) soll = static_cast<uint32_t>(1000000.0 / hz + 0.5);
-                if (soll != gesetzt)
+                // 19 Dec 2026 (user: micro hitches and a stuttering mouse on a 240 Hz screen): also whole multiples of the game's
+                // rate (120, 180, 240, 360 Hz): the VBlank then runs at display / k, so every game frame stays exactly k refreshes
+                // instead of k most of the time and k+1 every few seconds.
+                const int k = mhz > 0 ? std::max(1, static_cast<int>(hz / basis + 0.5)) : 0;
+                if (k >= 1 && k <= 6 && std::fabs(hz / k - basis) <= 1.0) soll = static_cast<uint32_t>(1000000.0 * k / hz + 0.5);
+                static int zuletztMhz = -1;
+                if (soll != gesetzt || mhz != zuletztMhz)
                 {
-                    g_ps2xVblankUs.store(soll, std::memory_order_relaxed); gesetzt = soll;
-                    static const bool lg = std::getenv("TS2_HOSTSYNC_LOG") != nullptr;
-                    if (lg) std::fprintf(stderr, "[hostsync] display %.3f Hz -> VBlank %u us\n", hz, soll);
+                    // 19 Dec 2026: logged once at start and on every change of the reported rate (j4999: no line at all on the
+                    // user's Wayland desktop, so it was unclear whether the display rate arrives there)
+                    if (soll != gesetzt) { g_ps2xVblankUs.store(soll ? soll : autoUs, std::memory_order_relaxed); gesetzt = soll; }
+                    if (mhz != zuletztMhz) std::fprintf(stderr, "[hostsync] display reported %.3f Hz -> VBlank %s %u us\n", hz, soll ? "synced" : "own clock", soll);
+                    zuletztMhz = mhz;
                 }
             }
         }
@@ -4214,14 +4756,17 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
         // value written last frame) it is set to the chosen one; zoom steps (aim mode, scopes: below 60) stay untouched.
         // TS2_FOVLOG=1 logs the value the game left there whenever it changes.
         {
-            static const int envFov = [] { const char *e = std::getenv("TS2_FOV"); return e && *e ? std::clamp(std::atoi(e), 60, 110) : 60; }();
+            static const int envFov = [] { const char *e = std::getenv("TS2_FOV"); return e && *e ? std::clamp(std::atoi(e), 60, 120) : 60; }();
             static uint32_t zf = 0; static int wunsch = 60; static float geschrieben = 0.f;
             // 1.3.3 held the menu slider back (lamp stars vanished at higher values). 2 Dec: flareGfx 0x30A0D0 is scaled to
             // the camera field of view (0x30A570 hook, TS2_FOV_FLARE), so the slider (bridge option 38) is back.
             // 3 Dec (user test: world parts shifting against each other at FOV 110): slider held back, 60 for everyone.
             // TS2_FOV=<deg> keeps working for the FOV research runs; TS2_FOV_MENU=1 reads the menu value again.
+            // 19 Dec 2026: back on by default (user: FOV up to 120 must work; the rifle race with the VU1 thread is fixed, TS2_FOV_WAFFE_KEEP).
+            // TS2_FOV_MENU=0 holds 60 again.
+            // 20 Dec 2026 (user: "FOV completely out as an option, that comes later"): off again, 60 for everyone. TS2_FOV_MENU=1 = research.
             static const bool menuFov = [] { const char *e = std::getenv("TS2_FOV_MENU"); return e && *e == '1'; }();
-            if ((zf++ & 31u) == 0) wunsch = menuFov ? std::clamp(::ps2xGsBridgeOption(38, envFov), 60, 110) : envFov;
+            if ((zf++ & 31u) == 0) wunsch = menuFov ? std::clamp(::ps2xGsBridgeOption(38, envFov), 60, 120) : envFov;
             if (ts2netplay::aktiv()) wunsch = 60;   // lockstep co-op: the camera words are game memory, every PC keeps the same 60
             g_ts2FovWunsch.store(wunsch, std::memory_order_relaxed);
             uint32_t cam = 0; std::memcpy(&cam, rdram + 0x0059DB7Cu, 4); cam &= PS2_RAM_MASK;
@@ -4238,7 +4783,7 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
                 // otherwise the view swung between both values (measured, pc304).
                 const uint16_t roh = g_skriptPadDa ? g_skriptPadRoh : static_cast<uint16_t>(g_ps2xPadRoh.load(std::memory_order_relaxed));
                 // Player object *(0x59DC0C) +0x0C: 8 normally, 0xA in aim mode (measured with the uplink and with pistols, 17 Nov)
-                uint32_t pl = 0, plStatus = 0; std::memcpy(&pl, rdram + 0x0059DC0Cu, 4); pl &= PS2_RAM_MASK;
+                uint32_t pl = 0, plStatus = 0; pl = ts2EigenerSpieler(rdram); pl &= PS2_RAM_MASK;
                 if (pl >= 0x100000u && pl < (PS2_RAM_SIZE - 0x1000u)) std::memcpy(&plStatus, rdram + pl + 0x0C, 4);
                 // Mouse aiming holds the aim mode permanently (exact shots): that is not zooming. Only a real zoom (zoom key,
                 // L2 pressed by the player) counts, otherwise the slider never applied with the mouse.
@@ -4249,11 +4794,34 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
                 const bool mausSchicht = g_ts2MausZielt.load(std::memory_order_relaxed);
                 const bool zielt = ((plStatus & 0x2u) != 0 && !mausSchicht) || g_ts2ZoomAktiv.load(std::memory_order_relaxed) || (roh & 0x0100u) != 0 ||
                                    ::ps2xGsBridgeOption(7, 0) != 0 || ::ps2xGsBridgeOption(10, 0) != 0;
+                // 19 Dec 2026 (user test of 2h: the main menu's portal scene was shifted at FOV 110): the menu scenes and
+                // cutscenes use the same camera. The slider only applies inside a level in first person: pitch limit set
+                // (0x59DC1C, only in levels) and the own player's health struct alive, the same test as the mouse layer.
+                bool imLevel = false;
+                if (pl >= 0x100000u && pl < (PS2_RAM_SIZE - 0x1000u))
+                {
+                    float gr = 0.f; std::memcpy(&gr, rdram + 0x0059DC1Cu, 4);
+                    uint32_t hs = 0; std::memcpy(&hs, rdram + pl + 0x1BC, 4); hs &= PS2_RAM_MASK;
+                    float mx = 0.f, hp = 0.f;
+                    if (hs >= 0x100000u && hs < (PS2_RAM_SIZE - 0x1000u)) { std::memcpy(&mx, rdram + hs + 0x1A0, 4); std::memcpy(&hp, rdram + hs + 0x19C, 4); }
+                    imLevel = gr > 1.f && gr <= 90.f && mx >= 0.2f && mx <= 500.f && hp > 0.f && hp <= 1000.f;
+                }
+                static const bool ueberall = [] { const char *e = std::getenv("TS2_FOV_UEBERALL"); return e && *e == '1'; }();
+                if (!imLevel && !ueberall)
+                {
+                    if (geschrieben > 0.f && alleBei(geschrieben)) setzeAlle(60.f);
+                    geschrieben = 0.f; wunsch = 60;
+                }
                 const bool normal = !zielt && (alleBei(60.f) || (geschrieben > 0.f && alleBei(geschrieben)));
                 if (wunsch != 60 && (eigen || mausSchicht) && !zielt) { const float n = static_cast<float>(wunsch); setzeAlle(n); geschrieben = n; }
                 else if (wunsch != 60 && normal) { const float n = static_cast<float>(wunsch); setzeAlle(n); geschrieben = n; }
                 else if (wunsch == 60 && geschrieben > 0.f && alleBei(geschrieben)) { setzeAlle(60.f); geschrieben = 0.f; }
                 else if (!normal) geschrieben = 0.f;
+                {   // 19 Dec 2026 (radar pulse ring off centre and oval at FOV 110, j4989): the 3D radar parts are projected with
+                    // this field of view; ps2_memory.cpp scales them back by tan(fov/2) / tan(30) before the radar rule places them
+                    float fNow = 60.f; std::memcpy(&fNow, rdram + cam + 0x324, 4);
+                    g_ps2xFovSkal.store(fNow > 60.5f && fNow < 170.f ? std::tan(fNow * 0.00872665f) / std::tan(30.f * 0.01745329f) : 1.f, std::memory_order_relaxed);
+                }
             }
         }
         // "Unlock everything" (settings menu, Save data tab; TS2_UNLOCK_ALL=1 for test runs): the game's own switch at
@@ -4288,6 +4856,43 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
             {
                 if (static_cast<int>(fe) != altFe) std::fprintf(stderr, "[TS2] frontend screen %s (%08x)\n", fe ? "on" : "off", scr);
                 altFe = fe ? 1 : 0; ::ps2xGsBridgeText(7, fe ? "1" : "0");
+            }
+            {   // 9 Dec, fast loading: while the game's own LOADING screen (desc 0x554288, set through 0x3D5A98) is up, the game runs
+                // without frame pacing, like the F10 turbo. Loading is the game's own work (unpacking, setting up the level); it only
+                // waited for the 60 Hz clock. Not in online play (lockstep). TS2_SCHNELL_LADEN=0 = old behaviour.
+                static const bool an = [] { const char *e = std::getenv("TS2_SCHNELL_LADEN"); return !(e && *e == '0'); }();
+                uint32_t desc = 0; const uint32_t so = scr & PS2_RAM_MASK;
+                if (scr != 0u && so < PS2_RAM_SIZE - 0x1000u) std::memcpy(&desc, rdram + so + 4u, 4);
+                const bool laden = !ts2netplay::aktiv() && desc == 0x00554288u;   // the loading screen is up (logged also with fast loading off)
+                // After the LOADING screen the game loads the level itself (PAK files, setup) without drawing anything
+                // (play.log of a player: 21 of 250 VBlanks drawn). Fast loading stays on until the game draws again
+                // (VU1 packets in 5 VBlanks in a row), at most 30 s.
+                static int phase = 0; static uint64_t altPk = 0, seit = 0; static int zeichnet = 0;
+                const uint64_t pk = g_ps2xPath1Packets.load(std::memory_order_relaxed); const bool gezeichnet = pk - altPk > 50u; altPk = pk;
+                static std::chrono::steady_clock::time_point tL{};
+                if (laden && phase == 0) tL = std::chrono::steady_clock::now();
+                if (laden) { phase = 1; zeichnet = 0; seit = 0; }
+                else if (phase == 1)
+                {
+                    zeichnet = gezeichnet ? zeichnet + 1 : 0;
+                    if (zeichnet >= 5 || ++seit > 1800u || ts2netplay::aktiv())
+                    {
+                        phase = 0;
+                        std::fprintf(stderr, "[TS2] level loaded, game draws again (tick %llu, %.2f s since the loading screen)\n", (unsigned long long)g_ps2xInputTick.load(std::memory_order_relaxed),
+                                     std::chrono::duration<double>(std::chrono::steady_clock::now() - tL).count());
+                    }
+                }
+                ts2fig::ladeTurbo.store(an && (laden || phase == 1), std::memory_order_relaxed);
+                static bool altLaden = false;
+                if (altLaden != laden)
+                {
+                    altLaden = laden;
+                    static auto t0 = std::chrono::steady_clock::now(); const auto jetzt = std::chrono::steady_clock::now();
+                    if (laden) t0 = jetzt;
+                    const unsigned long long tk = g_ps2xInputTick.load(std::memory_order_relaxed);
+                    if (laden) std::fprintf(stderr, "[TS2] loading screen on (tick %llu, fast loading %s)\n", tk, an ? "on" : "off");
+                    else std::fprintf(stderr, "[TS2] loading screen off (tick %llu, %.2f s)\n", tk, std::chrono::duration<double>(jetzt - t0).count());
+                }
             }
             // MapMaker key help (bridge overlay, option mapmaker_tastenhilfe): the game setup's level 102 is the MapMaker
             // (frontend and editor, j2750 log); the bridge shows the keys bound to the PS2 buttons while keyboard/mouse is used
@@ -4727,6 +5332,42 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
                     }
                 }
             }
+            // Research (TS2_SETUPDUMP=1, 9 Dec, Nightman: weapons and health on the restored maps): per level table row the
+            // entry types (+4) of the arcade and the story setup list (+0x14/+0x18, 0x20 each) with their counts, once.
+            static const bool setupDump = [] { const char *sd = std::getenv("TS2_SETUPDUMP"); return sd && *sd == '1'; }();   // once: a getenv per VBlank showed up in profiles
+            if (setupDump)
+            {
+                static bool fertig = false;
+                if (!fertig)
+                {
+                    fertig = true;
+                    for (uint32_t zeileNr = 0; zeileNr < 31u; ++zeileNr)
+                    {
+                        const uint32_t zeile = ts2A(0x00540B14u) + zeileNr * 0x20u;
+                        uint32_t lv = 0, st = 0, ar = 0; std::memcpy(&lv, rdram + zeile, 4); std::memcpy(&st, rdram + zeile + 0xC, 4); std::memcpy(&ar, rdram + zeile + 0x10, 4);
+                        std::string z = "[setup] row " + std::to_string(zeileNr) + " level " + std::to_string(lv);
+                        for (int w = 0; w < 2; ++w)
+                        {
+                            const uint32_t b0 = (w ? st : ar) & PS2_RAM_MASK; if (b0 < 0x100000u || b0 + 0x20u > PS2_RAM_SIZE) { z += w ? " story -" : " arcade -"; continue; }
+                            uint32_t lp = 0, ln = 0; std::memcpy(&lp, rdram + b0 + 0x14, 4); std::memcpy(&ln, rdram + b0 + 0x18, 4); lp &= PS2_RAM_MASK;
+                            std::map<uint32_t, int> typ; if (lp >= 0x100000u && ln < 512u && lp + ln * 0x20u < PS2_RAM_SIZE) for (uint32_t k = 0; k < ln; ++k) { uint32_t t = 0; std::memcpy(&t, rdram + lp + k * 0x20u + 4, 4); ++typ[t]; }
+                            z += w ? " | story" : " | arcade"; z += " n=" + std::to_string(ln);
+                            for (auto &[t, c] : typ) z += " t" + std::to_string(t) + "x" + std::to_string(c);
+                            // first entry of every type in full (8 words) for rows 26 (Training Ground) and 14 (Planet X)
+                            if ((zeileNr == 26u || zeileNr == 14u || zeileNr == 0u) && lp >= 0x100000u && ln < 512u)
+                            {
+                                std::map<uint32_t, bool> gesehen;
+                                for (uint32_t k = 0; k < ln; ++k)
+                                {
+                                    uint32_t e[8]; std::memcpy(e, rdram + lp + k * 0x20u, 0x20); if (gesehen[e[1]]) continue; gesehen[e[1]] = true;
+                                    std::fprintf(stderr, "[setupeintrag] row %u %s #%u: %08x %08x %08x %08x %08x %08x %08x %08x\n", zeileNr, w ? "story" : "arcade", k, e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7]);
+                                }
+                            }
+                        }
+                        std::fprintf(stderr, "%s\n", z.c_str());
+                    }
+                }
+            }
             // Arcade starts for the restored story maps (list #12, Reddit "bots all spawn at the same point"): their arcade
             // setups carry almost no player starts for the Deathmatch group (mode bit 0x4): Planet X (40) 1, Atom Smasher
             // (31) 2, NeoTokyo (38) 5, Spacestation (39) 5, Robot Factory (41) 0, so most players share one start. The story
@@ -4736,7 +5377,7 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
             // its own arcade archive, its story pads are not known to exist there, so it is left alone. Chicago (20) has
             // its own fix above. TS2_ARCADE_STARTS=0 = off.
             {
-                static const bool as = [] { return ts2Opt("arcade_starts", "TS2_ARCADE_STARTS", 0) != 0; }();
+                static const bool as = [] { return ts2Opt("arcade_starts", "TS2_ARCADE_STARTS", ts2Opt("more_arcade_maps", "TS2_MEHR_KARTEN", 0)) != 0; }();   // 9 Dec (Discord, Nightman: "most restored arcade maps have only 1 spawn point"): the switch was never in the menu; not set = follows "More arcade maps"
                 static const uint32_t kLv[5] = {31u, 38u, 39u, 40u, 41u};
                 static bool gemeldetAs[5] = {false, false, false, false, false};
                 for (uint32_t zeileNr = 0; as && zeileNr < 31u; ++zeileNr)
@@ -4892,7 +5533,8 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
                         if (std::sscanf(t.c_str() + p, "%d:%d", &g, &n) == 2 && g >= 0 && g < 26 && n > 0) v.push_back({g, n}); p = k + 1; } }
                 return v; }();
             static const uint32_t kOrig[26] = {32, 1, 1, 4, 1, 32, 32, 2, 2, 2, 2, 2, 2, 2, 2, 2, 16, 16, 12, 1, 16, 50, 16, 10, 32, 20};
-            if (const int sp = g_ts2MmSpawns.load(std::memory_order_relaxed); sp > 0 && std::getenv("TS2_MM_SPAWNS") == nullptr)
+            static const bool mmEnv = std::getenv("TS2_MM_SPAWNS") != nullptr;
+            if (const int sp = g_ts2MmSpawns.load(std::memory_order_relaxed); sp > 0 && !mmEnv)
             {
                 // settings file "mapmaker_spawns=<n>" (1..1000): group 23 limit (the game value 10 comes back with the next start)
                 uint32_t v = 0; std::memcpy(&v, rdram + ts2A(0x00560D8Cu), 4);
@@ -4938,13 +5580,7 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
                 ts2OptLaden();   // Crystal Cut options: refresh every 2 s (bridge menu / profiles write the file)
                 int v = 0;       // 1 Dec (user decision): off by default, 1:1 original; on via the Crystal Cut tab
                 if (const char *e = std::getenv("TS2_EASY_PLUS")) v = (*e == '1');
-                std::string pfad;
-                if (const char *c = std::getenv("PS2XGS_CFG"); c && *c) pfad = c;
-                else
-                {
-                    const char *xdg = std::getenv("XDG_CONFIG_HOME"), *home = std::getenv("HOME"), *name = std::getenv("PS2XGS_CFGNAME");
-                    pfad = (xdg && *xdg ? std::string(xdg) : std::string(home ? home : ".") + "/.config") + "/" + (name && *name ? name : "ts2-recomp") + "/einstellungen.ini";
-                }
+                const std::string pfad = ts2OptPfad();   // 5 Dec: one path rule for all platforms (Windows: %APPDATA%)
                 for (const std::string &f : {pfad, pfad.substr(0, pfad.find_last_of("/\\") + 1) + "settings.ini"})
                     if (std::FILE *d = std::fopen(f.c_str(), "r"))
                     {
@@ -5043,23 +5679,31 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
                     {"NeoTokyo female pedestrian 5", "NeoTokyo Woman 5\0\0\0\0\0\0\0\0\0\0\0\0\0", 29}, {"NeoTokyo female pedestrian 6", "NeoTokyo Woman 6\0\0\0\0\0\0\0\0\0\0\0\0\0", 29},
                     {"NeoTokyo female pedestrian 7", "NeoTokyo Woman 7\0\0\0\0\0\0\0\0\0\0\0\0\0", 29}, {"NeoTokyo female pedestrian 8", "NeoTokyo Woman 8\0\0\0\0\0\0\0\0\0\0\0\0\0", 29},
                     {"NeoTokyo female pedestrian 9", "NeoTokyo Woman 9\0\0\0\0\0\0\0\0\0\0\0\0\0", 29}, {"NeoTokyo female pedestrian 10", "NeoTokyo Woman 10\0\0\0\0\0\0\0\0\0\0\0\0\0", 30}};
-                const uint32_t anf = scheibe, end = std::min<uint32_t>(anf + 0x100000u + 32u, PS2_RAM_SIZE);
-                for (const Txt &t : kTxt)
-                    for (uint32_t i = anf; i + t.n <= end;)
+                // in a running level 256 KB per VBlank (a pass every 2 s, about a quarter of the cost), in menus 1 MB as before
+                // (j3744: one SSE pass was slower than glibc's memchr, 112 vs 75 us; the level is where the time counts)
+                const uint32_t schritt = g_ts2EgoAktiv.load(std::memory_order_relaxed) ? 0x40000u : 0x100000u;
+                const uint32_t anf = scheibe, end = std::min<uint32_t>(anf + schritt + 32u, PS2_RAM_SIZE);
+                // 9 Dec (profile, deathmatch: this scan was 7 % of the game's CPU time, 255 us per VBlank): one memchr pass per
+                // distinct first letter (5) instead of one per text (30); every hit is checked against all texts with that letter.
+                static const std::vector<char> ersteZeichen = [] { std::vector<char> v; for (const Txt &t : kTxt) if (std::find(v.begin(), v.end(), t.alt[0]) == v.end()) v.push_back(t.alt[0]); return v; }();
+                for (const char c0 : ersteZeichen)
+                    for (uint32_t i = anf; i + 11u <= end;)
                     {
-                        const void *f = std::memchr(rdram + i, t.alt[0], end - i - t.n + 1);
+                        const void *f = std::memchr(rdram + i, c0, end - i - 11u + 1u);
                         if (!f) break;
                         const uint32_t k = static_cast<uint32_t>(static_cast<const uint8_t *>(f) - rdram);
-                        if (rdram[k - 1] == 0 && std::memcmp(rdram + k, t.alt, t.n) == 0) { std::memcpy(rdram + k, t.neu, t.n); i = k + static_cast<uint32_t>(t.n); }
-                        else i = k + 1;
+                        i = k + 1;
+                        if (rdram[k - 1] != 0) continue;
+                        for (const Txt &t : kTxt)
+                            if (t.alt[0] == c0 && k + t.n <= end && std::memcmp(rdram + k, t.alt, t.n) == 0) { std::memcpy(rdram + k, t.neu, t.n); i = k + static_cast<uint32_t>(t.n); break; }
                     }
-                scheibe = (anf + 0x100000u >= PS2_RAM_SIZE) ? 0x00400000u : anf + 0x100000u;
+                scheibe = (anf + schritt >= PS2_RAM_SIZE) ? 0x00400000u : anf + schritt;
             }
         }
         // Temporal Uplink in hand (issue #12): player = *(0x59DC0C), weapon object +0x584, model +8 (1058 = uplink).
         // The runtime keeps the uplink's player dot out of the widescreen HUD squeeze while it is held.
         {
-            uint32_t pb = 0, g = 0, m = 0; std::memcpy(&pb, rdram + 0x0059DC0Cu, 4); pb &= PS2_RAM_MASK;
+            uint32_t pb = 0, g = 0, m = 0; pb = ts2EigenerSpieler(rdram); pb &= PS2_RAM_MASK;
             if (pb >= 0x100000u && pb < (PS2_RAM_SIZE - 0x10000u)) { std::memcpy(&g, rdram + pb + 0x584, 4); g &= PS2_RAM_MASK; if (g >= 0x100000u && g < (PS2_RAM_SIZE - 0x100u)) std::memcpy(&m, rdram + g + 8, 4); }
             g_ps2xUplink.store(m == 1058u, std::memory_order_relaxed);
         }
@@ -5068,7 +5712,12 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
         { const float k = breit > 0.f ? breit * 0.875f : 0.f; uint32_t v = 0x3fc71c71u; if (k > 0.f) std::memcpy(&v, &k, 4);
           // TS2_WS_OHNE=bits (hex, research issue #15): leave those of the eight words (bit 0 = first) at the game's value
           static const unsigned ohneBits = [] { const char *e = std::getenv("TS2_WS_OHNE"); return e && *e ? static_cast<unsigned>(std::strtoul(e, nullptr, 16)) : 0u; }();
-          for (size_t i = 0; i < sizeof(adr) / sizeof(adr[0]); ++i) if (!((ohneBits >> i) & 1u)) std::memcpy(rdram + adr[i], &v, 4); }
+          // TS2_WS_LOG=1 (research #61, black wedges that come and go): how often the game wrote a word back between two of our writes
+          static const bool wsLog = [] { const char *e = std::getenv("TS2_WS_LOG"); return e && *e == '1'; }();
+          static unsigned wsZurueck[8] = {}; static unsigned wsN = 0;
+          for (size_t i = 0; i < sizeof(adr) / sizeof(adr[0]); ++i) if (!((ohneBits >> i) & 1u))
+          { if (wsLog) { uint32_t cur = 0; std::memcpy(&cur, rdram + adr[i], 4); uint32_t vv = 0; std::memcpy(&vv, &v, 4); if (cur != vv) ++wsZurueck[i]; } std::memcpy(rdram + adr[i], &v, 4); }
+          if (wsLog && (++wsN % 600u) == 0u) std::fprintf(stderr, "[wslog] %u writes, game wrote back: %u %u %u %u %u %u %u %u\n", wsN, wsZurueck[0], wsZurueck[1], wsZurueck[2], wsZurueck[3], wsZurueck[4], wsZurueck[5], wsZurueck[6], wsZurueck[7]); }
         // Issue #28 (fire of burning players and other effects 4:3 to the centre, measured 25 Nov: offset = factor 0.75):
         // seven more words hold the 4:3 value 1.1667 next to the eight of the PCSX2 patch. Set to the 16:9 value in a
         // running match (j1693) the flames sit on the bodies. Only while a level runs (player object present) and only
@@ -5080,7 +5729,11 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
             static int ok[7] = {-1, -1, -1, -1, -1, -1, -1};   // -1 unchecked, 0 skip, 1 ours
             // first-person view of a running level (set by the mouse layer each VBlank); a valid player pointer alone was not
             // enough: it stays set in the menus, and the words changed the menus (the test route ended on another map, j1695)
-            const bool imLevel = fAn && g_ts2EgoAktiv.load(std::memory_order_relaxed);
+            // 9 Dec (co-op desync, BIG T): the first-person flag is per PC (camera terminal, mounted gun, death, cutscene of the
+            // OWN player) and these words are game data the simulation reads (projection): one PC switched them back while the
+            // other did not and the games ran apart. In co-op they keep the game's own value on every PC.
+            static const bool fNetz = [] { const char *e = std::getenv("TS2_FLAMME_NETZ"); return e && *e == '1'; }();   // research #61: the seven words also in online matches
+            const bool imLevel = fAn && (fNetz || !ts2netplay::aktiv()) && g_ts2EgoAktiv.load(std::memory_order_relaxed);
             uint32_t v = 0x3fc71c71u; { const float k = breit > 0.f ? breit * 0.875f : 0.f; if (k > 0.f) std::memcpy(&v, &k, 4); }
             for (int i = 0; i < 7; ++i)
             {
@@ -5090,6 +5743,35 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
                 if (ok[i] != 1) continue;
                 const uint32_t soll = imLevel ? v : 0x3f955555u;
                 if (cur != soll) std::memcpy(rdram + a, &soll, 4);
+            }
+            static std::vector<uint32_t> s_wsNeu;
+            // 18 Dec 2026 (research #61, black sky wedges only in 16:9): TS2_WS_SCAN=n: n VBlanks into the first-person view of a
+            // level, list every word in game RAM that holds 4:3 aspect values (1.1667, 1.3333, 0.75, 0.8571), once.
+            {
+                static const long scanAt = [] { const char *e = std::getenv("TS2_WS_SCAN"); return e ? std::atol(e) : -1L; }();
+                static long egoN = 0; static bool done = false;
+                if (scanAt >= 0 && !done && imLevel && ++egoN >= scanAt)
+                {
+                    done = true; unsigned n = 0;
+                    const uint32_t want[] = {0x3f955555u, 0x3faaaaabu, 0x3faaaaaau, 0x3f400000u, 0x3f5b6db7u};
+                    for (uint32_t ad = 0x100000u; ad + 4u <= std::min<uint32_t>(PS2_RAM_SIZE, 0x2000000u); ad += 4u)
+                    {
+                        uint32_t w; std::memcpy(&w, rdram + ad, 4);
+                        for (uint32_t k : want) if (w == k && n < 400u) { ++n; std::fprintf(stderr, "[wsscan] 0x%07X = %08x\n", ad, w); if (k == 0x3f955555u && (ad < 0x598000u || ad > 0x59D000u)) s_wsNeu.push_back(ad); }
+                    }
+                    std::fprintf(stderr, "[wsscan] %u words, %zu new 1.1667 words outside the known block\n", n, s_wsNeu.size());
+                }
+                // TS2_WS_TOGGLE=k (with TS2_WS_SCAN): after the scan the new 1.1667 words are widened for k VBlanks, then put back for k,
+                // and so on; every switch is logged with the shown-picture number, so neighbouring pictures compare the same view
+                static const long tog = [] { const char *e = std::getenv("TS2_WS_TOGGLE"); return e ? std::atol(e) : 0L; }();
+                static long togN = 0; static int togState = -1;
+                if (done && tog > 0 && !s_wsNeu.empty() && imLevel)
+                {
+                    const int st = int((togN++ / tog) & 1);
+                    const uint32_t val = st ? v : 0x3f955555u;
+                    for (uint32_t ad : s_wsNeu) { uint32_t cur; std::memcpy(&cur, rdram + ad, 4); if (cur == 0x3f955555u || cur == v) std::memcpy(rdram + ad, &val, 4); }
+                    if (st != togState) { togState = st; std::fprintf(stderr, "[wstoggle] %s at VBlank %llu\n", st ? "wide" : "4:3", (unsigned long long)g_ps2xInputTick.load(std::memory_order_relaxed)); }
+                }
             }
         }
         // TS2_WS_EXTRA="address[=value],..." (hex): set further data words every frame (search for HUD/weapon constants)
@@ -5350,7 +6032,7 @@ namespace ts2feed {
             // The local player's record: the player object points at it (+0x584 = record base = kill counter - 0x20C; dumps
             // j1991/j1993: bot match -> unnamed record after the last bot, online -> a named record of the same array).
             // Without that pointer the old rule decides (unnamed, field -0x200 = 32 or 2048, between the named ones).
-            const uint32_t spO = ru(r, ts2impact::kSpielerZeiger) & PS2_RAM_MASK;
+            const uint32_t spO = ts2EigenerSpieler(r) & PS2_RAM_MASK;
             const uint32_t meB = spO >= 0x100000u && spO < PS2_RAM_SIZE - 0x1000u ? ru(r, spO + 0x584u) & PS2_RAM_MASK : 0u;
             uint32_t me = meB ? meB + 0x20Cu : 0u;
             if (me && !(me + 17u * 0x2A0u >= erster && me <= letzter + 17u * 0x2A0u && (me > erster ? (me - erster) : (erster - me)) % 0x2A0u == 0u && gueltig(r, me))) me = 0;
@@ -5383,7 +6065,7 @@ namespace ts2feed {
         static std::vector<std::pair<uint32_t, uint32_t>> ersetzt;   // table slot address, old pointer
         if (t % 30u != 0u) return;
         constexpr uint32_t kNeu = 0x000F3FE0u;
-        const bool an = ts2lobby::imMatch() && (ru(r, ts2impact::kSpielerZeiger) & PS2_RAM_MASK) != 0;
+        const bool an = ts2lobby::imMatch() && (ts2EigenerSpieler(r) & PS2_RAM_MASK) != 0;
         if (an) { static const char kText[] = "Back to Lobby"; if (std::memcmp(r + kNeu, kText, sizeof kText) != 0) { std::memcpy(r + kNeu, kText, sizeof kText); static int n = 0; if (n < 5) { ++n; std::fprintf(stderr, "[lobby] exit text buffer was overwritten, written again (tick %llu)\n", (unsigned long long)t); } } }   // j2006: the labels were empty
         if (an && ersetzt.empty())
         {
@@ -5419,7 +6101,7 @@ namespace ts2feed {
         // table and named the player's kills as "suicides".
         { uint32_t kat = 0; std::memcpy(&kat, r + ts2A(0x004A9030u) + 0x4Cu, 4); if (kat != 3u) { if (!plaetze.empty()) { plaetze.clear(); ::ps2xGsBridgeText(2, ""); } return; } }
         // the player must be in a level; otherwise forget the records (next match allocates new ones)
-        const uint32_t spObj = ru(r, ts2impact::kSpielerZeiger) & PS2_RAM_MASK;
+        const uint32_t spObj = ts2EigenerSpieler(r) & PS2_RAM_MASK;
         if (!spObj) { if (!plaetze.empty()) { plaetze.clear(); ::ps2xGsBridgeText(2, ""); } return; }
         // only during a match: the player's own character must be valid
         // (a dead or respawning character briefly has no valid health pointer: that must not drop the records)
@@ -5556,10 +6238,16 @@ namespace ts2cheat {
             a = ::ps2xGsBridgeOption(36, env.find("armor") != std::string::npos ? 1 : 0);
             m = ::ps2xGsBridgeOption(37, env.find("ammo") != std::string::npos ? 1 : 0);
         }
-        if (g_ts2OnlineSitzung.load(std::memory_order_relaxed)) { h = a = m = 0; }
+        // 15 Dec 2026 (user: cheats do not work): the gateway connection stays open after the lobby is left, so cheats stayed off for
+        // the rest of the session (single player too). Now off only while really online: in the lobby screen, in an online match,
+        // or in net play co-op. TS2_CHEAT_ALT=1 = old behaviour (off while connected).
+        static const bool altSperre = [] { const char *e = std::getenv("TS2_CHEAT_ALT"); return e && *e == '1'; }();
+        const bool online = altSperre ? g_ts2OnlineSitzung.load(std::memory_order_relaxed)
+                                      : (g_lobbyScreenTick.load(std::memory_order_relaxed) != 0 || ts2lobby::imMatch() || ts2netplay::aktiv());
+        if (online) { h = a = m = 0; }
         if (!m) g_ts2CheatAmmo.store(false, std::memory_order_relaxed);
         if (!h && !a && !m && !log) return;
-        const uint32_t pb = ru(r, ts2impact::kSpielerZeiger) & PS2_RAM_MASK;
+        const uint32_t pb = ts2EigenerSpieler(r) & PS2_RAM_MASK;
         if (pb < 0x100000u || pb > (PS2_RAM_SIZE - 0x2000u)) return;
         const uint32_t hs = ru(r, pb + 0x1BC) & PS2_RAM_MASK;
         if (hs < 0x100000u || hs > (PS2_RAM_SIZE - 0x1000u)) return;
@@ -5666,7 +6354,7 @@ namespace ts2botmatch
                                             std::fprintf(stderr, "[Online+] direct (%s): menu %06x row %d handler %06x\n", wo, m, wahl, h);
                                             ts2botmatch::g_dxFertig.fetch_add(1);   // counted on entry: Join Game's network start can block the game thread for seconds
                                             const R5900Context save = *c;
-                                            SET_GPR_U32(c, 4, obj); SET_GPR_U32(c, 31, 0x00252318u); c->pc = h; hf(r, c, rt);
+                                            SET_GPR_U32(c, 4, obj); TS2_HOSTRUF; SET_GPR_U32(c, 31, 0x00252318u); c->pc = h; hf(r, c, rt);
                                             { const uint32_t gp = GPR_U32(c, 28) & PS2_RAM_MASK; const uint32_t so = q(ts2G(0x2A68u)) & PS2_RAM_MASK; g_dxGp.store(gp);
   std::fprintf(stderr, "[Online+] direct: handler %06x returned (pc %x, net %u, screen obj %x desc %x, stack %u)\n", h, c->pc, q(0x01FB4EDCu), so, so ? q(so + 4) : 0u, q(ts2G(0x1200u))); }
                                             *c = save;
@@ -5751,7 +6439,9 @@ namespace ts2botmatch
         plan.push_back({"sel", 0, "Arcade Custom"}); plan.push_back({"x", 115, ""});
         plan.push_back({"sel", 0, "Normal"}); plan.push_back({"x", 125, ""});
         // mode cards and level pictures are not plain menu items: those lists open at the top, so count instead
-        for (int i = 0; i < modus; ++i) plan.push_back({"down", 25, ""});
+        // TS2_BOTMATCH_MODE_DOWNS=<n> (research, Virus end rule 6 Dec): presses down n times on the mode list instead of the 3 Online+ modes
+        static const int modusDowns = [] { const char *e = std::getenv("TS2_BOTMATCH_MODE_DOWNS"); return e && *e ? std::atoi(e) : -1; }();
+        for (int i = 0; i < (modusDowns >= 0 ? modusDowns : modus); ++i) plan.push_back({"down", 25, ""});
         plan.push_back({"x", 125, ""});
         for (int i = 0; i < level; ++i) plan.push_back({"down", 24, ""});
         plan.push_back({"x", 125, ""});                                    // -> options (cursor on GO!)
@@ -5820,7 +6510,7 @@ namespace ts2botmatch
             if (turboAn && aktiv && r && !g_planOnline.load() && ts2fig::ladeAb.load() != 0 && ix < plan.size())
             { const Schritt &s0 = plan[ix]; const std::string k = s0.taste; turbo = k != "wait" && k != "" && s0.warten <= 300u && !(k == "sx" && s0.text.rfind("=w", 0) == 0); }   // "=w" screens wait on the network (game list, joining): real time
             static const bool koopTurboAn = [] { const char *e = std::getenv("TS2_KOOP_TURBO"); return e && *e == '1'; }();   // 1.4.5: no turbo while online
-            turbo = turbo || (koopTurboAn && g_koopTurbo.load(std::memory_order_relaxed));
+            turbo = turbo || (koopTurboAn && g_koopTurbo.load(std::memory_order_relaxed)) || ts2fig::ladeTurbo.load(std::memory_order_relaxed);
             if (g_ps2xAutoTurbo.load(std::memory_order_relaxed) != turbo) { g_ps2xAutoTurbo.store(turbo, std::memory_order_relaxed); static int n = 0; if (n++ < 40) std::fprintf(stderr, "[Online+] plan turbo %s (step %zu)\n", turbo ? "on" : "off", pos); }
         }
         if (r) { static const bool nl = std::getenv("TS2_NETZLOG") != nullptr; static uint32_t alt = 0xFFFFFFFFu;
@@ -5930,9 +6620,9 @@ namespace
 void ts2PadZoomTick(uint8_t *rdram, uint64_t t)
 {
     {   // issue #21: tell the bridge's HUD squeeze when the player looks through a scope (aim mode + zoomed field of view)
-        uint32_t cam = 0; std::memcpy(&cam, rdram + 0x0059DB7Cu, 4); cam &= PS2_RAM_MASK; float fv = 0.f;
+        uint32_t cam = 0; cam = ts2EigeneKamera(rdram); cam &= PS2_RAM_MASK; float fv = 0.f;
         if (cam >= 0x100000u && cam < (PS2_RAM_SIZE - 0x1000u)) std::memcpy(&fv, rdram + cam + 0x324, 4);
-        uint32_t pl = 0; std::memcpy(&pl, rdram + 0x0059DC0Cu, 4); pl &= PS2_RAM_MASK; uint32_t st = 0;
+        uint32_t pl = 0; pl = ts2EigenerSpieler(rdram); pl &= PS2_RAM_MASK; uint32_t st = 0;
         if (pl >= 0x100000u && pl < (PS2_RAM_SIZE - 0x1000u)) std::memcpy(&st, rdram + pl + 0x0C, 4);
         g_ps2xZoomZiel.store((st & 2u) && fv > 1.f && fv < 59.5f, std::memory_order_relaxed);
     }
@@ -5942,10 +6632,10 @@ void ts2PadZoomTick(uint8_t *rdram, uint64_t t)
     if (aus || ::ps2xGsBridgeOption(32, 0) != 0) { loesen(); return; }
     const unsigned rs = g_ps2xPadRStickSetzen.load(std::memory_order_relaxed);
     if ((rs & 0x10000u) && !gesetzt) return;   // turret: the mouse layer steers the stick
-    uint32_t cam = 0; std::memcpy(&cam, rdram + 0x0059DB7Cu, 4); cam &= PS2_RAM_MASK;
+    uint32_t cam = 0; cam = ts2EigeneKamera(rdram); cam &= PS2_RAM_MASK;
     float fov = 0.f; if (cam >= 0x100000u && cam < (PS2_RAM_SIZE - 0x1000u)) std::memcpy(&fov, rdram + cam + 0x324, 4);
     // Only in aim mode (player +0x0C bit 1): the FOV setting (option 38) can also lower the field of view outside zoom.
-    { uint32_t pl = 0; std::memcpy(&pl, rdram + 0x0059DC0Cu, 4); pl &= PS2_RAM_MASK; uint32_t st = 0;
+    { uint32_t pl = 0; pl = ts2EigenerSpieler(rdram); pl &= PS2_RAM_MASK; uint32_t st = 0;
       if (pl >= 0x100000u && pl < (PS2_RAM_SIZE - 0x1000u)) std::memcpy(&st, rdram + pl + 0x0C, 4);
       if (!(st & 2u)) { loesen(); return; } }
     static const float testFov = [] { const char *e = std::getenv("TS2_PADZOOM_TESTFOV"); return e ? static_cast<float>(std::atof(e)) : 0.f; }();   // tests only
@@ -5999,7 +6689,7 @@ void ts2PadZoomTick(uint8_t *rdram, uint64_t t)
     // (no perfect 255) never turned it: the axis that pushes outwards at the edge gets the raw value again.
     static const bool kante = [] { const char *e = std::getenv("TS2_PADZOOM_KANTE"); return !(e && *e == '0'); }();
     float ksx = 0.f, ksy = 0.f;
-    { uint32_t pb = 0; std::memcpy(&pb, rdram + 0x0059DC0Cu, 4); pb &= PS2_RAM_MASK;
+    { uint32_t pb = 0; pb = ts2EigenerSpieler(rdram); pb &= PS2_RAM_MASK;
       if (pb >= 0x100000u && pb < PS2_RAM_SIZE - 0x900u) { std::memcpy(&ksx, rdram + pb + 0x8B8u, 4); std::memcpy(&ksy, rdram + pb + 0x8BCu, 4); }
       if (!std::isfinite(ksx)) ksx = 0.f; if (!std::isfinite(ksy)) ksy = 0.f; }
     if (kante)
@@ -6015,11 +6705,415 @@ void ts2PadZoomTick(uint8_t *rdram, uint64_t t)
 
 }
 
+// Recomp Achievements (RecompLauncher, 5 Dec 2026, github.com/elripalda/RecompAchievements): memory rules on the PS2 RAM,
+// hosted by RecompLauncher and checked here once per VBlank. Started without RecompLauncher (no RL_SESSION), every call
+// returns at once. Addresses as rcheevos uses them for PS2: 0x00000000..0x01FFFFFF EE RAM, 0x02000000..0x02003FFF
+// scratchpad. Fairness: a memory card read -> save_loaded, cheats / Extended Easy / unlock all -> casual (once per session).
+#if __has_include("rl_achievements.h")   // release packages (player build) do not ship the SDK yet: achievements off there
+#include "rl_achievements.h"
+extern std::atomic<uint32_t> g_ps2xMcLesen;   // MemoryCard.cpp
+namespace ts2rlach
+{
+    static PS2Runtime *s_rt = nullptr; static bool s_an = false;
+    static constexpr uint32_t kAchProfilZeigerUsa = 0x005A01F0u - 0x2B14u;   // 0x59D6DC
+    static uint32_t lesen(uint32_t adr, uint8_t *buf, uint32_t n, void *)
+    {
+        if (!s_rt || !buf || !n) return 0;
+        // One list for both discs: the rules use the USA build's addresses. The only static one is the pointer to the
+        // profile table (gp-0x2B14, func 0x237398); the PAL build has the same function, profile size and level masks
+        // with the pointer at gp-0x2794 (6 Dec, instruction diff of 0x237398/0x2373E8 and 0x236800/0x236850).
+        if (kTs2PalBuild && adr >= kAchProfilZeigerUsa && adr + n <= kAchProfilZeigerUsa + 4u) adr = ts2G(0x2B14u) + (adr - kAchProfilZeigerUsa);
+        if (adr < 0x02000000u)
+        {
+            if (adr + n > 0x02000000u) return 0;
+            std::memcpy(buf, s_rt->memory().getRDRAM() + adr, n);
+            return n;
+        }
+        if (adr >= 0x02000000u && adr + n <= 0x02004000u)
+        {
+            const uint8_t *sp = s_rt->memory().getScratchpad();
+            if (!sp) return 0;
+            std::memcpy(buf, sp + (adr - 0x02000000u), n);
+            return n;
+        }
+        return 0;
+    }
+    void start(PS2Runtime *rt)
+    {
+        s_rt = rt;
+        const char *ver = std::getenv("TS2_VERSION");
+        rl_ach_set_info("timesplitters-2-native-recomp-windows-linux-steamdeck", ver && *ver ? ver : nullptr);
+#if defined(__ANDROID__)
+        if (const char *se = std::getenv("RL_SESSION"); se && *se) rl_ach_set_session(se);   // from the intent (StartActivity -> files/rl_session)
+#endif
+        s_an = rl_ach_init("ps2", &lesen, nullptr) != 0;
+        if (s_an) std::fprintf(stderr, "[achievements] connected to RecompLauncher\n");
+    }
+    void tick(uint64_t t)
+    {
+        if (!s_an) return;
+        static uint32_t s_mc = 0;
+        const uint32_t mc = g_ps2xMcLesen.load(std::memory_order_relaxed);
+        if (mc != s_mc) { s_mc = mc; rl_ach_save_loaded(); }
+        static bool s_casual = false;
+        if (!s_casual && t % 30u == 0u)
+        {
+            const char *grund = nullptr;
+            if (::ps2xGsBridgeOption(35, 0) || ::ps2xGsBridgeOption(36, 0) || ::ps2xGsBridgeOption(37, 0) || (std::getenv("TS2_CHEAT") && *std::getenv("TS2_CHEAT"))) grund = "cheats";
+            else if (::ps2xGsBridgeOption(31, 0)) grund = "unlock_all";
+            else if (::ps2xGsBridgeOption(44, 0)) grund = "easy_plus";
+            if (grund) { s_casual = true; rl_ach_casual(grund); std::fprintf(stderr, "[achievements] casual from now on (%s)\n", grund); }
+        }
+        rl_ach_frame();
+    }
+}
+#else
+namespace ts2rlach { static inline void start(PS2Runtime *) {} static inline void tick(uint64_t) {} }
+#endif
+
+// Achievements for every player (6 Dec 2026): the same memory list as RecompLauncher (tools/achievements, rcheevos rules on
+// the USA addresses), evaluated here once per VBlank with the rcheevos runtime from the Recomp Achievements SDK, so they work
+// without RecompLauncher too. A new unlock is saved (disc/files/ts2_achievements.txt, next to the memory card folder: one
+// line "id unixtime") and shown by the bridge as a popup (text id 9). Unlocks from a profile that already had the progress
+// arrive together when the profile is loaded: more than 3 at once become one summary popup. TS2_ERFOLGE=0 switches it off.
+#if __has_include("rc_runtime.h")
+#include "rc_runtime.h"
+namespace ts2erfolge
+{
+    struct Erf { uint32_t id; int punkte; const char *titel, *text, *regel; };
+// BEGIN TS2_ERFOLGE_LISTE (generated by tools/achievements/ts2_liste_bauen.py, do not edit by hand)
+    static const Erf kListe[] = {
+        {1u, 5, "Cold Start", "Clear 1990 Siberia in Story mode on any difficulty",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xM0018e8_I:0xX59d6dc_0xM0018f4>=1"},
+        {2u, 5, "Prohibition", "Clear 1932 Chicago in Story mode on any difficulty",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xN0018e8_I:0xX59d6dc_0xN0018f4>=1"},
+        {3u, 5, "Bells and Bones", "Clear 1895 Notre Dame in Story mode on any difficulty",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xO0018e8_I:0xX59d6dc_0xO0018f4>=1"},
+        {4u, 5, "Long Way From Home", "Clear 2401 Planet X in Story mode on any difficulty",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xP0018e8_I:0xX59d6dc_0xP0018f4>=1"},
+        {5u, 10, "Showdown", "Clear 1853 Mexico in Story mode on any difficulty",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xQ0018e8_I:0xX59d6dc_0xQ0018f4>=1"},
+        {6u, 10, "Cold War Warm Bodies", "Clear 1972 Atom Smasher in Story mode on any difficulty",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xR0018e8_I:0xX59d6dc_0xR0018f4>=1"},
+        {7u, 10, "Temple Run", "Clear 1920 Aztec Ruins in Story mode on any difficulty",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xS0018e8_I:0xX59d6dc_0xS0018f4>=1"},
+        {8u, 10, "Assembly Line", "Clear 2315 Robot Factory in Story mode on any difficulty",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xT0018e8_I:0xX59d6dc_0xT0018f4>=1"},
+        {9u, 10, "Neon Nights", "Clear 2019 NeoTokyo in Story mode on any difficulty",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xM0018e9_I:0xX59d6dc_0xM0018f5>=1"},
+        {10u, 25, "Full Circle", "Clear 2280 Return to Planet X in Story mode and finish the story",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xN0018e9_I:0xX59d6dc_0xN0018f5>=1"},
+        {11u, 25, "By the Book", "Clear all ten Story levels on Normal",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xM0018ec_I:0xX59d6dc_0xM0018f8>=1_I:0xX59d6dc_A:0xN0018ec_I:0xX59d6dc_0xN0018f8>=1_I:0xX59d6dc_A:0xO0018ec_I:0xX59d6dc_0xO0018f8>=1_I:0xX59d6dc_A:0xP0018ec_I:0xX59d6dc_0xP0018f8>=1_I:0xX59d6dc_A:0xQ0018ec_I:0xX59d6dc_0xQ0018f8>=1_I:0xX59d6dc_A:0xR0018ec_I:0xX59d6dc_0xR0018f8>=1_I:0xX59d6dc_A:0xS0018ec_I:0xX59d6dc_0xS0018f8>=1_I:0xX59d6dc_A:0xT0018ec_I:0xX59d6dc_0xT0018f8>=1_I:0xX59d6dc_A:0xM0018ed_I:0xX59d6dc_0xM0018f9>=1_I:0xX59d6dc_A:0xN0018ed_I:0xX59d6dc_0xN0018f9>=1"},
+        {12u, 50, "No Easy Way Out", "Clear all ten Story levels on Hard",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xM0018f0_I:0xX59d6dc_0xM0018fc>=1_I:0xX59d6dc_A:0xN0018f0_I:0xX59d6dc_0xN0018fc>=1_I:0xX59d6dc_A:0xO0018f0_I:0xX59d6dc_0xO0018fc>=1_I:0xX59d6dc_A:0xP0018f0_I:0xX59d6dc_0xP0018fc>=1_I:0xX59d6dc_A:0xQ0018f0_I:0xX59d6dc_0xQ0018fc>=1_I:0xX59d6dc_A:0xR0018f0_I:0xX59d6dc_0xR0018fc>=1_I:0xX59d6dc_A:0xS0018f0_I:0xX59d6dc_0xS0018fc>=1_I:0xX59d6dc_A:0xT0018f0_I:0xX59d6dc_0xT0018fc>=1_I:0xX59d6dc_A:0xM0018f1_I:0xX59d6dc_0xM0018fd>=1_I:0xX59d6dc_A:0xN0018f1_I:0xX59d6dc_0xN0018fd>=1"},
+        {13u, 10, "Siberia, the Hard Way", "Clear 1990 Siberia on Hard",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xM0018f0_I:0xX59d6dc_0xM0018fc>=1"},
+        {14u, 15, "Time Tourist", "Clear all ten Story levels on Easy",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xM0018e8_I:0xX59d6dc_0xM0018f4>=1_I:0xX59d6dc_A:0xN0018e8_I:0xX59d6dc_0xN0018f4>=1_I:0xX59d6dc_A:0xO0018e8_I:0xX59d6dc_0xO0018f4>=1_I:0xX59d6dc_A:0xP0018e8_I:0xX59d6dc_0xP0018f4>=1_I:0xX59d6dc_A:0xQ0018e8_I:0xX59d6dc_0xQ0018f4>=1_I:0xX59d6dc_A:0xR0018e8_I:0xX59d6dc_0xR0018f4>=1_I:0xX59d6dc_A:0xS0018e8_I:0xX59d6dc_0xS0018f4>=1_I:0xX59d6dc_A:0xT0018e8_I:0xX59d6dc_0xT0018f4>=1_I:0xX59d6dc_A:0xM0018e9_I:0xX59d6dc_0xM0018f5>=1_I:0xX59d6dc_A:0xN0018e9_I:0xX59d6dc_0xN0018f5>=1"},
+        {15u, 5, "Better Together", "Clear any Story level in co-op",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xM0018f4_I:0xX59d6dc_A:0xN0018f4_I:0xX59d6dc_A:0xO0018f4_I:0xX59d6dc_A:0xP0018f4_I:0xX59d6dc_A:0xQ0018f4_I:0xX59d6dc_A:0xR0018f4_I:0xX59d6dc_A:0xS0018f4_I:0xX59d6dc_A:0xT0018f4_I:0xX59d6dc_A:0xM0018f5_I:0xX59d6dc_0xN0018f5>=1"},
+        {21u, 10, "Siberia, Normal", "Clear 1990 Siberia in Story mode on Normal or Hard",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xM0018ec_I:0xX59d6dc_0xM0018f8>=1"},
+        {22u, 10, "Chicago, Normal", "Clear 1932 Chicago in Story mode on Normal or Hard",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xN0018ec_I:0xX59d6dc_0xN0018f8>=1"},
+        {23u, 10, "Notre Dame, Normal", "Clear 1895 Notre Dame in Story mode on Normal or Hard",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xO0018ec_I:0xX59d6dc_0xO0018f8>=1"},
+        {24u, 10, "Planet X, Normal", "Clear 2401 Planet X in Story mode on Normal or Hard",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xP0018ec_I:0xX59d6dc_0xP0018f8>=1"},
+        {25u, 10, "Mexico, Normal", "Clear 1853 Mexico in Story mode on Normal or Hard",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xQ0018ec_I:0xX59d6dc_0xQ0018f8>=1"},
+        {26u, 10, "Atom Smasher, Normal", "Clear 1972 Atom Smasher in Story mode on Normal or Hard",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xR0018ec_I:0xX59d6dc_0xR0018f8>=1"},
+        {27u, 10, "Aztec Ruins, Normal", "Clear 1920 Aztec Ruins in Story mode on Normal or Hard",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xS0018ec_I:0xX59d6dc_0xS0018f8>=1"},
+        {28u, 10, "Robot Factory, Normal", "Clear 2315 Robot Factory in Story mode on Normal or Hard",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xT0018ec_I:0xX59d6dc_0xT0018f8>=1"},
+        {29u, 10, "NeoTokyo, Normal", "Clear 2019 NeoTokyo in Story mode on Normal or Hard",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xM0018ed_I:0xX59d6dc_0xM0018f9>=1"},
+        {30u, 10, "Return to Planet X, Normal", "Clear 2280 Return to Planet X in Story mode on Normal or Hard",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xN0018ed_I:0xX59d6dc_0xN0018f9>=1"},
+        {32u, 15, "Chicago, Hard", "Clear 1932 Chicago in Story mode on Hard",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xN0018f0_I:0xX59d6dc_0xN0018fc>=1"},
+        {33u, 15, "Notre Dame, Hard", "Clear 1895 Notre Dame in Story mode on Hard",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xO0018f0_I:0xX59d6dc_0xO0018fc>=1"},
+        {34u, 15, "Planet X, Hard", "Clear 2401 Planet X in Story mode on Hard",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xP0018f0_I:0xX59d6dc_0xP0018fc>=1"},
+        {35u, 15, "Mexico, Hard", "Clear 1853 Mexico in Story mode on Hard",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xQ0018f0_I:0xX59d6dc_0xQ0018fc>=1"},
+        {36u, 15, "Atom Smasher, Hard", "Clear 1972 Atom Smasher in Story mode on Hard",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xR0018f0_I:0xX59d6dc_0xR0018fc>=1"},
+        {37u, 15, "Aztec Ruins, Hard", "Clear 1920 Aztec Ruins in Story mode on Hard",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xS0018f0_I:0xX59d6dc_0xS0018fc>=1"},
+        {38u, 15, "Robot Factory, Hard", "Clear 2315 Robot Factory in Story mode on Hard",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xT0018f0_I:0xX59d6dc_0xT0018fc>=1"},
+        {39u, 15, "NeoTokyo, Hard", "Clear 2019 NeoTokyo in Story mode on Hard",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xM0018f1_I:0xX59d6dc_0xM0018fd>=1"},
+        {40u, 15, "Return to Planet X, Hard", "Clear 2280 Return to Planet X in Story mode on Hard",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xN0018f1_I:0xX59d6dc_0xN0018fd>=1"},
+        {41u, 10, "Pane in the Neck: Gold", "Win gold or better in the challenge \"Pane in the Neck\"",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX0011c8>=3"},
+        {42u, 10, "Bricking it: Gold", "Win gold or better in the challenge \"Bricking it\"",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX0011dc>=3"},
+        {43u, 10, "Stain Removal: Gold", "Win gold or better in the challenge \"Stain Removal\"",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX0011f0>=3"},
+        {44u, 10, "Silent but Deadly: Gold", "Win gold or better in the challenge \"Silent but Deadly\"",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX001204>=3"},
+        {45u, 10, "Trouble at the Docks: Gold", "Win gold or better in the challenge \"Trouble at the Docks\"",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX001218>=3"},
+        {46u, 10, "Escape from NeoTokyo: Gold", "Win gold or better in the challenge \"Escape from NeoTokyo\"",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX00122c>=3"},
+        {47u, 10, "Gone Bananas: Gold", "Win gold or better in the challenge \"Gone Bananas\"",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX001240>=3"},
+        {48u, 10, "Monkey Business: Gold", "Win gold or better in the challenge \"Monkey Business\"",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX001254>=3"},
+        {49u, 10, "Playing With Fire: Gold", "Win gold or better in the challenge \"Playing With Fire\"",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX001268>=3"},
+        {50u, 10, "Take 'em Down: Gold", "Win gold or better in the challenge \"Take 'em Down\"",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX00127c>=3"},
+        {51u, 10, "Fall Out: Gold", "Win gold or better in the challenge \"Fall Out\"",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX001290>=3"},
+        {52u, 10, "Pick Yer Piece: Gold", "Win gold or better in the challenge \"Pick Yer Piece\"",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX0012a4>=3"},
+        {53u, 10, "Hit Me Baby One Morgue Time: Gold", "Win gold or better in the challenge \"Hit Me Baby One Morgue Time\"",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX0012b8>=3"},
+        {54u, 10, "Badass Buspass Impasse: Gold", "Win gold or better in the challenge \"Badass Buspass Impasse\"",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX0012cc>=3"},
+        {55u, 10, "But Where do the Batteries Go?: Gold", "Win gold or better in the challenge \"But Where do the Batteries Go?\"",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX0012e0>=3"},
+        {56u, 10, "Fight Off The Living Dead: Gold", "Win gold or better in the challenge \"Fight Off The Living Dead\"",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX0012f4>=3"},
+        {57u, 10, "Day of the Dammed: Gold", "Win gold or better in the challenge \"Day of the Dammed\"",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX001308>=3"},
+        {58u, 10, "Sergio's Last Stand: Gold", "Win gold or better in the challenge \"Sergio's Last Stand\"",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX00131c>=3"},
+        {59u, 10, "Simian Shootout: Gold", "Win gold or better in the challenge \"Simian Shootout\"",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX001330>=3"},
+        {60u, 10, "Monkey Mayhem: Gold", "Win gold or better in the challenge \"Monkey Mayhem\"",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX001344>=3"},
+        {61u, 10, "Dam Bursters: Gold", "Win gold or better in the challenge \"Dam Bursters\"",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX001358>=3"},
+        {62u, 25, "Glass Smash Platinum", "Win platinum in all three Glass Smash challenges",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX0011c8>=4_I:0xX59d6dc_0xX0011dc>=4_I:0xX59d6dc_0xX0011f0>=4"},
+        {63u, 25, "Infiltration Platinum", "Win platinum in all three Infiltration challenges",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX001204>=4_I:0xX59d6dc_0xX001218>=4_I:0xX59d6dc_0xX00122c>=4"},
+        {64u, 25, "Banana Chomp Platinum", "Win platinum in all three Banana Chomp challenges",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX001240>=4_I:0xX59d6dc_0xX001254>=4_I:0xX59d6dc_0xX001268>=4"},
+        {65u, 25, "Cut-out Shoot-out Platinum", "Win platinum in all three Cut-out Shoot-out challenges",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX00127c>=4_I:0xX59d6dc_0xX001290>=4_I:0xX59d6dc_0xX0012a4>=4"},
+        {66u, 25, "TimeSplitters 'Story' Classic Platinum", "Win platinum in all three TimeSplitters 'Story' Classic challenges",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX0012b8>=4_I:0xX59d6dc_0xX0012cc>=4_I:0xX59d6dc_0xX0012e0>=4"},
+        {67u, 25, "Behead The Undead Platinum", "Win platinum in all three Behead The Undead challenges",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX0012f4>=4_I:0xX59d6dc_0xX001308>=4_I:0xX59d6dc_0xX00131c>=4"},
+        {68u, 25, "Monkeying Around Platinum", "Win platinum in all three Monkeying Around challenges",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX001330>=4_I:0xX59d6dc_0xX001344>=4_I:0xX59d6dc_0xX001358>=4"},
+        {69u, 3, "Challenger", "Win a medal in any challenge",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xX0011c8_I:0xX59d6dc_A:0xX0011dc_I:0xX59d6dc_A:0xX0011f0_I:0xX59d6dc_A:0xX001204_I:0xX59d6dc_A:0xX001218_I:0xX59d6dc_A:0xX00122c_I:0xX59d6dc_A:0xX001240_I:0xX59d6dc_A:0xX001254_I:0xX59d6dc_A:0xX001268_I:0xX59d6dc_A:0xX00127c_I:0xX59d6dc_A:0xX001290_I:0xX59d6dc_A:0xX0012a4_I:0xX59d6dc_A:0xX0012b8_I:0xX59d6dc_A:0xX0012cc_I:0xX59d6dc_A:0xX0012e0_I:0xX59d6dc_A:0xX0012f4_I:0xX59d6dc_A:0xX001308_I:0xX59d6dc_A:0xX00131c_I:0xX59d6dc_A:0xX001330_I:0xX59d6dc_A:0xX001344_I:0xX59d6dc_0xX001358>=1"},
+        {70u, 20, "Paintball Party", "Win at least bronze in every challenge",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX0011c8>=1_I:0xX59d6dc_0xX0011dc>=1_I:0xX59d6dc_0xX0011f0>=1_I:0xX59d6dc_0xX001204>=1_I:0xX59d6dc_0xX001218>=1_I:0xX59d6dc_0xX00122c>=1_I:0xX59d6dc_0xX001240>=1_I:0xX59d6dc_0xX001254>=1_I:0xX59d6dc_0xX001268>=1_I:0xX59d6dc_0xX00127c>=1_I:0xX59d6dc_0xX001290>=1_I:0xX59d6dc_0xX0012a4>=1_I:0xX59d6dc_0xX0012b8>=1_I:0xX59d6dc_0xX0012cc>=1_I:0xX59d6dc_0xX0012e0>=1_I:0xX59d6dc_0xX0012f4>=1_I:0xX59d6dc_0xX001308>=1_I:0xX59d6dc_0xX00131c>=1_I:0xX59d6dc_0xX001330>=1_I:0xX59d6dc_0xX001344>=1_I:0xX59d6dc_0xX001358>=1"},
+        {71u, 50, "Golden Challenger", "Win gold or better in every challenge",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX0011c8>=3_I:0xX59d6dc_0xX0011dc>=3_I:0xX59d6dc_0xX0011f0>=3_I:0xX59d6dc_0xX001204>=3_I:0xX59d6dc_0xX001218>=3_I:0xX59d6dc_0xX00122c>=3_I:0xX59d6dc_0xX001240>=3_I:0xX59d6dc_0xX001254>=3_I:0xX59d6dc_0xX001268>=3_I:0xX59d6dc_0xX00127c>=3_I:0xX59d6dc_0xX001290>=3_I:0xX59d6dc_0xX0012a4>=3_I:0xX59d6dc_0xX0012b8>=3_I:0xX59d6dc_0xX0012cc>=3_I:0xX59d6dc_0xX0012e0>=3_I:0xX59d6dc_0xX0012f4>=3_I:0xX59d6dc_0xX001308>=3_I:0xX59d6dc_0xX00131c>=3_I:0xX59d6dc_0xX001330>=3_I:0xX59d6dc_0xX001344>=3_I:0xX59d6dc_0xX001358>=3"},
+        {72u, 10, "Amateur League 1: Gold", "Win gold or better in all three matches of series 1 in the Amateur League",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX00136c>=3_I:0xX59d6dc_0xX001380>=3_I:0xX59d6dc_0xX001394>=3"},
+        {73u, 10, "Amateur League 2: Gold", "Win gold or better in all three matches of series 2 in the Amateur League",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX0013a8>=3_I:0xX59d6dc_0xX0013bc>=3_I:0xX59d6dc_0xX0013d0>=3"},
+        {74u, 10, "Amateur League 3: Gold", "Win gold or better in all three matches of series 3 in the Amateur League",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX0013e4>=3_I:0xX59d6dc_0xX0013f8>=3_I:0xX59d6dc_0xX00140c>=3"},
+        {75u, 10, "Amateur League 4: Gold", "Win gold or better in all three matches of series 4 in the Amateur League",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX001420>=3_I:0xX59d6dc_0xX001434>=3_I:0xX59d6dc_0xX001448>=3"},
+        {76u, 10, "Amateur League 5: Gold", "Win gold or better in all three matches of series 5 in the Amateur League",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX00145c>=3_I:0xX59d6dc_0xX001470>=3_I:0xX59d6dc_0xX001484>=3"},
+        {77u, 10, "Honorary League 1: Gold", "Win gold or better in all three matches of series 1 in the Honorary League",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX001498>=3_I:0xX59d6dc_0xX0014ac>=3_I:0xX59d6dc_0xX0014c0>=3"},
+        {78u, 10, "Honorary League 2: Gold", "Win gold or better in all three matches of series 2 in the Honorary League",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX0014d4>=3_I:0xX59d6dc_0xX0014e8>=3_I:0xX59d6dc_0xX0014fc>=3"},
+        {79u, 10, "Honorary League 3: Gold", "Win gold or better in all three matches of series 3 in the Honorary League",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX001510>=3_I:0xX59d6dc_0xX001524>=3_I:0xX59d6dc_0xX001538>=3"},
+        {80u, 10, "Honorary League 4: Gold", "Win gold or better in all three matches of series 4 in the Honorary League",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX00154c>=3_I:0xX59d6dc_0xX001560>=3_I:0xX59d6dc_0xX001574>=3"},
+        {81u, 10, "Honorary League 5: Gold", "Win gold or better in all three matches of series 5 in the Honorary League",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX001588>=3_I:0xX59d6dc_0xX00159c>=3_I:0xX59d6dc_0xX0015b0>=3"},
+        {82u, 10, "Elite League 1: Gold", "Win gold or better in all three matches of series 1 in the Elite League",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX0015c4>=3_I:0xX59d6dc_0xX0015d8>=3_I:0xX59d6dc_0xX0015ec>=3"},
+        {83u, 10, "Elite League 2: Gold", "Win gold or better in all three matches of series 2 in the Elite League",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX001600>=3_I:0xX59d6dc_0xX001614>=3_I:0xX59d6dc_0xX001628>=3"},
+        {84u, 10, "Elite League 3: Gold", "Win gold or better in all three matches of series 3 in the Elite League",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX00163c>=3_I:0xX59d6dc_0xX001650>=3_I:0xX59d6dc_0xX001664>=3"},
+        {85u, 10, "Elite League 4: Gold", "Win gold or better in all three matches of series 4 in the Elite League",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX001678>=3_I:0xX59d6dc_0xX00168c>=3_I:0xX59d6dc_0xX0016a0>=3"},
+        {86u, 10, "Elite League 5: Gold", "Win gold or better in all three matches of series 5 in the Elite League",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX0016b4>=3_I:0xX59d6dc_0xX0016c8>=3_I:0xX59d6dc_0xX0016dc>=3"},
+        {87u, 30, "Amateur League Champion", "Win gold or better in every match of the Amateur League",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX00136c>=3_I:0xX59d6dc_0xX001380>=3_I:0xX59d6dc_0xX001394>=3_I:0xX59d6dc_0xX0013a8>=3_I:0xX59d6dc_0xX0013bc>=3_I:0xX59d6dc_0xX0013d0>=3_I:0xX59d6dc_0xX0013e4>=3_I:0xX59d6dc_0xX0013f8>=3_I:0xX59d6dc_0xX00140c>=3_I:0xX59d6dc_0xX001420>=3_I:0xX59d6dc_0xX001434>=3_I:0xX59d6dc_0xX001448>=3_I:0xX59d6dc_0xX00145c>=3_I:0xX59d6dc_0xX001470>=3_I:0xX59d6dc_0xX001484>=3"},
+        {88u, 40, "Honorary League Champion", "Win gold or better in every match of the Honorary League",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX001498>=3_I:0xX59d6dc_0xX0014ac>=3_I:0xX59d6dc_0xX0014c0>=3_I:0xX59d6dc_0xX0014d4>=3_I:0xX59d6dc_0xX0014e8>=3_I:0xX59d6dc_0xX0014fc>=3_I:0xX59d6dc_0xX001510>=3_I:0xX59d6dc_0xX001524>=3_I:0xX59d6dc_0xX001538>=3_I:0xX59d6dc_0xX00154c>=3_I:0xX59d6dc_0xX001560>=3_I:0xX59d6dc_0xX001574>=3_I:0xX59d6dc_0xX001588>=3_I:0xX59d6dc_0xX00159c>=3_I:0xX59d6dc_0xX0015b0>=3"},
+        {89u, 50, "Elite League Champion", "Win gold or better in every match of the Elite League",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX0015c4>=3_I:0xX59d6dc_0xX0015d8>=3_I:0xX59d6dc_0xX0015ec>=3_I:0xX59d6dc_0xX001600>=3_I:0xX59d6dc_0xX001614>=3_I:0xX59d6dc_0xX001628>=3_I:0xX59d6dc_0xX00163c>=3_I:0xX59d6dc_0xX001650>=3_I:0xX59d6dc_0xX001664>=3_I:0xX59d6dc_0xX001678>=3_I:0xX59d6dc_0xX00168c>=3_I:0xX59d6dc_0xX0016a0>=3_I:0xX59d6dc_0xX0016b4>=3_I:0xX59d6dc_0xX0016c8>=3_I:0xX59d6dc_0xX0016dc>=3"},
+        {90u, 3, "League Debut", "Win a medal in any Arcade League match",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xX00136c_I:0xX59d6dc_A:0xX001380_I:0xX59d6dc_A:0xX001394_I:0xX59d6dc_A:0xX0013a8_I:0xX59d6dc_A:0xX0013bc_I:0xX59d6dc_A:0xX0013d0_I:0xX59d6dc_A:0xX0013e4_I:0xX59d6dc_A:0xX0013f8_I:0xX59d6dc_A:0xX00140c_I:0xX59d6dc_A:0xX001420_I:0xX59d6dc_A:0xX001434_I:0xX59d6dc_A:0xX001448_I:0xX59d6dc_A:0xX00145c_I:0xX59d6dc_A:0xX001470_I:0xX59d6dc_A:0xX001484_I:0xX59d6dc_A:0xX001498_I:0xX59d6dc_A:0xX0014ac_I:0xX59d6dc_A:0xX0014c0_I:0xX59d6dc_A:0xX0014d4_I:0xX59d6dc_A:0xX0014e8_I:0xX59d6dc_A:0xX0014fc_I:0xX59d6dc_A:0xX001510_I:0xX59d6dc_A:0xX001524_I:0xX59d6dc_A:0xX001538_I:0xX59d6dc_A:0xX00154c_I:0xX59d6dc_A:0xX001560_I:0xX59d6dc_A:0xX001574_I:0xX59d6dc_A:0xX001588_I:0xX59d6dc_A:0xX00159c_I:0xX59d6dc_A:0xX0015b0_I:0xX59d6dc_A:0xX0015c4_I:0xX59d6dc_A:0xX0015d8_I:0xX59d6dc_A:0xX0015ec_I:0xX59d6dc_A:0xX001600_I:0xX59d6dc_A:0xX001614_I:0xX59d6dc_A:0xX001628_I:0xX59d6dc_A:0xX00163c_I:0xX59d6dc_A:0xX001650_I:0xX59d6dc_A:0xX001664_I:0xX59d6dc_A:0xX001678_I:0xX59d6dc_A:0xX00168c_I:0xX59d6dc_A:0xX0016a0_I:0xX59d6dc_A:0xX0016b4_I:0xX59d6dc_A:0xX0016c8_I:0xX59d6dc_0xX0016dc>=1"},
+        {91u, 100, "Platinum Standard", "Win platinum in every Arcade League match",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX00136c>=4_I:0xX59d6dc_0xX001380>=4_I:0xX59d6dc_0xX001394>=4_I:0xX59d6dc_0xX0013a8>=4_I:0xX59d6dc_0xX0013bc>=4_I:0xX59d6dc_0xX0013d0>=4_I:0xX59d6dc_0xX0013e4>=4_I:0xX59d6dc_0xX0013f8>=4_I:0xX59d6dc_0xX00140c>=4_I:0xX59d6dc_0xX001420>=4_I:0xX59d6dc_0xX001434>=4_I:0xX59d6dc_0xX001448>=4_I:0xX59d6dc_0xX00145c>=4_I:0xX59d6dc_0xX001470>=4_I:0xX59d6dc_0xX001484>=4_I:0xX59d6dc_0xX001498>=4_I:0xX59d6dc_0xX0014ac>=4_I:0xX59d6dc_0xX0014c0>=4_I:0xX59d6dc_0xX0014d4>=4_I:0xX59d6dc_0xX0014e8>=4_I:0xX59d6dc_0xX0014fc>=4_I:0xX59d6dc_0xX001510>=4_I:0xX59d6dc_0xX001524>=4_I:0xX59d6dc_0xX001538>=4_I:0xX59d6dc_0xX00154c>=4_I:0xX59d6dc_0xX001560>=4_I:0xX59d6dc_0xX001574>=4_I:0xX59d6dc_0xX001588>=4_I:0xX59d6dc_0xX00159c>=4_I:0xX59d6dc_0xX0015b0>=4_I:0xX59d6dc_0xX0015c4>=4_I:0xX59d6dc_0xX0015d8>=4_I:0xX59d6dc_0xX0015ec>=4_I:0xX59d6dc_0xX001600>=4_I:0xX59d6dc_0xX001614>=4_I:0xX59d6dc_0xX001628>=4_I:0xX59d6dc_0xX00163c>=4_I:0xX59d6dc_0xX001650>=4_I:0xX59d6dc_0xX001664>=4_I:0xX59d6dc_0xX001678>=4_I:0xX59d6dc_0xX00168c>=4_I:0xX59d6dc_0xX0016a0>=4_I:0xX59d6dc_0xX0016b4>=4_I:0xX59d6dc_0xX0016c8>=4_I:0xX59d6dc_0xX0016dc>=4"},
+        {92u, 3, "Decorated", "Earn your first arcade award",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xH0018a8_I:0xX59d6dc_A:0xH0018a9_I:0xX59d6dc_A:0xH0018aa_I:0xX59d6dc_A:0xH0018ab_I:0xX59d6dc_A:0xH0018ac_I:0xX59d6dc_A:0xH0018ad_I:0xX59d6dc_A:0xH0018ae_I:0xX59d6dc_A:0xH0018af_I:0xX59d6dc_A:0xH0018b0_I:0xX59d6dc_A:0xH0018b1_I:0xX59d6dc_A:0xH0018b2_I:0xX59d6dc_A:0xH0018b3_I:0xX59d6dc_A:0xH0018b4_I:0xX59d6dc_A:0xH0018b5_I:0xX59d6dc_A:0xH0018b6_I:0xX59d6dc_A:0xH0018b7_I:0xX59d6dc_A:0xH0018b8_I:0xX59d6dc_A:0xH0018b9_I:0xX59d6dc_A:0xH0018ba_I:0xX59d6dc_A:0xH0018bb_I:0xX59d6dc_A:0xH0018bc_I:0xX59d6dc_A:0xH0018bd_I:0xX59d6dc_A:0xH0018be_I:0xX59d6dc_A:0xH0018bf_I:0xX59d6dc_A:0xH0018c0_I:0xX59d6dc_A:0xH0018c1_I:0xX59d6dc_A:0xH0018c2_I:0xX59d6dc_A:0xH0018c3_I:0xX59d6dc_A:0xH0018c4_I:0xX59d6dc_A:0xH0018c5_I:0xX59d6dc_A:0xH0018c6_I:0xX59d6dc_A:0xH0018c7_I:0xX59d6dc_A:0xH0018c8_I:0xX59d6dc_A:0xH0018c9_I:0xX59d6dc_A:0xH0018ca_I:0xX59d6dc_A:0xH0018cb_I:0xX59d6dc_A:0xH0018cc_I:0xX59d6dc_A:0xH0018cd_I:0xX59d6dc_A:0xH0018ce_I:0xX59d6dc_A:0xH0018cf_I:0xX59d6dc_A:0xH0018d0_I:0xX59d6dc_A:0xH0018d1_I:0xX59d6dc_A:0xH0018d2_I:0xX59d6dc_A:0xH0018d3_I:0xX59d6dc_A:0xH0018d4_I:0xX59d6dc_A:0xH0018d5_I:0xX59d6dc_A:0xH0018d6_I:0xX59d6dc_A:0xH0018d7_I:0xX59d6dc_A:0xH0018d8_I:0xX59d6dc_A:0xH0018d9_I:0xX59d6dc_A:0xH0018da_I:0xX59d6dc_A:0xH0018db_I:0xX59d6dc_A:0xH0018dc_I:0xX59d6dc_A:0xH0018dd_I:0xX59d6dc_A:0xH0018de_I:0xX59d6dc_A:0xH0018df_I:0xX59d6dc_A:0xH0018e0_I:0xX59d6dc_0xH0018e1>=1"},
+        {93u, 10, "Medal Rack", "Earn 10 different arcade awards",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xH0018a8_I:0xX59d6dc_A:0xH0018a9_I:0xX59d6dc_A:0xH0018aa_I:0xX59d6dc_A:0xH0018ab_I:0xX59d6dc_A:0xH0018ac_I:0xX59d6dc_A:0xH0018ad_I:0xX59d6dc_A:0xH0018ae_I:0xX59d6dc_A:0xH0018af_I:0xX59d6dc_A:0xH0018b0_I:0xX59d6dc_A:0xH0018b1_I:0xX59d6dc_A:0xH0018b2_I:0xX59d6dc_A:0xH0018b3_I:0xX59d6dc_A:0xH0018b4_I:0xX59d6dc_A:0xH0018b5_I:0xX59d6dc_A:0xH0018b6_I:0xX59d6dc_A:0xH0018b7_I:0xX59d6dc_A:0xH0018b8_I:0xX59d6dc_A:0xH0018b9_I:0xX59d6dc_A:0xH0018ba_I:0xX59d6dc_A:0xH0018bb_I:0xX59d6dc_A:0xH0018bc_I:0xX59d6dc_A:0xH0018bd_I:0xX59d6dc_A:0xH0018be_I:0xX59d6dc_A:0xH0018bf_I:0xX59d6dc_A:0xH0018c0_I:0xX59d6dc_A:0xH0018c1_I:0xX59d6dc_A:0xH0018c2_I:0xX59d6dc_A:0xH0018c3_I:0xX59d6dc_A:0xH0018c4_I:0xX59d6dc_A:0xH0018c5_I:0xX59d6dc_A:0xH0018c6_I:0xX59d6dc_A:0xH0018c7_I:0xX59d6dc_A:0xH0018c8_I:0xX59d6dc_A:0xH0018c9_I:0xX59d6dc_A:0xH0018ca_I:0xX59d6dc_A:0xH0018cb_I:0xX59d6dc_A:0xH0018cc_I:0xX59d6dc_A:0xH0018cd_I:0xX59d6dc_A:0xH0018ce_I:0xX59d6dc_A:0xH0018cf_I:0xX59d6dc_A:0xH0018d0_I:0xX59d6dc_A:0xH0018d1_I:0xX59d6dc_A:0xH0018d2_I:0xX59d6dc_A:0xH0018d3_I:0xX59d6dc_A:0xH0018d4_I:0xX59d6dc_A:0xH0018d5_I:0xX59d6dc_A:0xH0018d6_I:0xX59d6dc_A:0xH0018d7_I:0xX59d6dc_A:0xH0018d8_I:0xX59d6dc_A:0xH0018d9_I:0xX59d6dc_A:0xH0018da_I:0xX59d6dc_A:0xH0018db_I:0xX59d6dc_A:0xH0018dc_I:0xX59d6dc_A:0xH0018dd_I:0xX59d6dc_A:0xH0018de_I:0xX59d6dc_A:0xH0018df_I:0xX59d6dc_A:0xH0018e0_I:0xX59d6dc_0xH0018e1>=10"},
+        {94u, 25, "Award Hoarder", "Earn 25 different arcade awards",
+         "0xX59d6dc!=0_I:0xX59d6dc_A:0xH0018a8_I:0xX59d6dc_A:0xH0018a9_I:0xX59d6dc_A:0xH0018aa_I:0xX59d6dc_A:0xH0018ab_I:0xX59d6dc_A:0xH0018ac_I:0xX59d6dc_A:0xH0018ad_I:0xX59d6dc_A:0xH0018ae_I:0xX59d6dc_A:0xH0018af_I:0xX59d6dc_A:0xH0018b0_I:0xX59d6dc_A:0xH0018b1_I:0xX59d6dc_A:0xH0018b2_I:0xX59d6dc_A:0xH0018b3_I:0xX59d6dc_A:0xH0018b4_I:0xX59d6dc_A:0xH0018b5_I:0xX59d6dc_A:0xH0018b6_I:0xX59d6dc_A:0xH0018b7_I:0xX59d6dc_A:0xH0018b8_I:0xX59d6dc_A:0xH0018b9_I:0xX59d6dc_A:0xH0018ba_I:0xX59d6dc_A:0xH0018bb_I:0xX59d6dc_A:0xH0018bc_I:0xX59d6dc_A:0xH0018bd_I:0xX59d6dc_A:0xH0018be_I:0xX59d6dc_A:0xH0018bf_I:0xX59d6dc_A:0xH0018c0_I:0xX59d6dc_A:0xH0018c1_I:0xX59d6dc_A:0xH0018c2_I:0xX59d6dc_A:0xH0018c3_I:0xX59d6dc_A:0xH0018c4_I:0xX59d6dc_A:0xH0018c5_I:0xX59d6dc_A:0xH0018c6_I:0xX59d6dc_A:0xH0018c7_I:0xX59d6dc_A:0xH0018c8_I:0xX59d6dc_A:0xH0018c9_I:0xX59d6dc_A:0xH0018ca_I:0xX59d6dc_A:0xH0018cb_I:0xX59d6dc_A:0xH0018cc_I:0xX59d6dc_A:0xH0018cd_I:0xX59d6dc_A:0xH0018ce_I:0xX59d6dc_A:0xH0018cf_I:0xX59d6dc_A:0xH0018d0_I:0xX59d6dc_A:0xH0018d1_I:0xX59d6dc_A:0xH0018d2_I:0xX59d6dc_A:0xH0018d3_I:0xX59d6dc_A:0xH0018d4_I:0xX59d6dc_A:0xH0018d5_I:0xX59d6dc_A:0xH0018d6_I:0xX59d6dc_A:0xH0018d7_I:0xX59d6dc_A:0xH0018d8_I:0xX59d6dc_A:0xH0018d9_I:0xX59d6dc_A:0xH0018da_I:0xX59d6dc_A:0xH0018db_I:0xX59d6dc_A:0xH0018dc_I:0xX59d6dc_A:0xH0018dd_I:0xX59d6dc_A:0xH0018de_I:0xX59d6dc_A:0xH0018df_I:0xX59d6dc_A:0xH0018e0_I:0xX59d6dc_0xH0018e1>=25"},
+        {95u, 5, "Warming Up", "Get 100 kills in total",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX0016f4>=100"},
+        {96u, 15, "Body Count", "Get 1,000 kills in total",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX0016f4>=1000"},
+        {97u, 30, "Time Splatter", "Get 5,000 kills in total",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX0016f4>=5000"},
+        {98u, 10, "Heads Will Roll", "Knock off 250 heads",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX00171c>=250"},
+        {99u, 10, "Limb Collector", "Detach 250 limbs",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX001724>=250"},
+        {100u, 10, "Glass Half Empty", "Smash 250 panes of glass",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX001728>=250"},
+        {101u, 10, "Trigger Happy", "Fire 25,000 bullets in total",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX001704>=25000"},
+        {102u, 10, "Regular", "Play 100 games",
+         "0xX59d6dc!=0_I:0xX59d6dc_0xX0016e4>=100"},
+        {103u, 15, "Marathon", "Travel 42 km (26.2 miles) on foot",
+         "0xX59d6dc!=0_I:0xX59d6dc_fF001898>=42195"},
+        {104u, 15, "Time Well Spent", "Play for 10 hours in total",
+         "0xX59d6dc!=0_I:0xX59d6dc_fF0016f0>=36000"},
+    };
+// END TS2_ERFOLGE_LISTE
+    static rc_runtime_t s_rc; static bool s_an = false; static uint8_t *s_ram = nullptr;
+    static std::set<uint32_t> s_frei; static std::vector<uint32_t> s_neu; static std::string s_datei;
+    static const Erf *finde(uint32_t id) { for (const Erf &e : kListe) if (e.id == id) return &e; return nullptr; }
+    static uint32_t lesen(uint32_t adr, uint8_t *buf, uint32_t n, void *)
+    {
+        if (!s_ram || !buf || !n) return 0;
+        adr &= 0x1FFFFFFFu;
+        static constexpr uint32_t kZeiger = 0x005A01F0u - 0x2B14u;   // 0x59D6DC, profile table (PAL: gp-0x2794)
+        if (kTs2PalBuild && adr >= kZeiger && adr + n <= kZeiger + 4u) adr = ts2G(0x2B14u) + (adr - kZeiger);
+        if (adr + n > PS2_RAM_SIZE) { std::memset(buf, 0, n); return n; }
+        std::memcpy(buf, s_ram + adr, n);
+        return n;
+    }
+    static void ereignis(const rc_runtime_event_t *e)
+    {
+        if (e && e->type == RC_RUNTIME_EVENT_ACHIEVEMENT_TRIGGERED) s_neu.push_back(e->id);
+    }
+    void start(PS2Runtime *rt)
+    {
+        if (const char *e = std::getenv("TS2_ERFOLGE"); e && *e == '0') return;
+        s_ram = rt->memory().getRDRAM();
+        std::error_code ec; const std::filesystem::path cwd = std::filesystem::current_path(ec);
+        s_datei = ((ec ? std::filesystem::path(".") : cwd) / "ts2_achievements.txt").string();
+        if (const char *e = std::getenv("TS2_ERFOLGE_DATEI"); e && *e) s_datei = e;   // tests
+        if (FILE *f = std::fopen(s_datei.c_str(), "r"))
+        {
+            unsigned id = 0; long long zeit = 0; char z[128];
+            while (std::fgets(z, sizeof z, f)) if (std::sscanf(z, "%u %lld", &id, &zeit) >= 1 && finde(id)) s_frei.insert(id);
+            std::fclose(f);
+        }
+        rc_runtime_init(&s_rc);
+        int n = 0, fehler = 0;
+        for (const Erf &e : kListe)
+        {
+            if (s_frei.count(e.id)) continue;
+            if (rc_runtime_activate_achievement(&s_rc, e.id, e.regel, nullptr, 0) == 0) ++n; else ++fehler;
+        }
+        s_an = true;
+        std::fprintf(stderr, "[achievements] local list: %zu achievements, %zu unlocked, %d active, %d broken (%s)\n",
+                     sizeof(kListe) / sizeof(kListe[0]), s_frei.size(), n, fehler, s_datei.c_str());
+    }
+    void tick()
+    {
+        if (!s_an) return;
+        rc_runtime_do_frame(&s_rc, ereignis, lesen, nullptr, nullptr);
+        if (s_neu.empty()) return;
+        const long long jetzt = static_cast<long long>(std::time(nullptr));
+        const size_t gesamt = sizeof(kListe) / sizeof(kListe[0]);
+        int punkte = 0; std::vector<const Erf *> neu;
+        FILE *f = std::fopen(s_datei.c_str(), "a");
+        for (uint32_t id : s_neu)
+        {
+            rc_runtime_deactivate_achievement(&s_rc, id);
+            const Erf *e = finde(id);
+            if (!e || !s_frei.insert(id).second) continue;
+            neu.push_back(e); punkte += e->punkte;
+            if (f) std::fprintf(f, "%u %lld\n", id, jetzt);
+            std::fprintf(stderr, "[achievements] unlocked %u \"%s\" (+%d)\n", id, e->titel, e->punkte);
+        }
+        if (f) std::fclose(f);
+        s_neu.clear();
+        auto zeigen = [&](const std::string &titel, const std::string &text, int p) {
+            const std::string t = titel + "\t" + text + "\t" + std::to_string(p) + "\t" + std::to_string(s_frei.size()) + "\t" + std::to_string(gesamt);
+            ::ps2xGsBridgeText(9, t.c_str());
+        };
+        if (neu.size() > 3)
+            zeigen(std::to_string(neu.size()) + " achievements unlocked", "From the progress in this profile", punkte);
+        else
+            for (const Erf *e : neu) zeigen(e->titel, e->text, e->punkte);
+    }
+}
+#else
+namespace ts2erfolge { static inline void start(PS2Runtime *) {} static inline void tick() {} }
+#endif
+
+// TS2_KOOP_POSLOG=1 (tests, 7 Dec, co-op/online checks): every 2 s position and yaw of the player objects 0 and 1
+static void ts2KoopPosLog(const uint8_t *r, uint64_t t)
+{
+    static const bool an = [] { const char *e = std::getenv("TS2_KOOP_POSLOG"); return e && (*e == '1' || *e == '2'); }();
+    static const bool diff = [] { const char *e = std::getenv("TS2_KOOP_POSLOG"); return e && *e == '2'; }();
+    if (an && diff && (t == 6600u || t == 8000u))
+    {   // small words where player 1 and player 2 records differ (state flags: who is stuck in what)
+        uint32_t fd = 0; std::memcpy(&fd, r + 0x0059DC0Cu, 4); fd &= PS2_RAM_MASK;
+        if (fd >= 0x100000u && fd + 2u * 0xD60u < PS2_RAM_SIZE)
+        {
+            std::string z = "[kopdiff] t=" + std::to_string(t);
+            for (uint32_t o = 0; o < 0xD60u; o += 4u) { uint32_t a1, a2; std::memcpy(&a1, r + fd + o, 4); std::memcpy(&a2, r + fd + 0xD60u + o, 4);
+                if (a1 != a2 && (a1 < 0x10000u || a2 < 0x10000u)) { char b2[40]; std::snprintf(b2, sizeof b2, " %x:%x/%x", o, a1, a2); z += b2; } }
+            uint32_t cur = 0; std::memcpy(&cur, r + 0x0059DC10u, 4); char b3[40]; std::snprintf(b3, sizeof b3, " cur=%x feld=%x", cur & PS2_RAM_MASK, fd); z += b3;
+            std::fprintf(stderr, "%s\n", z.c_str());
+        }
+    }
+    {   // research (TS2_PROFDIFF="t1,t2", 8 Dec: where the Preferences of a profile live): words that differ between the two ticks
+        // in the profile block *(0x59D6DC) .. +0x4000 and in the first two player records
+        static const std::pair<uint64_t, uint64_t> pd = [] { const char *e = std::getenv("TS2_PROFDIFF"); unsigned long long x = 0, y = 0; if (e) std::sscanf(e, "%llu,%llu", &x, &y); return std::make_pair(uint64_t(x), uint64_t(y)); }();
+        if (pd.second && (t == pd.first || t == pd.second))
+        {
+            static std::vector<uint8_t> a1, a2; static uint32_t pz1 = 0, fd1 = 0;
+            uint32_t pz = 0, fd = 0; std::memcpy(&pz, r + ts2G(0x2B14u), 4); std::memcpy(&fd, r + 0x0059DC0Cu, 4); pz &= PS2_RAM_MASK; fd &= PS2_RAM_MASK;
+            const bool ok = pz >= 0x100000u && pz + 0x4000u < PS2_RAM_SIZE && fd >= 0x100000u && fd + 2u * 0xD60u < PS2_RAM_SIZE;
+            if (ok && t == pd.first) { a1.assign(r + pz, r + pz + 0x4000u); a2.assign(r + fd, r + fd + 2u * 0xD60u); pz1 = pz; fd1 = fd; }
+            else if (ok && a1.size() == 0x4000u)
+            {
+                std::string z = "[profdiff] profile " + std::to_string(pz1) + "/" + std::to_string(pz) + ":";
+                for (uint32_t o = 0; o < 0x4000u; ++o) if (a1[o] != r[pz + o]) { char b2[40]; std::snprintf(b2, sizeof b2, " %x:%02x->%02x", o, a1[o], r[pz + o]); z += b2; if (z.size() > 1500) break; }
+                std::fprintf(stderr, "%s\n", z.c_str()); z = "[profdiff] records:";
+                for (uint32_t o = 0; o < 2u * 0xD60u; ++o) if (a2[o] != r[fd + o] && (o % 0xD60u) < 0x100u) { char b2[40]; std::snprintf(b2, sizeof b2, " p%u+%x:%02x->%02x", o / 0xD60u + 1u, o % 0xD60u, a2[o], r[fd + o]); z += b2; if (z.size() > 1500) break; }
+                std::fprintf(stderr, "%s\n", z.c_str());
+            }
+        }
+    }
+    if (!an || t % 120u != 0u) return;
+    uint32_t feld = 0, anz = 0; std::memcpy(&feld, r + 0x0059DC0Cu, 4); std::memcpy(&anz, r + ts2G(0x2ABCu), 4); feld &= PS2_RAM_MASK;
+    if (feld < 0x100000u || feld + 2u * 0xD60u >= PS2_RAM_SIZE) return;
+    auto f = [&](uint32_t a) { float v; std::memcpy(&v, r + a, 4); return v; };
+    std::fprintf(stderr, "[koppos] t=%llu n=%u p1 %.2f %.2f %.2f yaw %.1f pitch %.1f | p2 %.2f %.2f %.2f yaw %.1f pitch %.1f | own %d\n", (unsigned long long)t, anz,
+                 f(feld + 0x1A0), f(feld + 0x1A4), f(feld + 0x1A8), f(feld + 0x148), f(feld + 0x14C), f(feld + 0xD60 + 0x1A0), f(feld + 0xD60 + 0x1A4), f(feld + 0xD60 + 0x1A8), f(feld + 0xD60 + 0x148), f(feld + 0xD60 + 0x14C), g_ts2EigenerK.load());
+    if (t % 1200u == 0u)
+    {   // 8 Dec (3 PC co-op: players 2/3 do not react, j3623): the game's player -> pad table 0x4A28C0 (pad structs 0x4A04C0 + i * 0x180,
+        // read by 0x207548/0x207218) and gp-0x2140 (other struct set when set)
+        uint32_t m[4]; std::memcpy(m, r + 0x004A28C0u, 16); uint32_t g = 0; std::memcpy(&g, r + ts2G(0x2140u), 4);
+        std::fprintf(stderr, "[padmap] t=%llu players %u map %d %d %d %d gp-0x2140 %u\n", (unsigned long long)t, anz, int(m[0]), int(m[1]), int(m[2]), int(m[3]), g);
+    }
+    if (anz >= 3u && feld + 4u * 0xD60u < PS2_RAM_SIZE)   // 8 Dec: players 3 and 4 too (3/4 PC tests)
+        std::fprintf(stderr, "[koppos34] t=%llu p3 %.2f %.2f %.2f yaw %.1f | p4 %.2f %.2f %.2f yaw %.1f\n", (unsigned long long)t,
+                     f(feld + 2u * 0xD60u + 0x1A0), f(feld + 2u * 0xD60u + 0x1A4), f(feld + 2u * 0xD60u + 0x1A8), f(feld + 2u * 0xD60u + 0x148),
+                     f(feld + 3u * 0xD60u + 0x1A0), f(feld + 3u * 0xD60u + 0x1A4), f(feld + 3u * 0xD60u + 0x1A8), f(feld + 3u * 0xD60u + 0x148));
+}
 // Everything the port does once per VBlank (inputs, mouse layer, harness, Online+), see the polling thread / g_ps2xVblankHookEe
 static bool s_eeTakt = false; static PS2Runtime *s_eeRt = nullptr;
 static void ts2VblankBuendel(PS2Runtime *rt, uint64_t t)
 {
-    g_ps2xInputTick.store(t, std::memory_order_relaxed); ts2PosLog(rt->memory().getRDRAM(), t); { uint32_t kat = 0; std::memcpy(&kat, rt->memory().getRDRAM() + ts2A(0x004A9030u) + 0x4Cu, 4); g_ps2xSpielArt.store(kat <= 16u ? static_cast<int>(kat) : -1, std::memory_order_relaxed); } g_ps2xBildOben.store(kTs2PalBuild ? -32 : 0, std::memory_order_relaxed); ts2SimLog(rt->memory().getRDRAM(), t); ts2Anchor(rt->memory().getRDRAM(), t); ts2Teleport(rt->memory().getRDRAM(), t); ts2Poke(rt->memory().getRDRAM(), t); ts2Schreib32(rt->memory().getRDRAM()); ts2PauseTick(rt->memory().getRDRAM(), t); /* number keys removed 18 Nov (user: does not work) */ (void)&ts2WaffenTasten; ts2SchnittTick(rt->memory().getRDRAM(), t); ts2WidescreenTick(rt->memory().getRDRAM()); ts2AnkerTick(rt->memory().getRDRAM(), t); ts2InputTick(t); const bool np = ts2netplay::aktiv(); /* netplay: only synced pad input may change the game, local-only RAM writers stay off */ if (!np) { if (!ts2MausAmPad() || t > g_ts2PadLeseTick.load(std::memory_order_relaxed) + (ts2lobby::imMatch() ? ts2MausLuecke() : uint64_t(10))) {   /* offline the old 10 (#32: indoor frames of 3 VBlanks must not get VBlank-thread turns) */ std::unique_lock<std::mutex> ml(g_ts2MausMx, std::try_to_lock); if (ml.owns_lock()) maus::tick(rt->memory().getRDRAM(), t); } maus::flug(rt->memory().getRDRAM(), t); ts2PadZoomTick(rt->memory().getRDRAM(), t); } harnessOnVBlank(rt); { static const bool vt = std::getenv("SOTC_TRACE_VIF") != nullptr; if (vt && t % 100u == 0u) { std::fprintf(stderr, "[VIF-Statistik] tick=%llu\n", (unsigned long long)t); sotc_vif_trace::dump(); } } sotcRamDumpCheck(rt->memory().getRDRAM(), t); ts2Probe(rt->memory().getRDRAM(), t); { uint16_t pt = 0; uint8_t ax[4]; bool f = false; if (g_skriptPadDa) f = (g_skriptPad & 0x0A00u) != 0; else f = ::ps2xGsBridgePad(pt, ax) && (pt & 0x0A00u) != 0; if (!np) ts2impact::tick(rt->memory().getRDRAM(), t, f); } ts2botmatch::tick(rt->memory().getRDRAM(), t); ts2feed::tick(rt->memory().getRDRAM(), t); ts2cheat::tick(rt->memory().getRDRAM(), t);
+    g_ps2xInputTick.store(t, std::memory_order_relaxed); TS2_TZ(0, ts2PosLog(rt->memory().getRDRAM(), t)); { uint32_t kat = 0; std::memcpy(&kat, rt->memory().getRDRAM() + ts2A(0x004A9030u) + 0x4Cu, 4); g_ps2xSpielArt.store(kat <= 16u ? static_cast<int>(kat) : -1, std::memory_order_relaxed); } g_ps2xBildOben.store(kTs2PalBuild ? -32 : 0, std::memory_order_relaxed); TS2_TZ(1, ts2SimLog(rt->memory().getRDRAM(), t)); TS2_TZ(2, ts2Anchor(rt->memory().getRDRAM(), t)); TS2_TZ(3, ts2Teleport(rt->memory().getRDRAM(), t)); TS2_TZ(4, ts2Poke(rt->memory().getRDRAM(), t)); TS2_TZ(5, ts2Schreib32(rt->memory().getRDRAM())); TS2_TZ(6, ts2PauseTick(rt->memory().getRDRAM(), t)); TS2_TZ(7, ts2ProfilTick(rt->memory().getRDRAM(), t)); /* number keys removed 18 Nov (user: does not work) */ (void)&ts2WaffenTasten; TS2_TZ(8, ts2SchnittTick(rt->memory().getRDRAM(), t)); { static const bool wsAlt = [] { const char *e = std::getenv("TS2_KOOP_WSLOCK"); return e && *e == '0'; }(); if (!ts2netplay::aktiv() || wsAlt) TS2_TZ(9, ts2WidescreenTick(rt->memory().getRDRAM())); }   /* co-op: runs at the lockstep point instead (ts2netplay::tick, 9 Dec desync) */ TS2_TZ(10, ts2AnkerTick(rt->memory().getRDRAM(), t)); TS2_TZ(11, ts2InputTick(t)); const bool np = ts2netplay::aktiv(); /* netplay: only synced pad input may change the game, local-only RAM writers stay off */ if (!np) { if (!ts2MausAmPad() || t > g_ts2PadLeseTick.load(std::memory_order_relaxed) + (ts2lobby::imMatch() ? ts2MausLuecke() : uint64_t(10))) {   /* offline the old 10 (#32: indoor frames of 3 VBlanks must not get VBlank-thread turns) */ std::unique_lock<std::mutex> ml(g_ts2MausMx, std::try_to_lock); if (ml.owns_lock()) TS2_TZ(12, maus::tick(rt->memory().getRDRAM(), t)); } TS2_TZ(13, maus::flug(rt->memory().getRDRAM(), t)); TS2_TZ(14, ts2PadZoomTick(rt->memory().getRDRAM(), t)); } TS2_TZ(15, harnessOnVBlank(rt)); { static const bool vt = std::getenv("SOTC_TRACE_VIF") != nullptr; if (vt && t % 100u == 0u) { std::fprintf(stderr, "[VIF-Statistik] tick=%llu\n", (unsigned long long)t); sotc_vif_trace::dump(); } } TS2_TZ(16, sotcRamDumpCheck(rt->memory().getRDRAM(), t)); TS2_TZ(17, ts2Probe(rt->memory().getRDRAM(), t)); { uint16_t pt = 0; uint8_t ax[4]; bool f = false; if (g_skriptPadDa) f = (g_skriptPad & 0x0A00u) != 0; else f = ::ps2xGsBridgePad(pt, ax) && (pt & 0x0A00u) != 0; if (!np) TS2_TZ(18, ts2impact::tick(rt->memory().getRDRAM(), t, f)); } TS2_TZ(19, ts2botmatch::tick(rt->memory().getRDRAM(), t)); TS2_TZ(20, ts2feed::tick(rt->memory().getRDRAM(), t)); TS2_TZ(21, ts2cheat::tick(rt->memory().getRDRAM(), t)); TS2_TZ(22, ts2rlach::tick(t)); TS2_TZ(23, ts2erfolge::tick()); TS2_TZ(24, ts2KoopPosLog(rt->memory().getRDRAM(), t)); ts2tickzeit::bericht(); if (ts2lobby::imMatch() || g_ts2EigenerK.load(std::memory_order_relaxed) != 0) (void)maus::spielerBasis(rt->memory().getRDRAM());   /* own player also without the mouse layer (pad players) */
 }
 
 namespace
@@ -6062,6 +7156,35 @@ namespace
                 if (a) { PS2Runtime::RecompiledFunction f = runtime.lookupFunction(a);
                     if (f) { s_orig[n] = f; s_adr[n] = a; runtime.registerFunction(a, kW[n]); std::fprintf(stderr, "[fov60] wrapped %08x\n", a); ++n; }
                     else std::fprintf(stderr, "[fov60] %08x not found\n", a); }
+                q = (end && *end == ',') ? end + 1 : nullptr;
+            }
+        }
+    }
+
+    // Research: TS2_RUF_LOG="addr,..." wraps game functions and logs each call with its return address (who called)
+    // and the VBlank tick, at most 40 lines per function. Calls through a direct jump (j) bypass the table.
+    namespace ruflog {
+        constexpr int kMax = 8;
+        static PS2Runtime::RecompiledFunction s_orig[kMax] = {};
+        static uint32_t s_adr[kMax] = {};
+        static int s_n[kMax] = {};
+        inline void um(int i, uint8_t *r, R5900Context *c, PS2Runtime *rt)
+        {
+            if (s_n[i] < 40) { ++s_n[i]; std::fprintf(stderr, "[ruf] %08x from %08x tick %llu\n", s_adr[i], GPR_U32(c, 31),
+                                                     (unsigned long long)g_ps2xInputTick.load(std::memory_order_relaxed)); }
+            s_orig[i](r, c, rt);
+        }
+        template <int I> void w(uint8_t *r, R5900Context *c, PS2Runtime *rt) { um(I, r, c, rt); }
+        template <int... I> constexpr std::array<PS2Runtime::RecompiledFunction, sizeof...(I)> tab(std::integer_sequence<int, I...>) { return {&w<I>...}; }
+        inline void einbauen(PS2Runtime &runtime, const char *liste)
+        {
+            static constexpr auto kW = tab(std::make_integer_sequence<int, kMax>{});
+            int n = 0;
+            for (const char *q = liste; q && *q && n < kMax;)
+            {
+                char *end = nullptr; const uint32_t a = static_cast<uint32_t>(std::strtoul(q, &end, 16));
+                if (a) { PS2Runtime::RecompiledFunction f = runtime.lookupFunction(a);
+                    if (f) { s_orig[n] = f; s_adr[n] = a; runtime.registerFunction(a, kW[n]); ++n; } }
                 q = (end && *end == ',') ? end + 1 : nullptr;
             }
         }
@@ -6122,6 +7245,7 @@ namespace
 #endif
         configureIso();
         if (const char *e = std::getenv("TS2_FOV60_IN"); e && *e) fov60::einbauen(runtime, e);
+        if (const char *e = std::getenv("TS2_RUF_LOG"); e && *e) ruflog::einbauen(runtime, e);
         if (const char *e = std::getenv("TS2_MAT60_IN"); e && *e) mat60::einbauen(runtime, e);
         // Block 3 (18 Nov, user test with screenshots): with the field of view slider above 60 the held weapon shrank and
         // slid towards the middle of the screen. The game draws the weapon in 0x280430 with the camera's perspective
@@ -6149,6 +7273,167 @@ namespace
                         std::fprintf(stderr, "[ram64] game heap %08x+%08x -> %08x+%08x\n", start, alt, neuStart, neuEnde - neuStart); }
                     s_heapInit(r, c, rt);
                 });
+        }
+        // 9 Dec (performance, GS readback 4.7 % of CPU in deathmatch): the game copies the whole depth buffer back to RAM every
+        // frame (zbtestCopyZB 0x30AD30 -> sjeStoreImage) only for the lamp flare test (zbtestDrawFlareFx 0x30ABF8 queues a
+        // flare / glow). Counted per diagnosis window ("[ort] ... zbusers"). While no lamp flare or glow test was queued for
+        // 120 VBlanks only every 8th copy really reads the GPU (TS2_ZB_SPAREN=0 = always); the EE side stays identical.
+        {
+            static PS2Runtime::RecompiledFunction s_zbCopy = runtime.lookupFunction(0x0030AD30u);
+            if (s_zbCopy && !kTs2PalBuild)
+            {
+                // users of the copy (any of them in this frame = the copy is needed): 0 zbtestDrawFlareFx 0x30ABF8,
+                // 1 zbtestStartAddGlow 0x30A978, 2 flareGfx (lamp halo) 0x30A0D0, 3 lamp glow list 0x30A570
+                static const uint32_t kNutzer[4] = {0x0030ABF8u, 0x0030A978u, 0x0030A0D0u, 0x0030A570u};
+                static PS2Runtime::RecompiledFunction s_orig[4] = {};
+                static const PS2Runtime::RecompiledFunction kW[4] = {
+                    [](uint8_t *r, R5900Context *c, PS2Runtime *rt) { ++g_ts2DiagZbNutzer[0]; g_ts2LetzteFlare.store(rt->memory().gs().vsyncTick.load(), std::memory_order_relaxed); s_orig[0](r, c, rt); },
+                    [](uint8_t *r, R5900Context *c, PS2Runtime *rt) { ++g_ts2DiagZbNutzer[1]; g_ts2LetzteFlare.store(rt->memory().gs().vsyncTick.load(), std::memory_order_relaxed); s_orig[1](r, c, rt); },
+                    [](uint8_t *r, R5900Context *c, PS2Runtime *rt) { ++g_ts2DiagZbNutzer[2]; g_ts2LetzteFlare.store(rt->memory().gs().vsyncTick.load(), std::memory_order_relaxed); s_orig[2](r, c, rt); },
+                    [](uint8_t *r, R5900Context *c, PS2Runtime *rt) { ++g_ts2DiagZbNutzer[3]; (void)rt; s_orig[3](r, c, rt); }};   // runs every frame (j3748), not a sign of use
+                for (int i = 0; i < 4; ++i)
+                    if ((s_orig[i] = runtime.lookupFunction(kNutzer[i]))) runtime.registerFunction(kNutzer[i], kW[i]);
+                // check (diagnosis): when the game reads the depth copy (0x30AD98), every sample must lie in the band read
+                static PS2Runtime::RecompiledFunction s_zbLesen = runtime.lookupFunction(0x0030AD98u);
+                if (s_zbLesen)
+                    runtime.registerFunction(0x0030AD98u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
+                        const uint32_t band = g_ts2ZbBand.load(std::memory_order_relaxed);
+                        if (band)
+                        {
+                            const uint32_t lo = band & 0xFFFFu, hi = band >> 16;
+                            auto rd = [&](uint32_t a) { uint32_t v; std::memcpy(&v, r + (a & 0x1FFFFFFu), 4); return v; };
+                            auto pruef = [&](uint32_t off) { const uint32_t y = off / 2048u; g_ts2ZbTests.fetch_add(1, std::memory_order_relaxed);
+                                if (y < 448u && (y < lo || y >= hi)) g_ts2ZbMiss.fetch_add(1, std::memory_order_relaxed); };
+                            for (uint32_t v = 0; v < 4u; ++v)
+                            {
+                                const uint32_t n = rd(0x01F66D90u + v * 4u), tab = rd(0x004D3AD8u + v * 4u);
+                                if (n == 0u || n > 0x44u || tab == 0u) continue;
+                                for (uint32_t k = 0; k < n * 9u; ++k) { const uint32_t a = tab + k * 0x1Cu; if (static_cast<int32_t>(rd(a)) >= 0) pruef(rd(a + 0xCu)); }
+                            }
+                            for (uint32_t k = 0; k < 81u; ++k) { const uint32_t a = 0x004CCE40u + k * 0x80u; if (rd(a + 0x1Cu)) pruef(rd(a + 0x2Cu)); }
+                            static uint32_t n = 0;
+                            if ((++n % 600u) == 0u)
+                                std::fprintf(stderr, "[zbband] rows %u..%u, samples checked %llu, outside the band %llu\n", lo, hi,
+                                             (unsigned long long)g_ts2ZbTests.load(), (unsigned long long)g_ts2ZbMiss.load());
+                        }
+                        s_zbLesen(r, c, rt);
+                    });
+                runtime.registerFunction(0x0030AD30u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
+                    // the EE path stays identical (same DMA, same cycles: skipping the call itself changed the course of a
+                    // deathmatch, j3745); only the GPU read behind it becomes rare while the copy is unread
+                    static const bool sparen = [] { const char *e = std::getenv("TS2_ZB_SPAREN"); return !(e && *e == '0'); }();   // default on since j3752 (Siberia: 0 pixels different in 7 shots)
+                    const uint64_t jetzt = rt->memory().gs().vsyncTick.load(), letzte = g_ts2LetzteFlare.load(std::memory_order_relaxed);
+                    const bool selten = sparen && jetzt > letzte + 120u;
+                    g_ps2xDownloadSelten.store(selten, std::memory_order_relaxed);
+                    ++(selten ? g_ts2DiagZbGespart : g_ts2DiagZbKopien);
+                    // 10 Dec (native lamp test, renderer step 1): the depth copy is only read at the sample offsets of the glow
+                    // records (4 views x count x 9, stride 0x1C, +0xC offset, valid when +0 >= 0) and of the 81 flare
+                    // entries (0x4CCE40, stride 0x80, +0x1C active, +0x2C offset), see zbtest 0x30ADB8. Announce that row
+                    // band to the download (ps2_memory.cpp): it reads only those rows from the GPU. TS2_ZB_ZEILEN=0 = full.
+                    {
+                        static const bool zeilenAn = [] { const char *e = std::getenv("TS2_ZB_ZEILEN"); return !(e && *e == '0'); }();
+                        uint32_t lo = 448u, hi = 0u;
+                        if (zeilenAn)
+                        {
+                            auto rd = [&](uint32_t a) { uint32_t v; std::memcpy(&v, r + (a & 0x1FFFFFFu), 4); return v; };
+                            auto nimm = [&](uint32_t off) { const uint32_t y = off / 2048u; if (y < 448u) { lo = std::min(lo, y); hi = std::max(hi, y); } };
+                            for (uint32_t v = 0; v < 4u; ++v)
+                            {
+                                const uint32_t n = rd(0x01F66D90u + v * 4u), tab = rd(0x004D3AD8u + v * 4u);
+                                if (n == 0u || n > 0x44u || tab == 0u) continue;
+                                for (uint32_t k = 0; k < n * 9u; ++k)
+                                {
+                                    const uint32_t a = tab + k * 0x1Cu;
+                                    if (static_cast<int32_t>(rd(a)) >= 0) nimm(rd(a + 0xCu));
+                                }
+                            }
+                            for (uint32_t k = 0; k < 81u; ++k)
+                            {
+                                const uint32_t a = 0x004CCE40u + k * 0x80u;
+                                if (rd(a + 0x1Cu)) nimm(rd(a + 0x2Cu));
+                            }
+                        }
+                        {
+                            static int zr = [] { const char *e = std::getenv("TS2_ZBROWS"); return e ? std::atoi(e) : 0; }();
+                            if (zr > 0 && lo <= hi)
+                            {
+                                --zr;
+                                auto rd2 = [&](uint32_t a) { uint32_t v; std::memcpy(&v, r + (a & 0x1FFFFFFu), 4); return v; };
+                                std::fprintf(stderr, "[zbrows] band %u..%u", lo, hi);
+                                for (uint32_t v = 0; v < 4u; ++v)
+                                {
+                                    const uint32_t n = rd2(0x01F66D90u + v * 4u), tab = rd2(0x004D3AD8u + v * 4u);
+                                    if (n == 0u || n > 0x44u || tab == 0u) continue;
+                                    uint32_t a0 = 448, a1 = 0;
+                                    for (uint32_t k = 0; k < n * 9u; ++k) { const uint32_t a = tab + k * 0x1Cu; if (static_cast<int32_t>(rd2(a)) >= 0) { const uint32_t y = rd2(a + 0xCu) / 2048u; a0 = std::min(a0, y); a1 = std::max(a1, y); } }
+                                    std::fprintf(stderr, " | view %u: %u glows rows %u..%u", v, n, a0, a1);
+                                }
+                                uint32_t f0 = 448, f1 = 0, fn = 0;
+                                for (uint32_t k = 0; k < 81u; ++k) { const uint32_t a = 0x004CCE40u + k * 0x80u; if (rd2(a + 0x1Cu)) { ++fn; const uint32_t y = rd2(a + 0x2Cu) / 2048u; f0 = std::min(f0, y); f1 = std::max(f1, y); } }
+                                std::fprintf(stderr, " | flares %u rows %u..%u\n", fn, f0, f1);
+                            }
+                        }
+                        g_ps2xDlZeilen.store(zeilenAn && lo <= hi ? (0x80000000u | lo | ((hi - lo + 1u) << 16)) : 0u, std::memory_order_relaxed);
+                        g_ts2ZbBand.store(zeilenAn && lo <= hi ? (lo | ((hi + 1u) << 16)) : 0u, std::memory_order_relaxed);
+                    }
+                    // TS2_ZBDUMP=<n> (research, native lamp test): the glow sample records (9 x 0x1C per glow) of this view
+                    static int zbDump = [] { const char *e = std::getenv("TS2_ZBDUMP"); return e ? std::atoi(e) : 0; }();
+                    if (zbDump > 0)
+                    {
+                        const uint32_t gp = GPR_U32(c, 28);
+                        auto rd = [&](uint32_t a) { uint32_t v; std::memcpy(&v, r + (a & 0x1FFFFFFu), 4); return v; };
+                        const uint32_t view = rd(gp - 0x154C), n = rd(0x01F66D90u + view * 4u), tab = rd(0x004D3AD8u + view * 4u);
+                        if (n > 0 && n < 0x44)
+                        {
+                            --zbDump;
+                            std::fprintf(stderr, "[zbdump] t=%llu view %u glows %u tab %08x curbuf %u v24f0 %08x\n", (unsigned long long)jetzt, view, n, tab, rd(gp - 0x24DC), rd(gp - 0x24F0));
+                            for (uint32_t g = 0; g < n && g < 4; ++g)
+                                for (uint32_t k = 0; k < 9; ++k)
+                                {
+                                    const uint32_t a = tab + g * 0xFC + k * 0x1C;
+                                    std::fprintf(stderr, "[zbdump]  g%u s%u %08x %08x %08x %08x %08x %08x %08x\n", g, k, rd(a), rd(a + 4), rd(a + 8), rd(a + 12), rd(a + 16), rd(a + 20), rd(a + 24));
+                                }
+                        }
+                    }
+                    s_zbCopy(r, c, rt);
+                });
+            }
+        }
+        // 9 Dec, co-op desync (BIG T, Siberia; j3768 rand caller log): the weather update 0x310100 (snow/rain particles, fx/weather.c)
+        // spawns its particles around the camera with the game's LCG 0x33E870 (state gp-0x230C). Every PC has its own camera (its own
+        // player), so the slow PC drew more or fewer flakes per tick (t8804: 8 extra LCG draws from 0x30FF80 on one PC only), the LCG
+        // parted and everything else that draws from it (gameplay) followed: desync after a few hundred ticks. In online play the
+        // weather now runs on its own LCG state, the game's state is put back after it, so the weather looks the same as before and
+        // can no longer move the game's random numbers. TS2_KOOP_WETTERRNG=0 = old behaviour.
+        {
+            static PS2Runtime::RecompiledFunction s_wetter = runtime.lookupFunction(kTs2PalBuild ? 0x003107B0u : 0x00310100u);
+            static const bool an = [] { const char *e = std::getenv("TS2_KOOP_WETTERRNG"); return !(e && *e == '0'); }();
+            if (s_wetter && an)
+                runtime.registerFunction(kTs2PalBuild ? 0x003107B0u : 0x00310100u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
+                    if (!ts2netplay::aktiv()) { s_wetter(r, c, rt); return; }
+                    const uint32_t adr = kTs2PalBuild ? 0x0059ED84u : 0x0059DEE4u;
+                    static uint32_t eigen = 0x2545F491u; uint32_t spiel = 0;
+                    std::memcpy(&spiel, r + adr, 4); std::memcpy(r + adr, &eigen, 4);
+                    s_wetter(r, c, rt);
+                    std::memcpy(&eigen, r + adr, 4); std::memcpy(r + adr, &spiel, 4);
+                });
+        }
+        // 9 Dec (co-op desync research): TS2_RNGLOG="from:to" logs every call of the game's random functions with the caller and
+        // the frame tick, to find the call one PC makes and the other does not (j3766: the rand state parted first, t8448).
+        if (const char *rl = std::getenv("TS2_RNGLOG"); rl && *rl && !kTs2PalBuild)
+        {
+            static uint64_t von = 0, bis = 0; std::sscanf(rl, "%llu:%llu", reinterpret_cast<unsigned long long *>(&von), reinterpret_cast<unsigned long long *>(&bis));
+            // four entry points: L = LCG next 0x33E870 (state gp-0x230C), F = float rand 0x33E8C0 (calls L), A = rand 0x33E830 (64-bit rng
+            // gp-0x2318), S = save/restore of the LCG state 0x33E920 (a0!=0 saves, a0==0 restores)
+            static PS2Runtime::RecompiledFunction s_o[4] = {runtime.lookupFunction(0x0033E870u), runtime.lookupFunction(0x0033E8C0u), runtime.lookupFunction(0x0033E830u), runtime.lookupFunction(0x0033E920u)};
+            static const uint32_t s_a[4] = {0x0033E870u, 0x0033E8C0u, 0x0033E830u, 0x0033E920u};
+            static const char s_n[4] = {'L', 'F', 'A', 'S'};
+#define TS2_RNGHOOK(I) if (s_o[I]) runtime.registerFunction(s_a[I], [](uint8_t *r, R5900Context *c, PS2Runtime *rt) { \
+                const uint64_t t = g_ps2xInputTick.load(std::memory_order_relaxed); \
+                if (t >= von && t <= bis) std::fprintf(stderr, "[rng] t=%llu %c ra=%06x a0=%x\n", (unsigned long long)t, s_n[I], GPR_U32(c, 31) & 0xFFFFFFu, GPR_U32(c, 4) & 0xFu); \
+                s_o[I](r, c, rt); });
+            TS2_RNGHOOK(0) TS2_RNGHOOK(1) TS2_RNGHOOK(2) TS2_RNGHOOK(3)
+#undef TS2_RNGHOOK
         }
         // MapMaker tile memory x2 (user request 18 Nov: "3-4 times as much"; tests: 6995 units = 2x builds and plays, 9767 units
         // ran the game's level arena out of memory while building the preview: 0x202F80 calls exit when a request does not fit). Measured (test mm7): 0x4009E8 sums the memory
@@ -6202,7 +7487,7 @@ namespace
                     // and with the weapon scale it came out huge and torn (user test 18 Nov evening, field of view 110).
                     bool lebt = true;
                     {
-                        uint32_t pb = 0, hs = 0; float hp = 1.f; std::memcpy(&pb, r + 0x0059DC0Cu, 4); pb &= PS2_RAM_MASK;
+                        uint32_t pb = 0, hs = 0; float hp = 1.f; pb = ts2EigenerSpieler(r); pb &= PS2_RAM_MASK;
                         if (pb >= 0x100000u && pb < (PS2_RAM_SIZE - 0x2000u)) { std::memcpy(&hs, r + pb + 0x1BC, 4); hs &= PS2_RAM_MASK; if (hs >= 0x100000u && hs < (PS2_RAM_SIZE - 0x1000u)) std::memcpy(&hp, r + hs + 0x19C, 4); }
                         lebt = hp > 0.f;
                     }
@@ -6221,7 +7506,30 @@ namespace
                                 // the view pitch, so x and y are spread over the first two columns. Both columns are scaled whole
                                 // (elements 0,4,8,12 and 1,5,9,13); before only 0 and 5. TS2_FOV_WAFFE_SPALTE=0 = old way.
                                 static const bool spalte = [] { const char *e = std::getenv("TS2_FOV_WAFFE_SPALTE"); return !(e && *e == '0'); }();
-                                if (spalte)
+                                // 19 Dec 2026 (FOV 120 test: the rifle came out tiny or stretched in some frames, j4983/j4986): the matrices
+                                // are double-buffered (camera +0x204 switches between two each frame) and the VU1 thread (MTVU) reads them
+                                // after this call has returned, so restoring right after the call raced with it (unscaled = tiny, half
+                                // restored = stretched). TS2_FOV_WAFFE_KEEP (default on): the scaled matrix stays until the game writes
+                                // that buffer again; a buffer that still holds our own result is not scaled a second time.
+                                static const bool keepIt = [] { const char *e = std::getenv("TS2_FOV_WAFFE_KEEP"); return !(e && *e == '0'); }();
+                                static uint32_t s_kAdr[4] = {}; static float s_kVal[4][16] = {}; static float s_kK[4] = {};
+                                if (spalte && keepIt)
+                                {
+                                    float mm[16]; std::memcpy(mm, r + m, 64);
+                                    int slot = -1; for (int q = 0; q < 4; ++q) if (s_kAdr[q] == m) slot = q;
+                                    const bool unser = slot >= 0 && std::memcmp(mm, s_kVal[slot], 64) == 0;
+                                    if (unser && std::fabs(s_kK[slot] - k) < 1e-4f) { /* still our scaled matrix */ }
+                                    else
+                                    {
+                                        if (unser && s_kK[slot] > 0.f) { const float u = 1.f / s_kK[slot]; for (int i = 0; i < 4; ++i) { mm[i * 4] *= u; mm[i * 4 + 1] *= u; } }   // FOV changed: from the game's values again
+                                        for (int i = 0; i < 4; ++i) { mm[i * 4] *= k; mm[i * 4 + 1] *= k; }
+                                        std::memcpy(r + m, mm, 64);
+                                        if (slot < 0) { static int nx = 0; slot = nx; nx = (nx + 1) & 3; s_kAdr[slot] = m; }
+                                        std::memcpy(s_kVal[slot], mm, 64); s_kK[slot] = k;
+                                    }
+                                    gesetzt = false;   // nothing to restore
+                                }
+                                else if (spalte)
                                 {
                                     std::memcpy(s_waffeAlt, r + m, 64);
                                     float mm[16]; std::memcpy(mm, r + m, 64);
@@ -6236,7 +7544,8 @@ namespace
                     {   // TS2_FOVWAFFE_LOG=1: one line per call (weapon draw at FOV > 60, rifle shown unscaled near walls, 3 Dec)
                         static const bool wl = std::getenv("TS2_FOVWAFFE_LOG") != nullptr;
                         if (wl) { float fv = 0.f; if (cam) std::memcpy(&fv, r + cam + 0x324, 4); std::fprintf(stderr, "[fovwaffe] t=%llu lebt %d wunsch %d cam %06x fov %.1f m %06x gesetzt %d ra %08x\n",
-                            (unsigned long long)g_ps2xInputTick.load(std::memory_order_relaxed), lebt ? 1 : 0, g_ts2FovWunsch.load(std::memory_order_relaxed), cam, fv, m, gesetzt ? 1 : 0, GPR_U32(c, 31)); }
+                            (unsigned long long)g_ps2xInputTick.load(std::memory_order_relaxed), lebt ? 1 : 0, g_ts2FovWunsch.load(std::memory_order_relaxed), cam, fv, m, gesetzt ? 1 : 0, GPR_U32(c, 31));
+                              std::fprintf(stderr, "[fovwaffe]   a0 %08x a1 %08x a2 %08x a3 %08x\n", GPR_U32(c, 4), GPR_U32(c, 5), GPR_U32(c, 6), GPR_U32(c, 7)); }
                     }
                     s_waffe(r, c, rt);
                     if (gesetzt) { if (s_waffeGanz) std::memcpy(r + m, s_waffeAlt, 64); else { std::memcpy(r + m, &alt0, 4); std::memcpy(r + m + 0x14, &alt5, 4); } }
@@ -6275,7 +7584,8 @@ namespace
                 uint32_t cam = 0; std::memcpy(&cam, r + ts2G(0x2674u), 4); cam &= PS2_RAM_MASK; float fv = 60.f;
                 if (cam >= 0x100000u && cam < PS2_RAM_SIZE - 0x400u) std::memcpy(&fv, r + cam + 0x324u, 4);
                 if (!an || s_tiefe > 0 || vp < 0x100000u || vp > PS2_RAM_SIZE - 0x40u || !std::isfinite(fv) || fv <= 60.5f || fv >= 140.f) { orig(r, c, rt); return; }
-                const float kf = std::tan(30.f * 3.14159265f / 180.f) / std::tan(fv * 0.5f * 3.14159265f / 180.f);
+                static const float kEnv = [] { const char *e = std::getenv("TS2_FOV_PORTAL_K"); return e && *e ? static_cast<float>(std::atof(e)) : 0.f; }();   // 19 Dec: research, tiny k = every portal passes (reference picture)
+                const float kf = kEnv > 0.f ? kEnv : std::tan(30.f * 3.14159265f / 180.f) / std::tan(fv * 0.5f * 3.14159265f / 180.f);
                 int32_t hw = 0, hh = 0; std::memcpy(&hw, r + vp + 0x10, 4); std::memcpy(&hh, r + vp + 0x24, 4);
                 const int32_t nw = std::max<int32_t>(1, static_cast<int32_t>(std::lround(hw * kf))), nh = std::max<int32_t>(1, static_cast<int32_t>(std::lround(hh * kf)));
                 std::memcpy(r + vp + 0x10, &nw, 4); std::memcpy(r + vp + 0x24, &nh, 4);
@@ -6483,6 +7793,10 @@ namespace
                     static const std::vector<uint32_t> ras43 = [] { std::vector<uint32_t> v; for (const char *q = std::getenv("TS2_PROJ43_RA"); q && *q;) { char *end = nullptr;
                         const uint32_t a = static_cast<uint32_t>(std::strtoul(q, &end, 16)); if (a) v.push_back(a); q = (end && *end == ',') ? end + 1 : nullptr; } return v; }();
                     for (uint32_t a : ras43) if (a == ra && c->f[12] > 1.4f) c->f[12] = 4.f / 3.f;
+                    // TS2_WEIT=factor (research, far view): the far plane of the world cameras times this factor
+                    // (the held weapon's own call stays as it is)
+                    static const float weit = [] { const char *e = std::getenv("TS2_WEIT"); return e && *e ? static_cast<float>(std::atof(e)) : 1.f; }();
+                    if (weit != 1.f && ra != 0x002B5D68u && weit > 0.f) c->f[15] *= weit;
                     s_proj(r, c, rt);
                 });
         }
@@ -6554,10 +7868,19 @@ namespace
             if (s_blick && an)
                 runtime.registerFunction(0x003CD7D0u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
                     s_blick(r, c, rt);
+                    if (ts2netplay::aktiv())
+                    {   // online co-op: the pitch every player's comfort layer set this tick is held for that player on every PC
+                        uint32_t feld = 0; std::memcpy(&feld, r + 0x0059DC0Cu, 4); feld &= PS2_RAM_MASK; float g = 0.f; std::memcpy(&g, r + 0x0059DC1Cu, 4);
+                        const unsigned m = ts2netplay::g_blickMaske.load(std::memory_order_relaxed);
+                        if (feld >= 0x100000u && g > 1.f && g <= 90.f) for (uint32_t k = 0; k < 4u; ++k) if (((m >> k) & 1u) && feld + k * 0xD60u + 0x200u < PS2_RAM_SIZE)
+                        { float n = 0.f; std::memcpy(&n, r + feld + k * 0xD60u + 0x14Cu, 4); const float soll = std::clamp(ts2netplay::g_blickNick[k].load(std::memory_order_relaxed), -g, g), d = n - soll;
+                          if (std::isfinite(n) && std::fabs(d) > 0.0005f && std::fabs(d) < 20.f) std::memcpy(r + feld + k * 0xD60u + 0x14Cu, &soll, 4); }
+                        return;
+                    }
                     if (!g_ts2NickHalten || g_ts2Geschuetz.load(std::memory_order_relaxed)) return;
                     const uint64_t jetzt = g_ps2xInputTick.load(std::memory_order_relaxed);
                     if (jetzt < g_ts2NickTick || jetzt - g_ts2NickTick > 4u) return;   // mouse layer not active this frame
-                    uint32_t pb = 0; std::memcpy(&pb, r + 0x0059DC0Cu, 4); pb &= PS2_RAM_MASK;
+                    uint32_t pb = 0; pb = ts2EigenerSpieler(r); pb &= PS2_RAM_MASK;
                     if (pb < 0x100000u || pb >= (PS2_RAM_SIZE - 0x1000u)) return;
                     float n = 0.f, g = 0.f; std::memcpy(&n, r + pb + 0x14Cu, 4); std::memcpy(&g, r + 0x0059DC1Cu, 4);
                     if (!std::isfinite(n) || !(g > 1.f && g <= 90.f)) return;
@@ -6579,9 +7902,17 @@ namespace
             if (s_autoAim && !autoAimEnv)
                 runtime.registerFunction(0x002BBBC8u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
                     // launcher option "Auto-aim" (bridge option 34, default off): the game's own auto-aim also with the mouse
+                    if (ts2netplay::aktiv())
+                    {   // online co-op: per player, by the flag that player's PC sent (never by this PC's own mouse state)
+                        const int k = ts2netplay::aktuellerK(r);
+                        if (k >= 0 && ((ts2netplay::g_keinAutoMaske.load(std::memory_order_relaxed) >> k) & 1u))
+                        { uint32_t pl = 0; std::memcpy(&pl, r + 0x0059DC10u, 4); pl &= PS2_RAM_MASK; if (pl >= 0x100000u && pl < (PS2_RAM_SIZE - 0x1000u)) { const uint32_t z = 0; std::memcpy(r + pl + 0x8C8u, &z, 4); }
+                          SET_GPR_U32(c, 2, 0u); c->pc = GPR_U32(c, 31); return; }
+                        s_autoAim(r, c, rt); return;
+                    }
                     if (g_ts2MausZielt.load(std::memory_order_relaxed) && ::ps2xGsBridgeOption(34, 0) == 0)
                     {
-                        uint32_t pl; std::memcpy(&pl, r + 0x0059DC0Cu, 4); pl &= PS2_RAM_MASK;   // *(gp-0x25E0) = player
+                        uint32_t pl; pl = ts2EigenerSpieler(r); pl &= PS2_RAM_MASK;   // *(gp-0x25E0) = player
                         if (pl >= 0x100000u && pl < (PS2_RAM_SIZE - 0x1000u)) { const uint32_t z = 0; std::memcpy(r + pl + 0x8C8u, &z, 4); }
                         SET_GPR_U32(c, 2, 0u); c->pc = GPR_U32(c, 31); return;
                     }
@@ -6785,6 +8116,88 @@ namespace
                     }
                 });
         }
+        // Research (TS2_NETZSPIEL_LOG=1, 8 Dec, deathmatch: the guest's mouse turn never reaches the others, j3620 A): the game's own
+        // network code. 0x36DDD0(peer) = state send (every 61 frames), 0x368308(buf, ?, player) = packs one player's state (+0xF0 pos,
+        // +0x148 yaw) when flag 0x1F88660[player] is set, 0x368630(buf) = unpacks one player's state from a peer.
+        if (std::getenv("TS2_NETZSPIEL_LOG") && !kTs2PalBuild)
+        {
+            static PS2Runtime::RecompiledFunction s_nsSend = runtime.lookupFunction(0x0036DDD0u), s_nsPack = runtime.lookupFunction(0x00368308u), s_nsRecv = runtime.lookupFunction(0x00368630u);
+            auto rf2 = [](const uint8_t *r, uint32_t a) { float v; std::memcpy(&v, r + (a & (PS2_RAM_SIZE - 4u)), 4); return v; };
+            static auto zaehl = [](const char *was, uint32_t k) { static std::map<std::string, uint64_t> n; return ++n[std::string(was) + std::to_string(k)]; };
+            (void)rf2;
+            if (s_nsSend) runtime.registerFunction(0x0036DDD0u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
+                const uint32_t peer = GPR_U32(c, 4); const uint64_t n = zaehl("send", peer); uint32_t st = 0; std::memcpy(&st, r + ts2G(0x2B34u), 4);
+                if (n <= 3 || n % 300 == 0) std::fprintf(stderr, "[netzspiel] send(peer %u) call %llu state %u tick %llu\n", peer, (unsigned long long)n, st, (unsigned long long)g_ps2xInputTick.load());
+                c->pc = 0x0036DDD0u; s_nsSend(r, c, rt); });
+            if (s_nsPack && false) runtime.registerFunction(0x00368308u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
+                const uint32_t pl = GPR_U32(c, 6); const uint64_t n = zaehl("pack", pl); uint32_t fl = 0; std::memcpy(&fl, r + 0x01F88660u + (pl & 15u) * 4u, 4);
+                uint32_t fd = 0; std::memcpy(&fd, r + 0x0059DC0Cu, 4); fd &= PS2_RAM_MASK; float yaw = 0.f; if (fd >= 0x100000u && pl < 16u) std::memcpy(&yaw, r + fd + pl * 0xD60u + 0x148u, 4);
+                if (n <= 3 || n % 120 == 0) std::fprintf(stderr, "[netzspiel] pack(player %u) call %llu flag %u yaw %.1f tick %llu\n", pl, (unsigned long long)n, fl, yaw, (unsigned long long)g_ps2xInputTick.load());
+                c->pc = 0x00368308u; s_nsPack(r, c, rt); });
+            if (s_nsRecv) runtime.registerFunction(0x00368630u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
+                uint32_t bp = 0; std::memcpy(&bp, r + (GPR_U32(c, 4) & PS2_RAM_MASK), 4); const uint8_t b0 = r[bp & PS2_RAM_MASK]; const uint32_t pl = b0 & 15u; const uint64_t n = zaehl("recv", pl);
+                if (n <= 3 || n % 120 == 0) std::fprintf(stderr, "[netzspiel] recv(player %u, flags %02x) call %llu tick %llu\n", pl, b0, (unsigned long long)n, (unsigned long long)g_ps2xInputTick.load());
+                c->pc = 0x00368630u; s_nsRecv(r, c, rt); });
+        }
+        // 8 Dec (j3622, deathmatch 3 PCs; BIG T: "the other player wasn't able to move his mouse"): every PC packs its own player
+        // for the others in 0x368308(buf, ?, player) about every 6 frames, but the full state (position +0xF0, yaw +0x148, pitch
+        // +0x14C, flag 0x80 in the first byte) only when 0x1F88660[player] is set; without it the others simulate the player
+        // from its pad input. A mouse turn is no pad input: guest 1 packed yaw 249.7 / 228.3 / 266.9, the host kept showing
+        // 286.7 (flag 0 every time). So when the own player's view moved since its last full state, the flag is set before
+        // the pack: the others get the turn the way the game sends a correction. USA + PAL.
+        // TS2_NETZ_DREH=0 = old behaviour, TS2_NETZSPIEL_LOG=1 logs it.
+        if (true)   // PAL: 0x3689D0, flag 0x1F89A60 (address table)
+        {
+            static PS2Runtime::RecompiledFunction s_nsPackOrig = runtime.lookupFunction(0x00368308u);
+            static const bool an = [] { const char *e = std::getenv("TS2_NETZ_DREH"); return !(e && *e == '0'); }();
+            static const bool lg = std::getenv("TS2_NETZSPIEL_LOG") != nullptr;
+            if (s_nsPackOrig) runtime.registerFunction(0x00368308u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
+                const uint32_t pl = GPR_U32(c, 6);
+                if (pl < 16u && (an || lg))
+                {
+                    uint32_t fd = 0; std::memcpy(&fd, r + 0x0059DC0Cu, 4); fd &= PS2_RAM_MASK;
+                    if (fd >= 0x100000u && fd + (pl + 1u) * 0xD60u < PS2_RAM_SIZE)
+                    {
+                        float yaw, nick; std::memcpy(&yaw, r + fd + pl * 0xD60u + 0x148u, 4); std::memcpy(&nick, r + fd + pl * 0xD60u + 0x14Cu, 4);
+                        // j3624 A: with the own player only, the host got guest 1's turn but did not pass it on to guest 2 (227.0 there,
+                        // 207.2 everywhere else). The host packs every player for every other PC, so any player whose view moved gets
+                        // full states for the next 30 frames (each PC's pack of it, whoever it goes to). A guest only packs its own player.
+                        static float s_y[16], s_n[16]; static bool s_da[16]; static uint64_t s_bis[16];
+                        const uint64_t jetzt = g_ps2xInputTick.load(std::memory_order_relaxed);
+                        const bool eigen = ts2lobby::imMatch() && int(pl) == g_ts2EigenerK.load(std::memory_order_relaxed);
+                        uint32_t fl = 0; std::memcpy(&fl, r + 0x01F88660u + pl * 4u, 4);
+                        const bool gedreht = s_da[pl] && (std::fabs(yaw - s_y[pl]) > 0.05f || std::fabs(nick - s_n[pl]) > 0.05f);
+                        if (std::isfinite(yaw) && std::isfinite(nick)) { if (gedreht) s_bis[pl] = jetzt + 30u; s_y[pl] = yaw; s_n[pl] = nick; s_da[pl] = true; }
+                        if (an && ts2lobby::imMatch() && jetzt <= s_bis[pl] && fl == 0u) { const uint32_t eins = 1u; std::memcpy(r + 0x01F88660u + pl * 4u, &eins, 4); fl = 1u; }
+                        if (lg) { static uint64_t n[16]; if (++n[pl] <= 3 || n[pl] % 120 == 0 || (eigen && gedreht)) { static int m = 0; if (m++ < 400) std::fprintf(stderr, "[netzspiel] pack(player %u%s) flag %u yaw %.1f tick %llu\n", pl, eigen ? ", own" : "", fl, yaw, (unsigned long long)g_ps2xInputTick.load()); } }
+                    }
+                }
+                c->pc = 0x00368308u; s_nsPackOrig(r, c, rt); });
+        }
+        // 8 Dec (user: "netcode ... tick rates 32 64 128"): the game's online loop 0x36F6B0 sends the player states (0x369288 host /
+        // 0x369408 guest) only when the slot (gp-0x233C) / 6 moved past the last sent slot gp-0x21AC: one send per 6 frames, ~10 Hz.
+        // TS2_NETZ_TAKT=<n> sends every n frames instead (1 = 60 Hz, 2 = 30 Hz) by moving the last slot back before the loop runs.
+        // 0 / unset = original 6. TS2_NETZSPIEL_LOG=1 logs sends per 600 calls. USA + PAL.
+        if (true)   // PAL: 0x36FDC0 (address table), gp offsets via ts2G
+        {
+            static PS2Runtime::RecompiledFunction s_nsLoop = runtime.lookupFunction(0x0036F6B0u);
+            static const int takt = [] { const char *e = std::getenv("TS2_NETZ_TAKT"); const int v = e ? std::atoi(e) : 0; return v >= 1 && v < 6 ? v : 0; }();
+            static const bool lg = std::getenv("TS2_NETZSPIEL_LOG") != nullptr;
+            if (s_nsLoop && (takt || lg)) runtime.registerFunction(0x0036F6B0u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
+                static uint64_t aufrufe = 0, sends = 0; static int32_t altLetzt = 0;
+                int32_t zaehl = 0, letzt = 0; std::memcpy(&zaehl, r + ts2G(0x233Cu), 4); std::memcpy(&letzt, r + ts2G(0x21ACu), 4);
+                ++aufrufe;
+                if (takt && ts2lobby::imMatch() && (aufrufe % (uint64_t)takt) == 0u && letzt >= zaehl / 6)
+                {   // the loop sends when last < slot: put last one below the current slot
+                    const int32_t z = zaehl / 6 - 1; std::memcpy(r + ts2G(0x21ACu), &z, 4);
+                }
+                c->pc = 0x0036F6B0u; s_nsLoop(r, c, rt);
+                int32_t nach = 0; std::memcpy(&nach, r + ts2G(0x21ACu), 4);
+                if (nach != altLetzt || nach != letzt) ++sends;
+                altLetzt = nach;
+                if (lg && aufrufe % 600u == 0u) { std::fprintf(stderr, "[netztakt] calls %llu sends %llu slot %d last %d takt %d\n", (unsigned long long)aufrufe, (unsigned long long)sends, zaehl / 6, nach, takt); sends = 0; }
+            });
+        }
         // Level start log (once per level): level number and player count from the game setup 0x4A9030.
         {
             static PS2Runtime::RecompiledFunction s_lstart = runtime.lookupFunction(kTs2PalBuild ? 0x00235600u : 0x002355B0u);
@@ -6800,6 +8213,13 @@ namespace
                         { const uint32_t z = (uint32_t)nach; std::memcpy(r + ts2A(0x004A90C0u) + 0x48u, &z, 4); std::memcpy(r + ts2A(0x004A9030u) + 0x48u, &z, 4); w[18] = z;   /* both setups: the intro cutscene is picked from 0x4A9030 (j2173: Chicago hung loading Siberia's CS_L_35) */ std::fprintf(stderr, "[levelstart] redirected %d -> %d\n", von, nach); }
                     }
                     std::fprintf(stderr, "[levelstart] level %d players %d +4=%d +8=%d +c=%d +4c=%d ra=%08X\n", (int)w[18], (int)w[0], (int)w[1], (int)w[2], (int)w[3], (int)w[19], GPR_U32(c, 31));
+                    {   // 8 Dec: online co-op round over. After the co-op level (2+ players) the next start with one player is the frontend
+                        // (hub 105 after Quit / GAME OVER -> Quit, j3604 W2): every PC goes back into the same lobby before the frontend
+                        // loads (no autosave dialog of the co-op card). Same tick on every PC (lockstep). TS2_KOOP_ZURUECK=0 = old way.
+                        static const bool koopProz = [] { const char *z = std::getenv("TS2_KOOP_ZURUECK"); return std::getenv("TS2_KOOP_BOOT") && std::getenv("TS2_NETPLAY") && !(z && *z == '0'); }();
+                        static bool koopLevelLief = false;
+                        if (koopProz) { if (w[0] >= 2u) koopLevelLief = true; else if (koopLevelLief && w[0] == 1u && w[18] >= 101u) ts2KoopZurueckLobby("level left"); }
+                    }
                     // MapMaker Story co-op: MapMaker maps play as level 100; in Story (category 4, +0x4C) the frontend
                     // always hands over 1 player. TS2_MM_KOOP=<2..4> sets the player count of the setup before the start.
                     if (w[19] == 4u && w[18] < 101u)
@@ -6817,6 +8237,18 @@ namespace
                     s_lstart(r, c, rt);
                     int32_t n; std::memcpy(&n, r + ((ts2G(0x2ABCu)) & PS2_RAM_MASK), 4);
                     std::fprintf(stderr, "[levelstart] -> players in game %d\n", (int)n);
+                    {   // 8 Dec (3 PC co-op, j3626/j3627): the game maps players 2 AND 3 to pad struct 4 (port 2), which is closed with the
+                        // multitap (port 1 slot 0..3 = players 1..4), so no guest input reached the game. With the multitap every player
+                        // gets his own slot (pad struct = port * 4 + slot). Game thread at the level start = the same frame on every PC.
+                        static const bool padmapAn = [] { const char *e = std::getenv("TS2_KOOP_PADMAP"); const char *m = std::getenv("TS2_MULTITAP"); return m && *m == '1' && !(e && *e == '0'); }();
+                        if (padmapAn && n >= 3 && n <= 4)
+                        {
+                            uint32_t m[4]; std::memcpy(m, r + 0x004A28C0u, 16);
+                            for (int i = 1; i < n; ++i) m[i] = (uint32_t)i;
+                            std::memcpy(r + 0x004A28C0u, m, 16);
+                            std::fprintf(stderr, "[koop] pad slots for %d players: %u %u %u %u\n", (int)n, m[0], m[1], m[2], m[3]);
+                        }
+                    }
                 });
         }
         // Research: TS2_FIGURLOG=1 logs every character the game prepares (0x2C6260, a0 = master index) with the caller.
@@ -6885,6 +8317,23 @@ namespace
                     if (GPR_U32(c, 31) == (kTs2PalBuild ? 0x2B95ACu : 0x002B8F14u) && (GPR_U32(c, 16) & PS2_RAM_MASK) == feld)
                     {
                         std::fprintf(stderr, "[start] player 1 start pad %d -> %d (TS2_START_PAD)\n", (int)GPR_U32(c, 4), s_startPad);
+                        // TS2_PADDUMP=<max id> (tests, 9 Dec): log every pad's position of this level once (to find spots like stairs)
+                        if (const char *pd = std::getenv("TS2_PADDUMP"); pd && *pd)
+                        {
+                            static bool fertig = false;
+                            if (!fertig)
+                            {
+                                fertig = true; const uint32_t ra = GPR_U32(c, 31), maxId = (uint32_t)std::strtoul(pd, nullptr, 0);
+                                for (uint32_t id = 0; id <= maxId; ++id)
+                                {
+                                    SET_GPR_U32(c, 4, id); SET_GPR_U32(c, 31, ra); s_padHol(r, c, rt);
+                                    const uint32_t q = GPR_U32(c, 2) & PS2_RAM_MASK;
+                                    if (q >= 0x100000u && q + 0x20u < PS2_RAM_SIZE)
+                                    { float f[4]; std::memcpy(f, r + q + 0xCu, 16); std::fprintf(stderr, "[pad] %u %.2f %.2f %.2f %.0f\n", id, f[0], f[1], f[2], f[3]); }
+                                }
+                                SET_GPR_U32(c, 31, ra);
+                            }
+                        }
                         SET_GPR_U32(c, 4, (uint32_t)s_startPad);
                         s_padHol(r, c, rt);
                         // TS2_START_OFS="dx:dy:dz[:facing]": copy the pad to 0xBC00 (free low RAM, 0xB000 is the MapMaker start
@@ -7132,11 +8581,11 @@ namespace
             static PS2Runtime::RecompiledFunction s_kreuz = runtime.lookupFunction(0x00335B90u);
             if (s_kreuz)
                 runtime.registerFunction(0x00335B90u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
-                    if (g_ts2EigenesZiel.load(std::memory_order_relaxed)) { c->pc = GPR_U32(c, 31); return; }
+                    if (ts2netplay::aktiv() ? ts2netplay::bitAktuell(r, ts2netplay::g_eigenZielMaske) : g_ts2EigenesZiel.load(std::memory_order_relaxed)) { c->pc = GPR_U32(c, 31); return; }
                     {   // TS2_HUDTICK_LOG=tick (crosshair research): arguments and free-aim offset at that tick
                         static const long long tl = [] { const char *e = std::getenv("TS2_HUDTICK_LOG"); return e ? std::atoll(e) : -1LL; }();
                         if (tl >= 0 && static_cast<long long>(g_ps2xInputTick.load(std::memory_order_relaxed)) == tl)
-                        { uint32_t pb = 0; std::memcpy(&pb, r + ts2impact::kSpielerZeiger, 4); pb &= PS2_RAM_MASK; float sx = 0.f, sy = 0.f;
+                        { uint32_t pb = 0; pb = ts2EigenerSpieler(r); pb &= PS2_RAM_MASK; float sx = 0.f, sy = 0.f;
                           if (pb >= 0x100000u && pb < PS2_RAM_SIZE - 0x900u) { std::memcpy(&sx, r + pb + 0x8B8u, 4); std::memcpy(&sy, r + pb + 0x8BCu, 4); }
                           std::fprintf(stderr, "[kreuz2] t=%lld ra=%08x a0=%08x a1=%08x a2=%08x a3=%08x f12=%.3f f13=%.3f f14=%.3f f15=%.3f sway %.4f %.4f\n", tl, GPR_U32(c, 31),
                                        GPR_U32(c, 4), GPR_U32(c, 5), GPR_U32(c, 6), GPR_U32(c, 7), c->f[12], c->f[13], c->f[14], c->f[15], sx, sy);
@@ -7149,8 +8598,13 @@ namespace
                     // Measured (j1516): centre x = 320 + offset * 203.3 (640 coordinates; offset 0.9991 -> 523), y = 224 + offset * 178.2 (j1518: 0.9987 -> 402; PAL 202.8, j1526/27). TS2_KREUZ_FIX=0 = off.
                     {
                         static const bool an = [] { const char *e = std::getenv("TS2_KREUZ_FIX"); return !(e && *e == '0'); }();
-                        uint32_t pb = 0; std::memcpy(&pb, r + ts2impact::kSpielerZeiger, 4); pb &= PS2_RAM_MASK;
-                        if (g_ts2RuhigZiel.load(std::memory_order_relaxed) && pb >= 0x100000u && pb < PS2_RAM_SIZE - 0x900u) { const float null = 0.f; std::memcpy(r + pb + 0x8B8u, &null, 4); std::memcpy(r + pb + 0x8BCu, &null, 4); }   // issue #35
+                        uint32_t pb = 0; pb = ts2EigenerSpieler(r); pb &= PS2_RAM_MASK;
+                        if (ts2netplay::aktiv())
+                        {   // online co-op: every PC zeroes the sway of every player who keeps the steady crosshair (input flag), never by local state
+                            uint32_t feld = 0; std::memcpy(&feld, r + 0x0059DC0Cu, 4); feld &= PS2_RAM_MASK; const unsigned m = ts2netplay::g_ruhigMaske.load(std::memory_order_relaxed);
+                            for (uint32_t k = 0; k < 4u; ++k) if ((m >> k) & 1u) { const uint32_t q = feld + k * 0xD60u; if (feld >= 0x100000u && q + 0x8C0u < PS2_RAM_SIZE) { const float null = 0.f; std::memcpy(r + q + 0x8B8u, &null, 4); std::memcpy(r + q + 0x8BCu, &null, 4); } }
+                        }
+                        else if (g_ts2RuhigZiel.load(std::memory_order_relaxed) && pb >= 0x100000u && pb < PS2_RAM_SIZE - 0x900u) { const float null = 0.f; std::memcpy(r + pb + 0x8B8u, &null, 4); std::memcpy(r + pb + 0x8BCu, &null, 4); }   // issue #35
                         if (an && pb >= 0x100000u && pb < PS2_RAM_SIZE - 0x900u)
                         { float sx = 0.f, sy = 0.f; std::memcpy(&sx, r + pb + 0x8B8u, 4); std::memcpy(&sy, r + pb + 0x8BCu, 4);
                           if (std::isfinite(sx) && std::isfinite(sy) && std::fabs(sx) <= 1.5f && std::fabs(sy) <= 1.5f) ps2xKreuzPunkt(320.f + sx * 203.3f, 224.f + sy * (kTs2PalBuild ? 202.8f : 178.2f)); }
@@ -7201,14 +8655,15 @@ namespace
             static PS2Runtime::RecompiledFunction s_zielHud = runtime.lookupFunction(0x002E18E8u);
             if (s_zielHud)
                 runtime.registerFunction(0x002E18E8u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
-                    static unsigned n = 0, weg = 0; const bool aus = g_ts2EigenesZiel.load(std::memory_order_relaxed);
-                    if (g_ts2RuhigZiel.load(std::memory_order_relaxed)) { uint32_t pz = 0; std::memcpy(&pz, r + ts2impact::kSpielerZeiger, 4); pz &= PS2_RAM_MASK; if (pz >= 0x100000u && pz < PS2_RAM_SIZE - 0x900u) { const float null = 0.f; std::memcpy(r + pz + 0x8B8u, &null, 4); std::memcpy(r + pz + 0x8BCu, &null, 4); } }   // issue #35
+                    static unsigned n = 0, weg = 0; const bool npk = ts2netplay::aktiv(); const bool aus = npk ? ts2netplay::bitAktuell(r, ts2netplay::g_eigenZielMaske) : g_ts2EigenesZiel.load(std::memory_order_relaxed);
+                    if (npk) ts2netplay::ruhigAlle(r);
+                    else if (g_ts2RuhigZiel.load(std::memory_order_relaxed)) { uint32_t pz = 0; pz = ts2EigenerSpieler(r); pz &= PS2_RAM_MASK; if (pz >= 0x100000u && pz < PS2_RAM_SIZE - 0x900u) { const float null = 0.f; std::memcpy(r + pz + 0x8B8u, &null, 4); std::memcpy(r + pz + 0x8BCu, &null, 4); } }   // issue #35
                     if (aus) ++weg;
                     if (++n == 1 || n % 600 == 0) std::fprintf(stderr, "[zielhud] %u calls, %u hidden\n", n, weg);
                     {   // TS2_HUDTICK_LOG=tick (crosshair research): free-aim offset of the player at that tick
                         static const long long tl = [] { const char *e = std::getenv("TS2_HUDTICK_LOG"); return e ? std::atoll(e) : -1LL; }();
                         if (tl >= 0 && static_cast<long long>(g_ps2xInputTick.load(std::memory_order_relaxed)) == tl)
-                        { uint32_t pb = 0; std::memcpy(&pb, r + ts2impact::kSpielerZeiger, 4); pb &= PS2_RAM_MASK; float sx = 0.f, sy = 0.f;
+                        { uint32_t pb = 0; pb = ts2EigenerSpieler(r); pb &= PS2_RAM_MASK; float sx = 0.f, sy = 0.f;
                           if (pb >= 0x100000u && pb < PS2_RAM_SIZE - 0x900u) { std::memcpy(&sx, r + pb + 0x8B8u, 4); std::memcpy(&sy, r + pb + 0x8BCu, 4); }
                           std::fprintf(stderr, "[kreuz] t=%lld sway %.4f %.4f\n", tl, sx, sy); }
                     }
@@ -7228,6 +8683,8 @@ namespace
         startWriteProtect(runtime);  // SOTC_WPROT=0xADDR
         startTestHarness(runtime);
         sotc_prof::start();
+        ts2rlach::start(&runtime);   // Recomp Achievements (only active when started from RecompLauncher)
+        ts2erfolge::start(&runtime);   // the same achievements for every player, with in-game popups
         // Test harness: until the game's VBlank handler is known, poll the VSync counters from a thread of our own.
         PS2Runtime *rt = &runtime;
         // Netplay (TS2_NETPLAY) and the deterministic runtime: all per-VBlank work runs on the EE thread at the VBlank
@@ -7300,7 +8757,7 @@ namespace
             static int s_seite = 2;   // which 8-row page is open: 2 = server browser, 3 = profile & ranks
             constexpr uint32_t kProfilDesc = 0x000F1040u, kProfilBau = 0x003E41D4u;
             // native co-op lobby page (same 8-row layout as the browser), builder in a free padding word of the menu code
-            static uint32_t s_koopMenu = 0, s_koopVorschau[7] = {}, s_vollMenu = 0, s_vollItem[16] = {}, s_vollRechts[10] = {}; static int s_vollStruktur = -1; static uint32_t s_vollRoster = 0, s_vollMitte = 0, s_vollMitteItem[2] = {}; static int s_kartenIdx = 0; static std::string s_kartenName, s_kartenStatus; static bool s_panelBereit[2] = {}; static uint32_t s_panelZiel[2] = {}; static constexpr uint32_t kPanelMenu[2] = {0x000F6000u, 0x000F6400u}, kPanelPunkte[2] = {0x000F4000u, 0x000F5000u};
+            static bool s_panelOhneLinie[2] = {}; static uint32_t s_koopMenu = 0, s_koopVorschau[7] = {}, s_vollMenu = 0, s_vollItem[16] = {}, s_vollRechts[10] = {}; static int s_vollStruktur = -1; static uint32_t s_vollRoster = 0, s_vollMitte = 0, s_vollMitteItem[2] = {}; static int s_kartenIdx = 0; static std::string s_kartenName, s_kartenStatus; static bool s_panelBereit[2] = {}; static uint32_t s_panelZiel[2] = {}; static constexpr uint32_t kPanelMenu[2] = {0x000F6000u, 0x000F6400u}, kPanelPunkte[2] = {0x000F4000u, 0x000F5000u};
             constexpr uint32_t kVollText = 0x000F2400u, kVollTextR = 0x000F2800u, kVollTextM = 0x000F2B00u;   // 16 + 10 text slots of 0x40 (unused RAM like the others)
             static std::map<uint32_t, std::vector<uint32_t>> s_probeItems;   // TS2_MENU_PROBE
             constexpr uint32_t kKoopVorschauText = 0x000F2000u;   // 7 x 0x40 text slots for the preview panel (unused RAM like the others)
@@ -7342,7 +8799,7 @@ namespace
                         const std::vector<ts2lobby::LZ> lz = ts2lobby::links();
                         const R5900Context save = *c;
                         auto rufe = [&](PS2Runtime::RecompiledFunction f, uint32_t adr, uint32_t a0, uint32_t a1, uint32_t a2) -> uint32_t {
-                            SET_GPR_U32(c, 4, a0); SET_GPR_U32(c, 5, a1); SET_GPR_U32(c, 6, a2); SET_GPR_U32(c, 31, 0x003E9E28u);
+                            SET_GPR_U32(c, 4, a0); SET_GPR_U32(c, 5, a1); SET_GPR_U32(c, 6, a2); TS2_HOSTRUF; SET_GPR_U32(c, 31, 0x003E9E28u);
                             c->pc = adr; f(r, c, rt); return GPR_U32(c, 2); };
                         auto w32 = [&](uint32_t a, uint32_t v) { std::memcpy(r + (a & (PS2_RAM_SIZE - 4u)), &v, 4); };
                         auto r32 = [&](uint32_t a) { uint32_t v; std::memcpy(&v, r + (a & (PS2_RAM_SIZE - 4u)), 4); return v; };
@@ -7383,7 +8840,7 @@ namespace
                         const std::vector<std::string> bz = s_lobbyModus == 2 ? browserZeilen() : s_lobbyModus == 3 ? s_profilZeilen : s_lobbyModus == 4 ? ts2lobby::zeilen() : std::vector<std::string>{};
                         const R5900Context save = *c;
                         auto rufe = [&](PS2Runtime::RecompiledFunction f, uint32_t adr, uint32_t a0, uint32_t a1, uint32_t a2) -> uint32_t {
-                            SET_GPR_U32(c, 4, a0); SET_GPR_U32(c, 5, a1); SET_GPR_U32(c, 6, a2); SET_GPR_U32(c, 31, 0x003E9E28u);
+                            SET_GPR_U32(c, 4, a0); SET_GPR_U32(c, 5, a1); SET_GPR_U32(c, 6, a2); TS2_HOSTRUF; SET_GPR_U32(c, 31, 0x003E9E28u);
                             c->pc = adr; f(r, c, rt); return GPR_U32(c, 2); };
                         auto w32 = [&](uint32_t a, uint32_t v) { std::memcpy(r + (a & (PS2_RAM_SIZE - 4u)), &v, 4); };
                         auto r32 = [&](uint32_t a) { uint32_t v; std::memcpy(&v, r + (a & (PS2_RAM_SIZE - 4u)), 4); return v; };
@@ -7433,7 +8890,7 @@ namespace
                         std::memcpy(r + kText, txt, sizeof txt); std::memcpy(r + kText + 0x20u, txt2, sizeof txt2);
                         const R5900Context save = *c;
                         auto rufe = [&](PS2Runtime::RecompiledFunction f, uint32_t adr, uint32_t a0, uint32_t a1, uint32_t a2) -> uint32_t {
-                            SET_GPR_U32(c, 4, a0); SET_GPR_U32(c, 5, a1); SET_GPR_U32(c, 6, a2); SET_GPR_U32(c, 31, 0x003F3854u);
+                            SET_GPR_U32(c, 4, a0); SET_GPR_U32(c, 5, a1); SET_GPR_U32(c, 6, a2); TS2_HOSTRUF; SET_GPR_U32(c, 31, 0x003F3854u);
                             c->pc = adr; f(r, c, rt); return GPR_U32(c, 2); };
                         auto w32 = [&](uint32_t a, uint32_t v) { std::memcpy(r + (a & (PS2_RAM_SIZE - 4u)), &v, 4); };
                         const uint32_t item = rufe(s_neuItem, 0x0024C8E0u, menu, 0x23u, 0x100u) & PS2_RAM_MASK;
@@ -7542,7 +8999,8 @@ namespace
                         static PS2Runtime::RecompiledFunction s_vpSet = runtime.lookupFunction(0x00214390u);
                         runtime.registerFunction(0x00214390u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
                             static std::set<uint64_t> gesehen; const uint64_t k = (uint64_t(GPR_U32(c, 31)) << 32) | (GPR_U32(c, 4) & PS2_RAM_MASK);
-                            if (gesehen.size() < 200 && gesehen.insert(k).second) std::fprintf(stderr, "[vplog] current vp %06x from %06x tick %u\n", GPR_U32(c, 4) & PS2_RAM_MASK, GPR_U32(c, 31), static_cast<unsigned>(g_ps2xInputTick.load(std::memory_order_relaxed)));
+                            static const uint64_t vpAb = [] { const char *e = std::getenv("TS2_VPLOG_AB"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();
+                            if (g_ps2xInputTick.load(std::memory_order_relaxed) >= vpAb && gesehen.size() < 400 && gesehen.insert(k).second) std::fprintf(stderr, "[vplog] current vp %06x from %06x tick %u\n", GPR_U32(c, 4) & PS2_RAM_MASK, GPR_U32(c, 31), static_cast<unsigned>(g_ps2xInputTick.load(std::memory_order_relaxed)));
                             c->pc = 0x00214390u; s_vpSet(r, c, rt);
                         });
                     }
@@ -7574,6 +9032,93 @@ namespace
                             const int ich = ts2netplay::ich();
                             { static std::set<uint64_t> gs; const uint64_t key = (uint64_t(ra) << 32) | (q(ts2G(0x2674u)) & PS2_RAM_MASK);
                               if (an && gs.size() < 16 && ts2netplay::aktiv() && anz >= 3u && gs.insert(key).second) std::fprintf(stderr, "[koop] view draw ra %06x cam %06x anz %u ich %d tick %u\n", ra, q(ts2G(0x2674u)) & PS2_RAM_MASK, anz, ich, static_cast<unsigned>(g_ps2xInputTick.load(std::memory_order_relaxed))); }
+                            {   // Own view without the input delay (8 Dec): the lockstep applies the own view angles s_delay ticks late (up to 24
+                                // frames on a slow connection). The own picture is drawn with the angles the comfort layer has right now; the
+                                // game's values are put back right after the draw, the simulation never sees them. TS2_KOOP_BLICKVOR=0 = off.
+                                static const bool vorAn = [] { const char *e = std::getenv("TS2_KOOP_BLICKVOR"); return e && *e == '1'; }();   // OFF: j3583 showed the camera matrix (camera +0x368..) is built in the player update, not here - drawing with other angles changes nothing yet
+                                static const bool vorLog = std::getenv("TS2_BLICKVOR_LOG") != nullptr;
+                                if (vorAn && ts2netplay::aktiv() && ra == 0x00200808u && anz >= 2u && anz <= 4u && ich >= 0 && ts2netplay::g_vorDa.load(std::memory_order_relaxed))
+                                {
+                                    const uint32_t pl = q(ts2G(9700u)) & PS2_RAM_MASK; const uint32_t cam = q(ts2G(0x2674u)) & PS2_RAM_MASK;
+                                    const uint32_t rec = pl + uint32_t(ich) * 3424u;
+                                    if (pl >= 0x100000u && rec + 0xD60u < PS2_RAM_SIZE && (q(rec + 8u) & PS2_RAM_MASK) == cam)
+                                    {
+                                        float g0, n0, gr; std::memcpy(&g0, r + rec + 0x148u, 4); std::memcpy(&n0, r + rec + 0x14Cu, 4); std::memcpy(&gr, r + 0x0059DC1Cu, 4);
+                                        if (g0 >= 0.f && g0 < 360.f && n0 >= -90.f && n0 <= 90.f && gr > 1.f && gr <= 90.f)
+                                        {
+                                            const float g1 = ts2netplay::g_vorG.load(std::memory_order_relaxed), n1 = std::clamp(ts2netplay::g_vorN.load(std::memory_order_relaxed), -gr, gr);
+                                            std::memcpy(r + rec + 0x148u, &g1, 4); std::memcpy(r + rec + 0x14Cu, &n1, 4);
+                                            c->pc = 0x002B61B0u; s_kamZeichnen(r, c, rt);
+                                            for (int schritt = 0; c->pc != ra && schritt < 100000; ++schritt) { PS2Runtime::RecompiledFunction f = rt->lookupFunction(c->pc); if (!f) break; f(r, c, rt); }
+                                            std::memcpy(r + rec + 0x148u, &g0, 4); std::memcpy(r + rec + 0x14Cu, &n0, 4);
+                                            if (vorLog && cam + 0x400u < PS2_RAM_SIZE)
+                                            {   // research: when does the camera itself follow (first changes of its words), against the simulation's yaw
+                                                // (snapshots around tick 8000, where the test turns the mouse in one step)
+                                                static uint8_t snap[4][0x400]; const uint64_t jetzt = g_ps2xInputTick.load(std::memory_order_relaxed);
+                                                const int si = jetzt == 7997u ? 0 : jetzt == 7999u ? 1 : jetzt == 8002u ? 2 : jetzt == 8014u ? 3 : -1;
+                                                if (si >= 0) std::memcpy(snap[si], r + cam, 0x400);
+                                                if (si == 2 || si == 3)
+                                                {
+                                                    std::string z = "[blickvor] t=" + std::to_string(jetzt) + " game yaw " + std::to_string(g0) + " drawn " + std::to_string(g1) + " camera words changed since 7999 (not in the 7997->7999 noise):";
+                                                    for (uint32_t o = 0; o < 0x400u; o += 4u) if (std::memcmp(snap[1] + o, snap[si] + o, 4) != 0 && std::memcmp(snap[0] + o, snap[1] + o, 4) == 0) { float a2, b2; std::memcpy(&a2, snap[1] + o, 4); std::memcpy(&b2, snap[si] + o, 4); char t2[48]; std::snprintf(t2, sizeof t2, " %x:%.3f->%.3f", o, a2, b2); z += t2; if (z.size() > 900) break; }
+                                                    std::fprintf(stderr, "%s\n", z.c_str());
+                                                }
+                                            }
+                                            return;
+                                        }
+                                    }
+                                }
+                            }
+                            {   // Hidden view of the other player (8 Dec, user: "the other player's game is still rendered in full, hidden"):
+                                // TS2_KAMZEIT=1 measures the time every player view's draw takes on the game thread (per 600 ticks);
+                                // TS2_KOOP_NODRAW=1 leaves the other players' view draw out on this PC (test: does the state hash stay equal?)
+                                static const bool zeit = std::getenv("TS2_KAMZEIT") != nullptr;
+                                static const bool nodraw = ts2KoopNodraw();
+                                if ((zeit || nodraw) && ts2netplay::aktiv() && ra == 0x00200808u && anz >= 2u && anz <= 4u)
+                                {
+                                    const uint32_t pl = q(ts2G(9700u)) & PS2_RAM_MASK; const uint32_t cam = q(ts2G(0x2674u)) & PS2_RAM_MASK;
+                                    int wer = -1; for (uint32_t k = 0; pl && k < anz; ++k) if ((q(pl + k * 3424u + 8u) & PS2_RAM_MASK) == cam) { wer = int(k); break; }
+                                    if (zeit || (nodraw && wer >= 0 && wer != ich))
+                                    {
+                                    static double sum[5] = {}; static unsigned n[5] = {}; static uint64_t letzter = 0; static unsigned ausgelassen = 0;
+                                    const int w = wer >= 0 ? wer : 4;
+                                    if (nodraw && wer >= 0 && wer != ich) { ++ausgelassen; c->pc = ra; }   // back to the caller, nothing drawn
+                                    else
+                                    {
+                                        // the recompiled function hands back to the dispatcher when it jumps on into another block (pc != ra,
+                                        // first try j3571 measured 0.003 ms = only the first block): follow it to its return for the time
+                                        const auto t0 = std::chrono::steady_clock::now();
+                                        c->pc = 0x002B61B0u; s_kamZeichnen(r, c, rt);
+                                        for (int schritt = 0; c->pc != ra && schritt < 100000; ++schritt) { PS2Runtime::RecompiledFunction f = rt->lookupFunction(c->pc); if (!f) break; f(r, c, rt); }
+                                        sum[w] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); ++n[w];
+                                    }
+                                    const uint64_t jetzt = g_ps2xInputTick.load(std::memory_order_relaxed);
+                                    if (zeit && jetzt >= letzter + 600u)
+                                    {
+                                        letzter = jetzt; std::fprintf(stderr, "[kamzeit] t=%llu ich=%d", (unsigned long long)jetzt, ich);
+                                        for (int k = 0; k < 5; ++k) if (n[k]) { std::fprintf(stderr, " view%d %.3f ms x%u", k + 1, sum[k] / n[k], n[k]); sum[k] = 0; n[k] = 0; }
+                                        std::fprintf(stderr, " left out %u\n", ausgelassen); ausgelassen = 0;
+                                    }
+                                    return;
+                                    }
+                                }
+                            }
+                            {   // research (TS2_KAMDIFF=<tick>, 8 Dec, hidden view costs a whole second render): words of the gp area that a
+                                // player view's draw call moves forward (packet / display list pointers), per camera, at that tick
+                                static const uint64_t dt = [] { const char *e = std::getenv("TS2_KAMDIFF"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();
+                                const uint64_t jetzt = g_ps2xInputTick.load(std::memory_order_relaxed);
+                                if (dt && jetzt >= dt && jetzt < dt + 3u && ra == 0x00200808u)
+                                {
+                                    constexpr uint32_t kVon = 0x00590000u, kBis = 0x005A4000u; static std::vector<uint32_t> vor; vor.resize((kBis - kVon) / 4u);
+                                    std::memcpy(vor.data(), r + kVon, kBis - kVon);
+                                    const uint32_t cam = q(ts2G(0x2674u)); c->pc = 0x002B61B0u; s_kamZeichnen(r, c, rt);
+                                    std::string z = "[kamdiff] t=" + std::to_string(jetzt) + " cam " + std::to_string(cam & PS2_RAM_MASK) + ":";
+                                    int n = 0;
+                                    for (uint32_t i = 0; i < vor.size() && n < 40; ++i) { uint32_t w; std::memcpy(&w, r + kVon + i * 4u, 4); const uint32_t a0 = vor[i] & PS2_RAM_MASK, a1 = w & PS2_RAM_MASK;
+                                        if (w != vor[i] && a0 >= 0x100000u && a1 > a0 && a1 - a0 < 0x200000u) { char b2[64]; std::snprintf(b2, sizeof b2, " %06x:%08x->%08x", kVon + i * 4u, vor[i], w); z += b2; ++n; } }
+                                    std::fprintf(stderr, "%s\n", z.c_str()); return;
+                                }
+                            }
                             if (!an || !ts2netplay::aktiv() || anz < 3u || anz > 4u || ich < 0 || ich >= int(anz) - 1 || ra != 0x00200808u)
                             { c->pc = 0x002B61B0u; s_kamZeichnen(r, c, rt); return; }
                             const uint32_t pl = q(ts2G(9700u)) & PS2_RAM_MASK; const uint32_t cam = q(ts2G(0x2674u));
@@ -7609,7 +9154,8 @@ namespace
                         {   // research (TS2_VPLOG=1): every new combination of caller, struct and rect, with the tick
                             static const bool vplog = std::getenv("TS2_VPLOG") != nullptr; static std::set<std::string> gesehen;
                             if (vplog) { char k[120]; std::snprintf(k, sizeof k, "ra %06x vp %06x rect %d %d %d %d", ra, GPR_U32(c, 4) & PS2_RAM_MASK, static_cast<int32_t>(GPR_U32(c, 5)), static_cast<int32_t>(GPR_U32(c, 6)), static_cast<int32_t>(GPR_U32(c, 7)), static_cast<int32_t>(GPR_U32(c, 8)));
-                                if (gesehen.size() < 200 && gesehen.insert(k).second) std::fprintf(stderr, "[vplog] %s tick %u\n", k, static_cast<unsigned>(g_ps2xInputTick.load(std::memory_order_relaxed))); }
+                                static const uint64_t vpAb = [] { const char *e = std::getenv("TS2_VPLOG_AB"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();   // TS2_VPLOG_AB=<tick>: only from that tick on (pause menu research, 8 Dec)
+                                if (g_ps2xInputTick.load(std::memory_order_relaxed) >= vpAb && gesehen.size() < 400 && gesehen.insert(k).second) std::fprintf(stderr, "[vplog] %s tick %u\n", k, static_cast<unsigned>(g_ps2xInputTick.load(std::memory_order_relaxed))); }
                         }
                         // 3 or 4 players (j2037): the four quarter views are set once at level start from 0x2B8BBC (ra 0x2B8BC4)
                         const bool kamera = ra == 0x00236020u || ra == 0x00236040u || ra == 0x002B6CC8u || ra == 0x002B8BC4u;
@@ -7632,7 +9178,22 @@ namespace
                         // rect into it. The menu rows (Retry / Quit) belong to player 1 and are drawn with player 1's camera, HUD and end
                         // screen viewports, which are the hidden corner on the guest (j2017). From here on the guest shows player 1's views
                         // (the host's), its own become the corner: both PCs show the same end screen, sizes stay the same.
-                        if (voll && ra == 0x00248A04u && ts2netplay::aktiv() && ts2netplay::ich() >= 1 && levelAb && g_ps2xInputTick.load(std::memory_order_relaxed) > levelAb + 600u)
+                        if (ra == 0x00248A04u && ts2netplay::aktiv())
+                        {   // research (8 Dec, pause swapped the guest to player 1's views): which in-level screen is being made. 0x2489D0's frame
+                            // holds the return into 0x2167D0 at sp+8, 0x2167D0's frame (sp+0x10) the return into the screen's own code
+                            const uint32_t sp = GPR_U32(c, 29) & PS2_RAM_MASK; uint32_t r1 = 0, r2 = 0; if (sp + 0x18u < PS2_RAM_SIZE) { std::memcpy(&r1, r + sp + 8u, 4); std::memcpy(&r2, r + sp + 0x10u, 4); }
+                            std::fprintf(stderr, "[koop] in-level screen %06x made from %06x / %06x, pause flag %d, tick %llu\n", GPR_U32(c, 4) & PS2_RAM_MASK, r1, r2, g_ps2xSpielPause.load(std::memory_order_relaxed), (unsigned long long)g_ps2xInputTick.load(std::memory_order_relaxed));
+                        }
+                        // 8 Dec (CaptinLipscJam: "when my friend presses tab it changes his camera view to me"; video j3579): the PAUSE makes
+                        // the same kind of screen through 0x2489D0, so every pause switched the guest to player 1's views for good and the
+                        // guest never saw its own pause menu. The pause screens come from 0x223610 (the pausing player's menu, return
+                        // 0x223BF4) and 0x223D18 (the waiting / resumed screen, return 0x223D28), measured in j3585: those keep every PC on its own views.
+                        bool pauseSchirm = false;
+                        if (ra == 0x00248A04u) { const uint32_t sp = GPR_U32(c, 29) & PS2_RAM_MASK; uint32_t r2 = 0; if (sp + 0x18u < PS2_RAM_SIZE) std::memcpy(&r2, r + sp + 0x10u, 4);
+                            // second try (j3586 A: the guest's Preferences screen, made by yet another function, still switched): only the
+                            // end of level screen itself switches, made by 0x222D60 (return 0x2233E0; GAME OVER / FAILED measured in j3585 B)
+                            pauseSchirm = r2 != 0x00222D60u + 0x680u; }
+                        if (voll && !pauseSchirm && ra == 0x00248A04u && ts2netplay::aktiv() && ts2netplay::ich() >= 1 && levelAb && g_ps2xInputTick.load(std::memory_order_relaxed) > levelAb + 600u)
                         {
                             auto q = [&](uint32_t a) { uint32_t v; std::memcpy(&v, r + (a & (PS2_RAM_SIZE - 4u)), 4); return v; };
                             const uint32_t gp = GPR_U32(c, 28) & PS2_RAM_MASK;
@@ -7642,7 +9203,7 @@ namespace
                             {
                                 endeGetauscht = true;
                                 const uint32_t pl = q(ts2G(9700u)) & PS2_RAM_MASK; const uint32_t anz = std::clamp<uint32_t>(q(ts2G(10940u)), 2u, 4u);
-                                uint32_t ziele[8] = {}; for (uint32_t k = 0; k < anz; ++k) { ziele[2 * k] = pl ? (q(pl + k * 3424u + 8u) & PS2_RAM_MASK) + 548u : 0u; ziele[2 * k + 1] = ts2A(0x004AF12Cu + k * 0x7C0u); }
+                                uint32_t ziele[8] = {}; for (uint32_t k = 0; k < anz; ++k) { ziele[2 * k] = pl ? (q(pl + k * 3424u + 8u) & PS2_RAM_MASK) + 548u : 0u; ziele[2 * k + 1] = (kTs2PalBuild ? 0x004AF12Cu + 0x8B0u : 0x004AF12Cu) + k * 0x7C0u;   /* PAL measured in V1 (palpc825): HUD frames at 0x4AF9DC / 0x4B019C, not +0x880 */ }
                                 for (uint32_t k = 0; k < 2u * anz; ++k)
                                 {
                                     if (!ziele[k] || ziele[k] >= PS2_RAM_SIZE - 0x100u) continue;
@@ -7651,7 +9212,7 @@ namespace
                                     SET_GPR_U32(c, 4, ziele[k]);
                                     if (zeigen) { SET_GPR_U32(c, 5, fx0); SET_GPR_U32(c, 6, fy0); SET_GPR_U32(c, 7, fx1); SET_GPR_U32(c, 8, fy1); }
                                     else { SET_GPR_U32(c, 5, 511u); SET_GPR_U32(c, 6, 447u); SET_GPR_U32(c, 7, 511u + (fx1 - fx0)); SET_GPR_U32(c, 8, 447u + (fy1 - fy0)); }
-                                    SET_GPR_U32(c, 31, 0x002143C4u); c->pc = 0x002143D0u; s_vpOrig(r, c, rt); *c = save;
+                                    TS2_HOSTRUF; SET_GPR_U32(c, 31, 0x002143C4u); c->pc = 0x002143D0u; s_vpOrig(r, c, rt); *c = save;
                                 }
                                 std::fprintf(stderr, "[koop] end of level: the guest shows player 1's views now\n");
                             }
@@ -7660,6 +9221,41 @@ namespace
                             if (erst && ex0 == 511 && ey0 == 447) { SET_GPR_U32(c, 5, 0u); SET_GPR_U32(c, 6, 0u); SET_GPR_U32(c, 7, static_cast<uint32_t>(ex1 - 511)); SET_GPR_U32(c, 8, static_cast<uint32_t>(ey1 - 447)); }
                             else if (erst && ex0 == 0 && ey0 == 0) { SET_GPR_U32(c, 5, 511u); SET_GPR_U32(c, 6, 447u); SET_GPR_U32(c, 7, static_cast<uint32_t>(511 + ex1)); SET_GPR_U32(c, 8, static_cast<uint32_t>(447 + ey1)); }
                             std::fprintf(stderr, "[koop] end screen viewport %06x: %s\n", GPR_U32(c, 4) & PS2_RAM_MASK, static_cast<int32_t>(GPR_U32(c, 5)) == 0 ? "shown (player 1's)" : "hidden");
+                        }
+                        // 8 Dec (video T3, j3600): Retry / Restart game start the level again WITHOUT the camera set-up calls above; the
+                        // game writes the split screen rects into the cameras itself and only the HUD frames come through here
+                        // (0x217450, rects 0 0 511 223 / 0 225 511 447): both PCs showed split screen after a retry. A HUD frame that is
+                        // neither the full picture nor the hidden corner means the cameras were reset: set them again (own = full,
+                        // others = corner, same sizes on every PC), and the end-of-level swap starts over. TS2_KOOP_RETRYVP=0 = old.
+                        if (voll && ra == 0x00217458u && ts2netplay::aktiv())
+                        {
+                            static const bool an = [] { const char *e = std::getenv("TS2_KOOP_RETRYVP"); return !(e && *e == '0'); }();
+                            auto q = [&](uint32_t a) { uint32_t v; std::memcpy(&v, r + (a & (PS2_RAM_SIZE - 4u)), 4); return v; };
+                            const uint32_t gp = GPR_U32(c, 28) & PS2_RAM_MASK; (void)gp;
+                            const uint32_t anzSp = q(ts2G(10940u)), a0 = GPR_U32(c, 4) & PS2_RAM_MASK;
+                            const uint32_t fx0 = q(ts2G(11936u)), fy0 = q(ts2G(11916u)), fx1 = q(ts2G(11932u)), fy1 = q(ts2G(11912u));
+                            const int32_t bw = int32_t(GPR_U32(c, 7)) - int32_t(GPR_U32(c, 5)), bh = int32_t(GPR_U32(c, 8)) - int32_t(GPR_U32(c, 6));
+                            const bool form = bw == int32_t(fx1 - fx0) && bh == int32_t(fy1 - fy0);
+                            // which player: by the rect itself (upper half = player 1, lower half = player 2). The HUD struct address
+                            // did not match on PAL (U3, palpc824: restart stayed in split screen), the rect needs no address
+                            int wer = -1; if (!form && bw == int32_t(fx1 - fx0) && bh > 0 && bh * 2 <= int32_t(fy1 - fy0) + 4) wer = int32_t(GPR_U32(c, 6)) > int32_t(fy0) ? 1 : 0;
+                            if (an && wer >= 0 && anzSp == 2u && uint32_t(wer) < anzSp && !form && fx1 > fx0 && fy1 > fy0)
+                            {
+                                const uint32_t pl = q(ts2G(9700u)) & PS2_RAM_MASK;
+                                const uint32_t cam = pl ? (q(pl + uint32_t(wer) * 3424u + 8u) & PS2_RAM_MASK) + 548u : 0u;
+                                const bool eigen = wer == ts2netplay::ich();
+                                const uint32_t n0 = eigen ? fx0 : 511u, n1 = eigen ? fy0 : 447u, n2 = eigen ? fx1 : 511u + (fx1 - fx0), n3 = eigen ? fy1 : 447u + (fy1 - fy0);
+                                if (cam && cam < PS2_RAM_SIZE - 0x100u)
+                                {
+                                    const R5900Context save = *c;
+                                    SET_GPR_U32(c, 4, cam); SET_GPR_U32(c, 5, n0); SET_GPR_U32(c, 6, n1); SET_GPR_U32(c, 7, n2); SET_GPR_U32(c, 8, n3);
+                                    TS2_HOSTRUF; SET_GPR_U32(c, 31, 0x002143C4u); c->pc = 0x002143D0u; s_vpOrig(r, c, rt); *c = save;
+                                }
+                                SET_GPR_U32(c, 5, n0); SET_GPR_U32(c, 6, n1); SET_GPR_U32(c, 7, n2); SET_GPR_U32(c, 8, n3);
+                                endeGetauscht = false; levelAb = g_ps2xInputTick.load(std::memory_order_relaxed);
+                                if (!eigen) { g_ps2xKoopVersteckTick.store(levelAb); g_ps2xKoopVersteckAnz.store(1, std::memory_order_relaxed); }
+                                std::fprintf(stderr, "[koop] level restarted: player %d's view %s again (HUD frame %06x came as %d x %d), tick %llu\n", wer + 1, eigen ? "full screen" : "hidden", a0, bw, bh, (unsigned long long)levelAb);
+                            }
                         }
                         if (voll && kamera && ts2netplay::aktiv())
                         {
@@ -7674,7 +9270,7 @@ namespace
                                 if (wer >= 0)
                                 {
                                     ts2koopbild::vp[wer].store(a0);
-                                    { if (wer != ts2netplay::ich()) g_ps2xKoopVersteckTick.store(g_ps2xInputTick.load(std::memory_order_relaxed)); }
+                                    { if (wer != ts2netplay::ich() && !ts2KoopNodraw()) { g_ps2xKoopVersteckTick.store(g_ps2xInputTick.load(std::memory_order_relaxed)); g_ps2xKoopVersteckAnz.store(std::max(1, ts2netplay::anzahl() - 1), std::memory_order_relaxed); } }   // the scissor fix is only for hidden views that are still drawn
                                     const uint32_t x0 = q(ts2G(11936u)), y0 = q(ts2G(11916u)), x1 = q(ts2G(11932u)), y1 = q(ts2G(11912u));
                                     if (wer == ts2netplay::ich()) { SET_GPR_U32(c, 5, x0); SET_GPR_U32(c, 6, y0); SET_GPR_U32(c, 7, x1); SET_GPR_U32(c, 8, y1); }
                                     else
@@ -7692,6 +9288,7 @@ namespace
                                         else if (wo == 'l') { SET_GPR_U32(c, 5, x0 - breit); SET_GPR_U32(c, 6, y0); SET_GPR_U32(c, 7, x1 - breit); SET_GPR_U32(c, 8, y1); }
                                         else { SET_GPR_U32(c, 5, x0 + breit); SET_GPR_U32(c, 6, y0); SET_GPR_U32(c, 7, x1 + breit); SET_GPR_U32(c, 8, y1); }
                                     }
+                                    for (int j = 0; j < 4; ++j) ts2koopbild::rect[wer][j].store(static_cast<int32_t>(GPR_U32(c, 5 + j))); ts2koopbild::rectTick[wer].store(static_cast<uint32_t>(g_ps2xInputTick.load(std::memory_order_relaxed)));
                                     static int n = 0; if (n < 12) { ++n; std::fprintf(stderr, "[koop] viewport player %d -> %s (struct %06x)\n", wer + 1, wer == ts2netplay::ich() ? "full screen" : "hidden", a0); }
                                 }
                                 else if (anzSp == 3u && ra == 0x002B8BC4u)
@@ -7717,6 +9314,11 @@ namespace
                             // no scripted presses, the steps below run on every PC at the same frame (deterministic runtime)
                             static int s_koop = [] { const char *e = std::getenv("TS2_KOOP_BOOT"); return e && *e ? 1 : 0; }();
                             if (s_koop == 1 && ts2fig::screen.load() == 0x00555468u) { s_koop = 2; ts2direkt::auftrag.store(4); }
+                            // j3609: on the title the profile table is still empty (the card's profiles are only listed, a profile is loaded when
+                            // it is picked), so this direct way cannot find it. The way back picks it like a player instead (lobby thread, below);
+                            // TS2_ZURUECK_DIREKT=1 = this research path.
+                            static int s_zurueckTitel = [] { const char *e = std::getenv("TS2_ZURUECK_PROFIL"), *d = std::getenv("TS2_ZURUECK_DIREKT"); return e && *e && d && *d == '1' ? 1 : 0; }();
+                            if (s_zurueckTitel == 1 && ts2fig::screen.load() == 0x00555468u) { s_zurueckTitel = 2; ts2direkt::auftrag.store(10); }
                         }
                         const int auf = ts2direkt::auftrag.load();
                         if (auf != 0 || ts2direkt::laeuft.load())
@@ -7725,8 +9327,23 @@ namespace
                             auto w = [&](uint32_t a, uint32_t v) { std::memcpy(r + (a & (PS2_RAM_SIZE - 4u)), &v, 4); };
                             auto ruf = [&](uint32_t adr, uint32_t a0 = 0, uint32_t a1 = 0) -> uint32_t {
                                 PS2Runtime::RecompiledFunction f = rt->lookupFunction(adr); if (!f) { std::fprintf(stderr, "[direkt] no function at %08x\n", adr); return 0xFFFFFFFFu; }
-                                const R5900Context save = *c; SET_GPR_U32(c, 4, a0); SET_GPR_U32(c, 5, a1); SET_GPR_U32(c, 31, 0x00252318u); c->pc = adr; f(r, c, rt);
+                                const R5900Context save = *c; SET_GPR_U32(c, 4, a0); SET_GPR_U32(c, 5, a1); TS2_HOSTRUF; SET_GPR_U32(c, 31, 0x00252318u); c->pc = adr; f(r, c, rt);
                                 if (c->pc != 0x00252318u) std::fprintf(stderr, "[direkt] %08x did not run to its end (pc %08x)\n", adr, c->pc);
+                                const uint32_t v = GPR_U32(c, 2); *c = save; return v; };
+                            // Like ruf, but follows the function through to its return: a recompiled function hands back to the
+                            // dispatcher (pc = next block) when it jumps out of its own code, e.g. signonNew 0x237998 (j3559: the
+                            // co-op boot got a garbage profile index for player 1 and his controls stayed empty, he could not move)
+                            auto rufGanz = [&](uint32_t adr, uint32_t a0 = 0, uint32_t a1 = 0) -> uint32_t {
+                                const R5900Context save = *c; SET_GPR_U32(c, 4, a0); SET_GPR_U32(c, 5, a1); TS2_HOSTRUF; SET_GPR_U32(c, 31, 0x00252318u); c->pc = adr;
+                                int schritte = 0;
+                                while (c->pc != 0x00252318u && schritte < 200000)
+                                {
+                                    PS2Runtime::RecompiledFunction f = rt->lookupFunction(c->pc);
+                                    if (!f) { std::fprintf(stderr, "[direkt] no function at %08x (from %08x)\n", c->pc, adr); break; }
+                                    f(r, c, rt); ++schritte;
+                                }
+                                if (c->pc != 0x00252318u) std::fprintf(stderr, "[direkt] %08x did not return after %d steps (pc %08x)\n", adr, schritte, c->pc);
+                                else if (schritte > 1) std::fprintf(stderr, "[direkt] %08x returned after %d steps\n", adr, schritte);
                                 const uint32_t v = GPR_U32(c, 2); *c = save; return v; };
                             const uint32_t gp = GPR_U32(c, 28) & PS2_RAM_MASK; const uint32_t fe = 0x01FB4ED0u;
                             const uint64_t tick = g_ps2xInputTick.load(std::memory_order_relaxed);
@@ -7739,6 +9356,28 @@ namespace
                                 ts2lobby::befehlExtern("direktfehler");
                                 ruf(0x003D5A98u, 0x000F1080u); };   // back to the lobby screen (kVollDesc)
                             if (auf == 9) abbruch(2, "lobby");
+                            else if (auf == 10)
+                            {   // 8 Dec: back from an online co-op round. The normal start stops on the title ("1 Player"...) and then on Select
+                                // Profile (j3605/j3606). The player's own profile (name kept when the round started) is set for player 1 as the
+                                // profile screen does (signonSet 0x238770), one local player, straight to the main menu. Not found: the title stays.
+                                ts2direkt::auftrag.store(0);
+                                std::string want = std::getenv("TS2_ZURUECK_PROFIL") ? std::getenv("TS2_ZURUECK_PROFIL") : ""; if (const size_t dp = want.find(':'); dp != std::string::npos) want = want.substr(dp + 1);
+                                const uint32_t tab = q(ts2G(0x2B14u)) & PS2_RAM_MASK; int idx = -1;
+                                for (int k = 0; k < 16 && tab >= 0x100000u && idx < 0; ++k)
+                                {
+                                    const uint32_t a0 = tab + uint32_t(k) * 0x20D4u; if (a0 + 16u >= PS2_RAM_SIZE) break;
+                                    char nm[17] = {}; std::memcpy(nm, r + a0, 16);
+                                    if (nm[0] && want == nm) idx = k;
+                                }
+                                if (idx >= 0)
+                                {
+                                    rufGanz(0x00238770u, 0u, uint32_t(idx));
+                                    w(ts2G(10940u), 1u); w(ts2G(0x1BB4u), 1u);
+                                    goTail = 0x003D5A98u; goA0 = 0x00555420u;
+                                    std::fprintf(stderr, "[direkt] back from co-op: profile '%s' (%d) loaded, main menu\n", want.c_str(), idx);
+                                }
+                                else std::fprintf(stderr, "[direkt] back from co-op: profile '%s' not in the table yet, title stays\n", want.c_str());
+                            }
                             else if (auf == 4)
                             {   // co-op boot, step 1 (title screen): one profile per player (signonNew 0x237998, signonSet 0x238770, as the
                                 // name keyboard and the profile screen do), local player count gp-10940, then straight to the main menu
@@ -7753,8 +9392,8 @@ namespace
                                     if (nm.empty()) nm = "PLAYER " + std::to_string(pl + 1);
                                     if (nm.size() > 15) nm.resize(15);
                                     const uint32_t na = 0x000F0E00u + uint32_t(pl) * 0x20u; std::memcpy(r + na, nm.c_str(), nm.size() + 1);
-                                    const uint32_t idx = ruf(0x00237998u, na);
-                                    ruf(0x00238770u, uint32_t(pl), idx);
+                                    const uint32_t idx = rufGanz(0x00237998u, na);
+                                    rufGanz(0x00238770u, uint32_t(pl), idx);
                                     std::fprintf(stderr, "[direkt] co-op: player %d profile '%s' -> %d\n", pl + 1, nm.c_str(), int(idx));
                                 }
                                 w(ts2G(10940u), uint32_t(n)); w(ts2G(0x1BB4u), uint32_t(n));   // gp-0x1BB4: the title's "N Players" choice (0x3F7B48/0x3F7EA0), the story start 0x3F93D8 takes the player count from it
@@ -7776,8 +9415,16 @@ namespace
                             else if (auf == 1 || auf == 2)
                             {
                                 std::string modus; int karte, figur; { std::lock_guard<std::mutex> l(ts2direkt::m); modus = ts2direkt::modusName; karte = ts2direkt::karte; figur = ts2direkt::figur; }
+                                {   // the lobby's names/ids are read when its screen is drawn; if that did not happen yet the id was 0 (j3567: picks 5 and 12
+                                    // both arrived as 0). The id comes straight from the game's list here: {id, ...} at 0x9000 + index * 0x20
+                                    int idx; { std::lock_guard<std::mutex> l(ts2direkt::m); idx = ts2direkt::figurIdx; }
+                                    if (idx >= 0 && idx < ts2fig::kN) { const uint32_t id = q(0x00009000u + uint32_t(idx) * 0x20u); if (id < 0x100u && int(id) != figur) { std::fprintf(stderr, "[direkt] character index %d -> id %u (lobby table had %d)\n", idx, id, figur); figur = int(id); } }
+                                }
                                 ts2direkt::auftrag.store(0); ts2direkt::laeuft.store(true); ts2direkt::seit = tick; ts2direkt::fehler.store(0); ts2direkt::gast = auf == 2; ts2direkt::gastBeigetreten = false; ts2direkt::kette.clear();
-                                ruf(0x003FB670u, 1);   // Network screen: network arcade (frontend state 13)
+                                // 16 Dec (rc17 check, 3-PC deathmatch j4572: host stuck loading level 0, L_0_AR.PAK searched forever): both setup
+                                // calls sometimes handed back to the dispatcher half way ("did not run to its end"), the match options and the level
+                                // were then never written. rufGanz follows a function through to its return (as for signonNew, j3559).
+                                rufGanz(0x003FB670u, 1);   // Network screen: network arcade (frontend state 13)
                                 if (auf == 1)
                                 {
                                     // mode by its name from the game's text table (mode table 0x4A8768, 0x1C per mode, +0x14 = two text ids)
@@ -7800,7 +9447,7 @@ namespace
                                         w(fe + 0x2Cu, uint32_t(mw)); w(fe + 0x30u, q(ts2A(0x004A8768u) + uint32_t(mw) * 0x1Cu));
                                         w(fe + 0x18u, uint32_t(karte)); w(fe + 0x1Cu, q(ts2A(0x004A8B04u) + uint32_t(karte) * 0x30u));
                                         // match options into the player profile (layout of the Options screen's store 0x3E5220)
-                                        const uint32_t S = ruf(0x002376C8u) & PS2_RAM_MASK, M = S + 0x24u + q(fe + 0x30u) * 0x14u;
+                                        const uint32_t S = rufGanz(0x002376C8u) & PS2_RAM_MASK, M = S + 0x24u + q(fe + 0x30u) * 0x14u;
                                         static const int32_t kOff[18] = {0x0, 0x4, 0x8, -0x100, 0x20, -0x104, -0x108, -0x10C, 0x18, 0x1C, -0x110, 0xC, 0x10, 0x14, -1, 0x4B4, 0x4B8, 0x4BC};
                                         int n = 0;
                                         for (int id = 0; id < 18 && S; ++id)
@@ -7959,7 +9606,7 @@ namespace
                     });
                     // the title screen's update (0x3F7628) has no prologue: the co-op boot's first step runs from here
                     static PS2Runtime::RecompiledFunction s_titelUpd = runtime.lookupFunction(0x003F7628u);
-                    if (s_titelUpd && std::getenv("TS2_KOOP_BOOT")) runtime.registerFunction(0x003F7628u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
+                    if (s_titelUpd && (std::getenv("TS2_KOOP_BOOT") || std::getenv("TS2_ZURUECK_PROFIL"))) runtime.registerFunction(0x003F7628u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
                         if (ts2direkt::lauf(r, c, rt)) return;
                         c->pc = 0x003F7628u; s_titelUpd(r, c, rt);
                     });
@@ -8038,7 +9685,7 @@ namespace
                         uint32_t m = 0;
                         auto menuArtig = [&](uint32_t x) { return x && x < PS2_RAM_SIZE - 0x400u && q(x + 0x390) > 20u && q(x + 0x390) < 400u; };
                         if (menuArtig(a0)) m = a0;
-                        else if (s_aktMenu && a0) { SET_GPR_U32(c, 4, a0); SET_GPR_U32(c, 31, 0x003E3F30u); c->pc = 0x0024D0D0u; s_aktMenu(r, c, rt); const uint32_t v = GPR_U32(c, 2) & PS2_RAM_MASK; *c = save; if (menuArtig(v)) m = v; }
+                        else if (s_aktMenu && a0) { SET_GPR_U32(c, 4, a0); TS2_HOSTRUF; SET_GPR_U32(c, 31, 0x003E3F30u); c->pc = 0x0024D0D0u; s_aktMenu(r, c, rt); const uint32_t v = GPR_U32(c, 2) & PS2_RAM_MASK; *c = save; if (menuArtig(v)) m = v; }
                         auto itemAt = [&](uint32_t k) { uint32_t it = q(m + 0x38C) & PS2_RAM_MASK; for (uint32_t j = 0; j < k && it; ++j) it = q(it + 0x4) & PS2_RAM_MASK; return it; };
                         if (ts2fig::wahl.load() && g_ps2xInputTick.load(std::memory_order_relaxed) < ts2fig::wahlAb.load() + 20u) { std::fprintf(stderr, "[lobby] Select Character: the opening press is ignored\n"); return; }
                         if (m && ts2fig::wahl.load())
@@ -8098,7 +9745,7 @@ namespace
                             if (want >= 0 && s_aktMenu)
                             {
                                 const R5900Context save = *c;
-                                SET_GPR_U32(c, 4, scr); SET_GPR_U32(c, 31, 0x003E4760u); c->pc = 0x0024D0D0u; s_aktMenu(r, c, rt); const uint32_t m = GPR_U32(c, 2) & PS2_RAM_MASK; *c = save;
+                                SET_GPR_U32(c, 4, scr); TS2_HOSTRUF; SET_GPR_U32(c, 31, 0x003E4760u); c->pc = 0x0024D0D0u; s_aktMenu(r, c, rt); const uint32_t m = GPR_U32(c, 2) & PS2_RAM_MASK; *c = save;
                                 if (m && m < PS2_RAM_SIZE - 0x400u && q(m + 0x390) > 20u && q(m + 0x390) < 400u)
                                 {
                                     uint32_t it = q(m + 0x38C) & PS2_RAM_MASK; const uint32_t n = q(m + 0x390);
@@ -8169,7 +9816,7 @@ namespace
                     {
                         const uint32_t id = q(it + 0x18);
                         uint32_t o = 0;
-                        if (s_optFinde && id < 0x100u) { SET_GPR_U32(c, 4, menu); SET_GPR_U32(c, 5, id); SET_GPR_U32(c, 31, 0x003E4EE8u); c->pc = 0x0024CF10u; s_optFinde(r, c, rt); o = GPR_U32(c, 2) & PS2_RAM_MASK; *c = save; }
+                        if (s_optFinde && id < 0x100u) { SET_GPR_U32(c, 4, menu); SET_GPR_U32(c, 5, id); TS2_HOSTRUF; SET_GPR_U32(c, 31, 0x003E4EE8u); c->pc = 0x0024CF10u; s_optFinde(r, c, rt); o = GPR_U32(c, 2) & PS2_RAM_MASK; *c = save; }
                         std::string wahl; uint32_t ch = q(it + 0x48) & PS2_RAM_MASK;
                         for (uint32_t n = 0; n < 40 && ch && ch < PS2_RAM_SIZE - 0x40u; ++n, ch = q(ch + 0x18) & PS2_RAM_MASK) wahl += "|" + str(q(ch + 0x4));
                         std::fprintf(stderr, "[opt]   id %d '%s' item %06x obj %06x n %u it44 %d obj44 %d choices %s\n", static_cast<int32_t>(id), str(q(it + 0x20)).c_str(), it, o, q(it + 0x40), static_cast<int32_t>(q(it + 0x44)), o && o < PS2_RAM_SIZE - 0x80u ? static_cast<int32_t>(q(o + 0x44)) : -9, wahl.c_str());
@@ -8190,7 +9837,7 @@ namespace
                     uint8_t *r; R5900Context *c; PS2Runtime *rt; R5900Context basis;
                     uint32_t basisSp() { R5900Context *b = &basis; return GPR_U32(b, 29); }
                     void ruf(PS2Runtime::RecompiledFunction f, uint32_t adr)
-                    { SET_GPR_U32(c, 29, basisSp() - 0x200u); SET_GPR_U32(c, 31, 0x00253F30u); c->pc = adr; f(r, c, rt); }
+                    { SET_GPR_U32(c, 29, basisSp() - 0x200u); TS2_HOSTRUF; SET_GPR_U32(c, 31, 0x00253F30u); c->pc = adr; f(r, c, rt); }
                     void frisch() { *c = basis; }
                     void schere(int x0, int y0, int x1, int y1)
                     {
@@ -8403,11 +10050,12 @@ namespace
                     }
                     const bool aktiv = g_ps2xInputTick.load(std::memory_order_relaxed) <= g_lobbyScreenTick.load() + 3u;
                     int p = -1; for (int i = 0; i < 2; ++i) if (aktiv && s_panelBereit[i] && s_panelZiel[i] == m) p = i;
+                    { static const bool aus = [] { const char *e = std::getenv("TS2_LOBBY_PANELS"); return e && *e == 'd'; }(); if (aus) p = -1; }   // research 11 Dec
                     if (p < 0 || !s_rahmenGrund || !s_schere) { s_menuZeichnenOrig(r, c, rt); return; }
                     const R5900Context save = *c;
-                    SET_GPR_U32(c, 4, 0u); SET_GPR_U32(c, 5, 0u); SET_GPR_U32(c, 6, 0x200u); SET_GPR_U32(c, 7, 0x1C0u); SET_GPR_U32(c, 31, 0x00253F30u);
+                    SET_GPR_U32(c, 4, 0u); SET_GPR_U32(c, 5, 0u); SET_GPR_U32(c, 6, 0x200u); SET_GPR_U32(c, 7, 0x1C0u); TS2_HOSTRUF; SET_GPR_U32(c, 31, 0x00253F30u);
                     c->pc = 0x00343C48u; s_schere(r, c, rt);
-                    *c = save; SET_GPR_U32(c, 4, kPanelMenu[p]); SET_GPR_U32(c, 31, 0x00253F30u); c->pc = 0x0024E5A0u; s_rahmenGrund(r, c, rt);
+                    *c = save; SET_GPR_U32(c, 4, kPanelMenu[p]); TS2_HOSTRUF; SET_GPR_U32(c, 31, 0x00253F30u); c->pc = 0x0024E5A0u; s_rahmenGrund(r, c, rt);
                     *c = save; s_menuZeichnenOrig(r, c, rt);
                     const R5900Context fertig = *c;
                     // ---- the party as player bars (Halo style in TS2 colours): one bar per slot in the party panel, team
@@ -8426,7 +10074,8 @@ namespace
                                 std::memcpy(r + ta, t.c_str(), std::min<size_t>(t.size() + 1, 0x3F)); r[ta + 0x3F] = 0; z.text(ta, x, y, farbe); };
                             schreib(0x000F3440u, s_kartenStatus, static_cast<float>(px + 12), static_cast<float>(py + 8));
                             const int bx0 = px + 10, by0 = py + 30, bx1 = px + pw - 10, by1 = py + ph - 10;
-                            if (tex >= 0 && tex < 0x800)
+                            static const bool kartenBild = [] { const char *e = std::getenv("TS2_LOBBY_KARTENBILD"); return !(e && *e == '0'); }();   // research 11 Dec (match-end hang)
+                            if (kartenBild && tex >= 0 && tex < 0x800)
                             {
                                 z.rechteck(bx0 - 1, by0 - 1, bx1 + 1, by0, 0x4060B400u); z.rechteck(bx0 - 1, by1, bx1 + 1, by1 + 1, 0x4060B400u);   // light edge: four thin lines,
                                 z.rechteck(bx0 - 1, by0, bx0, by1, 0x4060B400u); z.rechteck(bx1, by0, bx1 + 1, by1, 0x4060B400u);                 // nothing bright under the picture
@@ -8567,15 +10216,17 @@ namespace
                     s_menuGlanzOrig(r, c, rt);
                     const bool aktiv = g_ps2xInputTick.load(std::memory_order_relaxed) <= g_lobbyScreenTick.load() + 3u;
                     if (!aktiv || m != s_vollMenu || !s_rahmenLinie || !s_rahmenGlanz) return;
+                    { static const bool aus = [] { const char *e = std::getenv("TS2_LOBBY_PANELS"); return e && *e == 'g'; }(); if (aus) return; }   // research 11 Dec
                     const R5900Context nach = *c;
                     for (int p = 0; p < 2; ++p)
                     {
-                        if (!s_panelBereit[p]) continue;
+                        if (!s_panelBereit[p] || s_panelOhneLinie[p]) continue;
                         auto ruf = [&](PS2Runtime::RecompiledFunction f, uint32_t adr, uint32_t a1) {
-                            *c = save; SET_GPR_U32(c, 4, kPanelMenu[p]); SET_GPR_U32(c, 5, a1); SET_GPR_U32(c, 31, 0x00253FB8u); c->pc = adr; f(r, c, rt); };
-                        ruf(s_rahmenLinie, 0x0024EF80u, 0u);
-                        ruf(s_rahmenLinie, 0x0024EF80u, 1u);
-                        if (p == 1) ruf(s_rahmenGlanz, 0x0024F9B8u, 0u);   // light rays only once on the right (both panels: too bright)
+                            *c = save; SET_GPR_U32(c, 4, kPanelMenu[p]); SET_GPR_U32(c, 5, a1); TS2_HOSTRUF; SET_GPR_U32(c, 31, 0x00253FB8u); c->pc = adr; f(r, c, rt); };
+                        static const char modus = [] { const char *e = std::getenv("TS2_LOBBY_PANELS"); return e ? *e : '-'; }();   // research 11 Dec
+                        if (modus != 'G') { ruf(s_rahmenLinie, 0x0024EF80u, 0u);
+                        ruf(s_rahmenLinie, 0x0024EF80u, 1u); }
+                        if (p == 1 && modus != 'L') ruf(s_rahmenGlanz, 0x0024F9B8u, 0u);   // light rays only once on the right (both panels: too bright)
                     }
                     static const bool raster = std::getenv("TS2_TEX_RASTER") != nullptr;
                     if (raster)
@@ -8616,7 +10267,7 @@ namespace
                     {
                         const R5900Context save = *c;
                         auto rufe = [&](PS2Runtime::RecompiledFunction f, uint32_t adr, uint32_t a0, uint32_t a1, uint32_t a2) -> uint32_t {
-                            SET_GPR_U32(c, 4, a0); SET_GPR_U32(c, 5, a1); SET_GPR_U32(c, 6, a2); SET_GPR_U32(c, 31, 0x003E9E28u);
+                            SET_GPR_U32(c, 4, a0); SET_GPR_U32(c, 5, a1); SET_GPR_U32(c, 6, a2); TS2_HOSTRUF; SET_GPR_U32(c, 31, 0x003E9E28u);
                             c->pc = adr; f(r, c, rt); return GPR_U32(c, 2); };
                         auto w32 = [&](uint32_t a, uint32_t v) { std::memcpy(r + (a & (PS2_RAM_SIZE - 4u)), &v, 4); };
                         auto r32 = [&](uint32_t a) { uint32_t v; std::memcpy(&v, r + (a & (PS2_RAM_SIZE - 4u)), 4); return v; };
@@ -8764,7 +10415,7 @@ namespace
                     {
                         const R5900Context save = *c;
                         auto rufe = [&](PS2Runtime::RecompiledFunction f, uint32_t adr, uint32_t a0, uint32_t a1, uint32_t a2) -> uint32_t {
-                            SET_GPR_U32(c, 4, a0); SET_GPR_U32(c, 5, a1); SET_GPR_U32(c, 6, a2); SET_GPR_U32(c, 31, 0x003E9E28u);
+                            SET_GPR_U32(c, 4, a0); SET_GPR_U32(c, 5, a1); SET_GPR_U32(c, 6, a2); TS2_HOSTRUF; SET_GPR_U32(c, 31, 0x003E9E28u);
                             c->pc = adr; f(r, c, rt); return GPR_U32(c, 2); };
                         auto w32 = [&](uint32_t a, uint32_t v) { std::memcpy(r + (a & (PS2_RAM_SIZE - 4u)), &v, 4); };
                         auto r32 = [&](uint32_t a) { uint32_t v; std::memcpy(&v, r + (a & (PS2_RAM_SIZE - 4u)), 4); return v; };
@@ -8940,6 +10591,17 @@ namespace
                         auto si = [&](uint32_t a) { return static_cast<float>(static_cast<int32_t>(q(a))); };
                         const uint32_t n = q(m + 0xAC), pts = q(m + 0xBC) & PS2_RAM_MASK;
                         if (n < 2 || n > 0x50 || !pts || pts >= (PS2_RAM_SIZE - 0x2000u)) continue;
+                        // 11 Dec 2026 (match-end hang): the outline routines (0x24EF80 lines, 0x24F9B8 rays) walk the points from
+                        // the split index +0xB0 to the end and from 0 to it. After a match the left box keeps +0xB0 = n (its glow
+                        // does not run), so the copies walked one point past the copied outline into the stand-in menus and on into
+                        // the game thread's stack (thread 3 died at 0x8 / 0xF900 at the next map vote). The copy gets the index wrapped.
+                        const uint32_t splitAlt = q(m + 0xB0);   // j4111/j4112: wrapping it to 0 or n-1 still hung in the outline walkers
+                        // 15 Dec 2026: split == n is the normal state on the first build too (glow not run yet), so skipping the whole
+                        // panel left the lobby and server browser empty (regression vs 1.5.1). Now only the outline lines/rays are skipped;
+                        // background, texts, bars and the map picture are drawn.
+                        s_panelOhneLinie[p] = splitAlt >= n;
+                        const uint32_t split = s_panelOhneLinie[p] ? 0u : splitAlt;
+                        if (s_panelOhneLinie[p]) { static int nLog = 0; if (nLog++ < 3) std::fprintf(stderr, "[Online+] panel %d: outline split %u of %u points - panel without outline lines\n", p, splitAlt, n); }
                         const uint32_t dm = kPanelMenu[p], dp = kPanelPunkte[p];
                         std::memcpy(r + dm, r + m, 0x400);
                         for (uint32_t off : {0x10u, 0x14u, 0x18u, 0x1Cu, 0x20u, 0x28u, 0x34u, 0x38u, 0x3Cu, 0x40u, 0x44u, 0x48u}) std::memcpy(r + dm + off, r + ro + off, 4);
@@ -8958,8 +10620,9 @@ namespace
                             std::memcpy(r + pa, &x, 4); std::memcpy(r + pa + 4, &y, 4); std::memcpy(r + pa + 8, &sx, 4); std::memcpy(r + pa + 12, &sy, 4);
                         }
                         std::memcpy(r + dm + 0xBC, &dp, 4);
+                        std::memcpy(r + dm + 0xB0, &split, 4);
                         const uint32_t null = 0; std::memcpy(r + ro + 0xAC, &null, 4);   // the side menu's own (collapsed) frame and background stay off
-                        s_panelBereit[p] = true;
+                        { static const bool an = [] { const char *e = std::getenv("TS2_LOBBY_PANELS"); return !(e && *e == '0'); }(); s_panelBereit[p] = an; }   /* research 11 Dec */
                     }
                 });
                 // ---- native co-op lobby page (story co-op online): rows from ts2lobby, refreshed while it is open ----
@@ -8977,7 +10640,7 @@ namespace
                     {
                         const R5900Context save = *c;
                         auto rufe = [&](PS2Runtime::RecompiledFunction f, uint32_t adr, uint32_t a0, uint32_t a1, uint32_t a2) -> uint32_t {
-                            SET_GPR_U32(c, 4, a0); SET_GPR_U32(c, 5, a1); SET_GPR_U32(c, 6, a2); SET_GPR_U32(c, 31, 0x003E9E28u);
+                            SET_GPR_U32(c, 4, a0); SET_GPR_U32(c, 5, a1); SET_GPR_U32(c, 6, a2); TS2_HOSTRUF; SET_GPR_U32(c, 31, 0x003E9E28u);
                             c->pc = adr; f(r, c, rt); return GPR_U32(c, 2); };
                         auto w32 = [&](uint32_t a, uint32_t v) { std::memcpy(r + (a & (PS2_RAM_SIZE - 4u)), &v, 4); };
                         auto r32 = [&](uint32_t a) { uint32_t v; std::memcpy(&v, r + (a & (PS2_RAM_SIZE - 4u)), 4); return v; };
@@ -9085,6 +10748,9 @@ namespace
                         { std::lock_guard<std::mutex> lk(g_opServerM); g_opServerWahl = s_browserAdr[static_cast<size_t>(i)]; }
                         ::ps2xGsBridgeText(4, s_browserAdr[static_cast<size_t>(i)].c_str());
                         std::fprintf(stderr, "[Online+] server chosen: %s\n", s_browserAdr[static_cast<size_t>(i)].c_str());
+                        // #60 (12 Dec): straight to the Server Browser on that gateway (all games, co-op too), not the game's old
+                        // LAN menu (Join Game hung on CONNECTING LAN, Network Settings crashed)
+                        if (s_screen) { ts2lobby::art.store(1); ts2lobby::neuerServer(); ts2lobby::zeigen(); SET_GPR_U32(c, 4, kVollDesc); c->pc = 0x003D5A98u; s_screen(r, c, rt); return; }
                         if (s_netzMenue) { c->pc = 0x003E9C70u; s_netzMenue(r, c, rt); return; }
                     }
                     else if (i == kBrowserN - 2) ::ps2xGsBridgeOption(28, 1);   // Refresh
@@ -9146,7 +10812,7 @@ namespace
                         const R5900Context save = *c;
                         SET_GPR_U32(c, 4, 0u); SET_GPR_U32(c, 5, static_cast<uint32_t>(std::clamp(typ, 1, 6))); SET_GPR_U32(c, 6, kPuffer);
                         float null = 0.0f; std::memcpy(&c->f[12], &null, 4);
-                        SET_GPR_U32(c, 31, 0x00367B60u); c->pc = 0x0032A9B0u;
+                        TS2_HOSTRUF; SET_GPR_U32(c, 31, 0x00367B60u); c->pc = 0x0032A9B0u;
                         s_melden(r, c, rt);
                         *c = save;
                         drin = false;
@@ -9154,6 +10820,25 @@ namespace
                         if (lg) std::fprintf(stderr, "[melde] type %d: %s\n", typ, t.c_str());
                     });
             }
+        }
+        // 8 Dec (user screenshot, video j3655): in online co-op the Preferences (and Controls) screen of the pause menu was squeezed
+        // into the top left with the rows cut off by the ring graphic. The screen gets the full viewport (vplog: 0 0 511 447), but
+        // its layout asks 0x367B60 (players on screen) and picks the split screen layout for 2, 3 or 4 players. Every PC shows
+        // its own player full screen, so those screens are laid out for one player. UI layout only, the same on every PC.
+        // Range = the Controls and Preferences screens 0x21F478..0x2210C8 (PAL via the address table). TS2_KOOP_MENU1=0 = old way.
+        {
+            static PS2Runtime::RecompiledFunction s_anzMenu = runtime.lookupFunction(0x00367B60u);
+            if (s_anzMenu)
+                runtime.registerFunction(0x00367B60u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
+                    static const bool an = [] { const char *e = std::getenv("TS2_KOOP_MENU1"); return !(e && *e == '0') && std::getenv("TS2_KOOP_SPLIT") == nullptr; }();
+                    const uint32_t ra = GPR_U32(c, 31);
+                    s_anzMenu(r, c, rt);
+                    if (an && ra >= 0x0021F478u && ra < 0x002210C8u && ts2netplay::aktiv())
+                    {
+                        static bool gemeldet = false; if (!gemeldet) { gemeldet = true; std::fprintf(stderr, "[koop] pause menu screen laid out for one player (was %u, caller %06x)\n", GPR_U32(c, 2), ra); }
+                        SET_GPR_U32(c, 2, 1u);
+                    }
+                });
         }
         // Diagnosis: how often do the GS handler (frame done, INTC 0) and the render timeout alarm fire?
         static PS2Runtime::RecompiledFunction s_origGs = runtime.lookupFunction(0x0020267Cu);
@@ -9282,6 +10967,7 @@ namespace ts2netz
         std::string host, name, passwort;
         uint16_t port = kStandardPort;
         bool log = false;
+        bool anonym = false;   // online_anonym=1 / TS2_ONLINE_ANONYM=1: random name per session, no Online+ profile, no stats
     };
 
     inline std::string trim(std::string s)
@@ -9295,17 +10981,52 @@ namespace ts2netz
     // Settings file of the game menu (ESC/F1 -> Online): <XDG_CONFIG_HOME|~/.config>/<PS2XGS_CFGNAME>/einstellungen.ini
     inline std::string iniPfad()
     {
-        if (const char *c = std::getenv("PS2XGS_CFG"); c && *c) return c;
-        const char *xdg = std::getenv("XDG_CONFIG_HOME");
-        const char *home = std::getenv("HOME");
-        const char *name = std::getenv("PS2XGS_CFGNAME");
-        const std::string basis = xdg && *xdg ? std::string(xdg) : std::string(home ? home : ".") + "/.config";
-        return basis + "/" + (name && *name ? name : "ts2-recomp") + "/einstellungen.ini";
+        return ts2OptPfad();   // 5 Dec: same rule as the Crystal Cut options (Windows: %APPDATA%\ts2-recomp)
     }
 
     // Online+ profile: a random id + secret key, created once and kept in onlineplus_profil.ini next to the settings
     // (the launcher's update backups include it). The server keeps level/XP per id, so the rank stays with the player
     // on every server and computer; nobody else can write to it without the key. No personal data is involved.
+    // 9 Dec (community servers): SHA-256 for the per-server Online+ identity. Every server except the official gateway
+    // gets an id and key derived from the own ones and the server address: a server operator can neither recognise a
+    // player on other servers nor use the key there. The official gateway keeps the original pair (existing ranks).
+    inline std::string sha256Hex(const std::string &msg)
+    {
+        static const uint32_t K[64] = {0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+            0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+            0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+            0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2};
+        uint32_t h[8] = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
+        std::string m = msg; const uint64_t bits = uint64_t(msg.size()) * 8u;
+        m.push_back(char(0x80)); while (m.size() % 64u != 56u) m.push_back('\0');
+        for (int i = 7; i >= 0; --i) m.push_back(char((bits >> (i * 8)) & 0xFFu));
+        auto rotr = [](uint32_t x, int n) { return (x >> n) | (x << (32 - n)); };
+        for (size_t o = 0; o < m.size(); o += 64)
+        {
+            uint32_t w[64];
+            for (int i = 0; i < 16; ++i) w[i] = (uint32_t(uint8_t(m[o + 4*i])) << 24) | (uint32_t(uint8_t(m[o + 4*i + 1])) << 16) | (uint32_t(uint8_t(m[o + 4*i + 2])) << 8) | uint32_t(uint8_t(m[o + 4*i + 3]));
+            for (int i = 16; i < 64; ++i) { const uint32_t s0 = rotr(w[i-15],7) ^ rotr(w[i-15],18) ^ (w[i-15] >> 3), s1 = rotr(w[i-2],17) ^ rotr(w[i-2],19) ^ (w[i-2] >> 10); w[i] = w[i-16] + s0 + w[i-7] + s1; }
+            uint32_t a=h[0],b=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],hh=h[7];
+            for (int i = 0; i < 64; ++i)
+            {
+                const uint32_t S1 = rotr(e,6) ^ rotr(e,11) ^ rotr(e,25), ch = (e & f) ^ (~e & g), t1 = hh + S1 + ch + K[i] + w[i];
+                const uint32_t S0 = rotr(a,2) ^ rotr(a,13) ^ rotr(a,22), mj = (a & b) ^ (a & c) ^ (b & c), t2 = S0 + mj;
+                hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+            }
+            h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d; h[4]+=e; h[5]+=f; h[6]+=g; h[7]+=hh;
+        }
+        char out[65]; for (int i = 0; i < 8; ++i) std::snprintf(out + i * 8, 9, "%08x", h[i]);
+        return std::string(out, 64);
+    }
+    // id/key for one server: the official gateway gets the stored pair, every other server its own derived pair (32 hex each)
+    inline void profilFuerServer(std::string &id, std::string &schluessel, const std::string &host, uint16_t port)
+    {
+        const std::string adr = host + ":" + std::to_string(port);
+        if (adr == kStandardGateway) { std::fprintf(stderr, "[ONLINE] Online+ profile: official server, own id\n"); return; }
+        std::fprintf(stderr, "[ONLINE] Online+ profile: id derived for this server\n");
+        id = sha256Hex("TS2OP-id|" + schluessel + "|" + adr).substr(0, 32);
+        schluessel = sha256Hex("TS2OP-key|" + schluessel + "|" + adr).substr(0, 32);
+    }
     std::string profilDatei() { std::string p = iniPfad(); const size_t e = p.find_last_of("/\\"); return (e == std::string::npos ? std::string(".") : p.substr(0, e)) + "/onlineplus_profil.ini"; }
     bool profil(std::string &id, std::string &schluessel)
     {
@@ -9345,6 +11066,7 @@ namespace ts2netz
                 if (key == "online_server") server = val;
                 else if (key == "online_name") name = val;
                 else if (key == "online_passwort") pw = val;
+                else if (key == "online_anonym") c.anonym = (val == "1");
             }
         }
 #endif
@@ -9352,6 +11074,8 @@ namespace ts2netz
         if (const char *e = std::getenv("TS2_ONLINE_SERVER")) server = e;
         if (const char *e = std::getenv("TS2_ONLINE_NAME")) name = e;
         if (const char *e = std::getenv("TS2_ONLINE_PASSWORT")) pw = e;
+        if (const char *e = std::getenv("TS2_ONLINE_ANONYM")) c.anonym = (*e == '1');
+        if (c.anonym) name.clear();   // anonymous: never the saved name, a fresh random one below
         // never the system user name (it would be sent to a public server): a neutral default instead
         if (name.empty()) { std::random_device rd; name = "Player" + std::to_string(1000 + rd() % 9000); }
         server = trim(server);
@@ -9413,7 +11137,7 @@ namespace ts2netz
     inline uint16_t get16(const uint8_t *p) { return uint16_t(p[0] | (p[1] << 8)); }
     inline uint32_t get32(const uint8_t *p) { return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24); }
 
-    struct Datagramm { uint32_t vip; uint16_t port; std::string daten; };
+    struct Datagramm { uint32_t vip; uint16_t port; std::string daten; std::chrono::steady_clock::time_point an = std::chrono::steady_clock::now(); };   // an: arrival (18 Dec, TS2_NETZSTAT)
     struct PingAntwort { uint32_t vip; uint16_t id; };
 
     struct Sock
@@ -9629,8 +11353,11 @@ namespace ts2netz
                 zustand = 2;
                 {
                     std::string id, sl;
-                    if (profil(id, sl))
+                    const Konfig &kw = konfig();
+                    if (kw.anonym) std::fprintf(stderr, "[ONLINE] anonymous: no Online+ profile, no stats, name %s\n", kw.name.c_str());
+                    if (!kw.anonym && profil(id, sl))
                     {
+                        profilFuerServer(id, sl, kw.host, kw.port);
                         std::string pr;
                         auto bytes = [&](const std::string &h) { for (size_t i = 0; i + 1 < h.size(); i += 2) pr.push_back(char(std::stoi(h.substr(i, 2), nullptr, 16))); };
                         bytes(id); bytes(sl);
@@ -9800,7 +11527,7 @@ namespace ts2netz
                     if (udp >= 0) { std::string q("T2IN", 4); put32(q, 0x54533249u); (void)::sendto(udp, q.data(), int(q.size()), 0, reinterpret_cast<sockaddr *>(&srv), srvLen); }   // how many are online
                     // Online+: report hits/kills to the server (servers without Online+ ignore the message)
                     const uint32_t h = g_opTrefferOffen.exchange(0), k = g_opKillsOffen.exchange(0);
-                    if (h || k) { std::string st; put32(st, h); put32(st, k); senden(M_OPSTAT, st); }
+                    if ((h || k) && !konfig().anonym) { std::string st; put32(st, h); put32(st, k); senden(M_OPSTAT, st); }
                 }
                 bool schreiben;
                 { std::lock_guard<std::mutex> l(ausM); schreiben = !aus.empty(); }
@@ -10163,7 +11890,23 @@ namespace ts2netz
             if (!s || !a1 || !a2 || !a3 || !t1) { r = 2; break; }
             g16(rdram, t1, 0);
             r = 0;
+            // 18 Dec 2026 (online deathmatch: 20 % of the game frames need two VBlanks, offline 3-7 %): TS2_NETZSTAT=1 prints every
+            // 10 s how often the game asks for a datagram, how often nothing is there, and how long the delivered ones had waited
+            static const bool nst = std::getenv("TS2_NETZSTAT") != nullptr;
+            static uint64_t nAufr = 0, nLeer = 0, nDa = 0; static double alterSum = 0, alterMax = 0; static auto nseit = std::chrono::steady_clock::now();
+            if (nst)
+            {
+                ++nAufr; if (s->rx.empty()) ++nLeer;
+                const auto jetzt = std::chrono::steady_clock::now();
+                if (jetzt - nseit > std::chrono::seconds(10))
+                {
+                    std::fprintf(stderr, "[netz] RecvFrom calls %llu, empty %llu, delivered %llu, waited avg %.2f ms max %.2f ms, queued now %zu\n", (unsigned long long)nAufr, (unsigned long long)nLeer,
+                                 (unsigned long long)nDa, nDa ? alterSum / double(nDa) : 0.0, alterMax, s->rx.size());
+                    nAufr = nLeer = nDa = 0; alterSum = alterMax = 0; nseit = jetzt;
+                }
+            }
             if (s->rx.empty()) break;
+            if (nst) { const double a = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - s->rx.front().an).count(); ++nDa; alterSum += a; alterMax = std::max(alterMax, a); }
             Datagramm d = std::move(s->rx.front());
             s->rx.pop_front();
             const uint32_t n = std::min<uint32_t>(t0 & 0xFFFF, uint32_t(d.daten.size()));
@@ -10293,6 +12036,81 @@ namespace ts2farbe
 #if TS2_NETZ_SOCKETS && !defined(_WIN32)
 extern char **environ;
 #endif
+// 8 Dec (user: "Online co-op must work in every way, no clicking through menus"): after a co-op round (Quit from the pause
+// menu or GAME OVER, end of the story) the co-op process landed in the plain main menu in front of "Autosaving Player 1, Select
+// MEMORY CARD slot", with no way back into the online lobby (video j3604 W2). The co-op restart below changes these variables;
+// their values from before are kept as TS2_KOOPALT_<name> ("=value" or "-" = was not set), so the way back restores the
+// player's own start exactly (own memory card, settings file, edition) and the lobby comes up by itself.
+static const char *const kTs2KoopEnv[] = {"PS2XGS_CAPTURE", "PS2XGS_MENU_TAB", "TS2_NETPLAY", "TS2_NETPLAY_N", "TS2_NETPLAY_SESSION", "TS2_MCROOT",
+    "PS2XGS_CFG", "PS2XGS_CFG_SPIEL", "PS2X_NETPLAY_TIME", "PS2X_EE_LOOP_CYCLES", "PS2X_EE_CALL_CYCLES", "TS2_KOOP_BOOT", "TS2_KOOP_NAMEN",
+    "TS2_KOOP_AUTOPILOT", "PS2XGS_EDITION", "TS2_IMPACT", "TS2_MULTITAP", "SOTC_INPUT",
+    "PS2X_DETERMINISTIC"};   // set by the co-op process itself (TS2_NETPLAY): kept on, the way back ran as a netplay process without the lobby (j3611)
+static void ts2UnsetEnv(const char *k)
+{
+#ifdef _WIN32
+    _putenv_s(k, "");
+#else
+    unsetenv(k);
+#endif
+}
+static void ts2KoopEnvMerken()
+{
+    for (const char *k : kTs2KoopEnv)
+    {
+        const std::string alt = std::string("TS2_KOOPALT_") + k;
+        if (std::getenv(alt.c_str())) continue;   // already kept (never overwrite the player's own start with co-op values)
+        const char *v = std::getenv(k);
+        ts2SetEnv(alt.c_str(), v ? (std::string("=") + v).c_str() : "-");
+    }
+}
+static void ts2KoopEnvZurueck()
+{
+    for (const char *k : kTs2KoopEnv)
+    {
+        const std::string alt = std::string("TS2_KOOPALT_") + k; const char *v = std::getenv(alt.c_str());
+        if (!v) continue;
+        if (v[0] == '=' && v[1]) ts2SetEnv(k, v + 1); else ts2UnsetEnv(k);
+        ts2UnsetEnv(alt.c_str());
+    }
+}
+// the same program again with the current environment (Windows: new process, Linux: execve with every descriptor closed on exec)
+[[noreturn]] static void ts2ProzessNeu()
+{
+    std::fflush(stdout); std::fflush(stderr);
+#ifdef _WIN32
+    wchar_t exe[MAX_PATH] = {}; ::GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    STARTUPINFOW si{}; si.cb = sizeof(si); PROCESS_INFORMATION pi{};
+    std::wstring cmd = ::GetCommandLineW();
+    if (::CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) { ::CloseHandle(pi.hThread); ::CloseHandle(pi.hProcess); }
+    ::ExitProcess(0);
+#else
+    std::vector<std::string> args; { std::ifstream f("/proc/self/cmdline", std::ios::binary); std::string a; while (std::getline(f, a, '\0')) args.push_back(a); }
+    std::vector<char *> argv; for (auto &a : args) argv.push_back(a.data()); argv.push_back(nullptr);
+    for (int fd = 3; fd < 4096; ++fd) ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+    ::execve("/proc/self/exe", argv.data(), environ);
+    std::fprintf(stderr, "[lobby] restart failed\n"); std::_Exit(1);
+#endif
+}
+[[noreturn]] void ts2KoopZurueckLobby(const char *grund)
+{
+    const char *np = std::getenv("TS2_NETPLAY"); const bool host = np && std::strcmp(np, "vhost") == 0;
+    const char *se = std::getenv("TS2_NETPLAY_SESSION"); const std::string ses = se ? se : "0";
+    int lv = 0, sw = 1, n = 2; if (const char *e = std::getenv("TS2_KOOP_BOOT")) std::sscanf(e, "%d:%d:%d", &lv, &sw, &n);
+    std::fprintf(stderr, "[koop] round over (%s): back into the lobby as %s, session %s\n", grund, host ? "host" : "guest", ses.c_str());
+    const std::string capJetzt = std::getenv("PS2XGS_CAPTURE") ? std::getenv("PS2XGS_CAPTURE") : "";
+    ts2KoopEnvZurueck();
+    // a running video recording (tests) goes on in a third file
+    if (!capJetzt.empty()) { std::string c2 = capJetzt; const size_t pkt = c2.rfind('.'); c2.insert(pkt == std::string::npos ? c2.size() : pkt, "_back"); ts2SetEnv("PS2XGS_CAPTURE", c2.c_str()); }
+    // test runs: the lobby test script must not start a new round by itself, the scripted pad input of the first start must not replay
+    ts2UnsetEnv("TS2_LOBBY_TEST");
+    { const char *ti = std::getenv("TS2_ZURUECK_TEST_INPUT"); if (std::getenv("SOTC_INPUT")) ts2SetEnv("SOTC_INPUT", ti ? ti : ""); }
+    if (const char *te = std::getenv("TS2_ZURUECK_TEST_EXIT"); te && *te) ts2SetEnv("SOTC_EXIT_TICK", te);   // test runs: how long the way back runs
+    std::fprintf(stderr, "[koop] own profile for the way back: '%s'\n", std::getenv("TS2_KOOPALT_PROFIL") ? std::getenv("TS2_KOOPALT_PROFIL") : "(none)");
+    if (const char *pn = std::getenv("TS2_KOOPALT_PROFIL"); pn && *pn) { const std::string v = pn; ts2SetEnv("TS2_ZURUECK_PROFIL", v.c_str()); ts2UnsetEnv("TS2_KOOPALT_PROFIL"); }
+    ts2SetEnv("TS2_ZURUECK", (host ? "host:" + ses + ":" + std::to_string(lv) + ":" + std::to_string(sw) : "guest:" + ses).c_str());
+    ts2ProzessNeu();
+}
+
 namespace ts2lobby
 {
 #if TS2_NETZ_SOCKETS
@@ -10302,7 +12120,7 @@ namespace ts2lobby
     // message changed, mixed lobbies of 1.4.x and 1.5 would hang at the start. Hosts send it at the end of the announce,
     // guests at the end of the join (older builds send neither = 1). A 1.5 guest does not join another build and says why;
     // a 1.5 host turns an older guest away (that one reads "The lobby is full").
-    constexpr uint8_t kBau = 2;
+    constexpr uint8_t kBau = 3;   // 3 since 8 Dec: netplay inputs carry the mouse turn (packet type 4)
     // Region byte after kBau (3 Dec, user + Lukas test: PAL host, USA guest in story co-op -> desync from the first second).
     // 1 = USA, 2 = PAL, 0 = unknown (older builds: not checked).
     constexpr uint8_t kRegion = kTs2PalBuild ? 2 : 1;
@@ -10351,6 +12169,7 @@ namespace ts2lobby
     static uint32_t s_session = 0, s_hostVip = 0;
     static std::vector<Mitglied> s_mitglieder;      // host: everyone incl. himself; guest: copy of the host's list
     static std::atomic<int> s_koopLevel{0}, s_koopStufe{1};
+    static std::atomic<uint32_t> s_wiederSession{0};   // back from a co-op round: the host opens the lobby again under the same session, the guests find it
     static const char *const kKoopLevel[10] = {"Siberia", "Chicago", "Notre Dame", "Planet X", "NeoTokyo", "Wild West", "Atom Smasher", "Aztec Ruins", "Robot Factory", "Space Station"};   // story order (fe+16 index, kb/20: levels 35 20 34 40 38 32 31 48 41 39)
     static const char *const kKoopStufe[3] = {"Easy", "Normal", "Hard"};   // Co-op Story: level 0..9 (Siberia..), difficulty 0 easy 1 normal 2 hard (host's choice)
     static std::map<uint32_t, Lobby> s_lobbys;
@@ -10458,6 +12277,8 @@ namespace ts2lobby
     [[noreturn]] static void neustart(bool host, uint32_t session, const std::string &einst, int slot, int anzahl)
     {
         std::fprintf(stderr, "[lobby] restarting into online co-op (%s, session %u, player %d of %d)\n", host ? "host" : "guest", session, slot + 1, anzahl);
+        ts2KoopEnvMerken();   // 8 Dec: the way back into the lobby after the round restores these
+        if (!std::getenv("TS2_KOOPALT_PROFIL")) { std::string pn; int pi; { std::lock_guard<std::mutex> l(g_ts2ProfilMx); pn = g_ts2ProfilName; pi = g_ts2ProfilIdx; } if (!pn.empty()) { ts2SetEnv("TS2_KOOPALT_PROFIL", (std::to_string(std::max(pi, 0)) + ":" + pn).c_str()); } }
         // a running video recording (PS2XGS_CAPTURE) continues in a second file: the restarted game would overwrite the first
         if (const char *cap = std::getenv("PS2XGS_CAPTURE"); cap && *cap)
         {
@@ -10736,7 +12557,7 @@ namespace ts2lobby
                     if (!ts2direkt::aus)
                     {
                         std::string hn; for (auto &m : s_mitglieder) if (m.vip == s_hostVip) hn = m.name;
-                        { std::lock_guard<std::mutex> l(ts2direkt::m); ts2direkt::hostName = hn; ts2direkt::figur = ts2fig::id(s_figur); }
+                        { std::lock_guard<std::mutex> l(ts2direkt::m); ts2direkt::hostName = hn; ts2direkt::figur = ts2fig::id(s_figur); ts2direkt::figurIdx = s_figur; }
                         s_status = hn.empty() ? "Joining the match" : "Joining " + hn + "'s match"; ts2direkt::auftrag.store(2);
                     }
                 }
@@ -10777,7 +12598,7 @@ namespace ts2lobby
         }
         if (b == "create" && s_zustand == 2)
         {
-            s_istHost = true; s_session = [] { std::random_device rd; uint32_t v = 0; while (v == 0) v = (uint32_t(rd()) ^ (uint32_t(rd()) << 1)) % 1000000000u; return v; }(); s_hostVip = tn.vip; s_mitglieder.clear(); s_chat.clear();
+            s_istHost = true; s_session = s_wiederSession.exchange(0); if (!s_session) s_session = [] { std::random_device rd; uint32_t v = 0; while (v == 0) v = (uint32_t(rd()) ^ (uint32_t(rd()) << 1)) % 1000000000u; return v; }(); s_hostVip = tn.vip; s_mitglieder.clear(); s_chat.clear();
             Mitglied m; m.vip = tn.vip; m.name = meinName(); m.bereit = true; m.ping = 0; m.level = ::ps2xGsBridgeOption(24, 0); m.figur = s_figur; s_mitglieder.push_back(m);
             s_modus = ts2lobby::art.load() == 2 ? 0 : 2; s_karte = 0;   // 2 Dec rework: Co-op Story lobby = story co-op, Multiplayer lobby starts as Deathmatch
             s_zustand = 3; s_status = "Lobby open, waiting for player 2"; chatDazu("*", "Lobby created"); optStandard(); s_optSeite = 0; s_gesperrt.clear();
@@ -10916,7 +12737,7 @@ namespace ts2lobby
                 using S = ts2botmatch::Schritt;
                 if (!ts2direkt::aus)
                 {   // 30 Nov: no menu walk at all, the game thread sets the match up with the game's own functions (namespace ts2direkt)
-                    { std::lock_guard<std::mutex> l(ts2direkt::m); ts2direkt::modusName = kAModi[s_modus]; ts2direkt::karte = s_karte; ts2direkt::figur = ts2fig::id(s_figur); }
+                    { std::lock_guard<std::mutex> l(ts2direkt::m); ts2direkt::modusName = kAModi[s_modus]; ts2direkt::karte = s_karte; ts2direkt::figur = ts2fig::id(s_figur); ts2direkt::figurIdx = s_figur; }
                     ts2fig::matchId.store(ts2fig::id(s_figur)); ts2botmatch::g_planWeiter.store(false);
                     if (!std::getenv("TS2_LADE_AUS")) ts2fig::ladeAb.store(g_ps2xInputTick.load(std::memory_order_relaxed) + 1u);
                     { int g = 0; for (auto &m : s_mitglieder) if (m.vip != tn.vip && !m.naechste && !m.zuschauer) ++g; ts2direkt::erwartet.store(g); }
@@ -10969,6 +12790,65 @@ namespace ts2lobby
             // the game's lobby screen was left (triangle, or a plan pressed back): the bridge stops drawing the lobby
             if (const uint64_t lt = g_lobbyScreenTick.load(); lt != 0 && g_ps2xInputTick.load(std::memory_order_relaxed) > lt + 20u)
             { g_lobbyScreenTick.store(0); if (s_sichtbar.exchange(false)) std::fprintf(stderr, "[lobby] lobby screen left\n"); }
+            // 8 Dec: back from an online co-op round (TS2_ZURUECK = "host:<session>:<level>:<difficulty>" or "guest:<session>", set by
+            // ts2KoopZurueckLobby): once the main menu is up, the Co-op Story lobby page opens by itself, the host opens the lobby
+            // again under the same session with the same level and difficulty, the guests join it as soon as it is listed.
+            {
+                static const std::string zr = [] { const char *e = std::getenv("TS2_ZURUECK"); return std::string(e ? e : ""); }();
+                static int schrittZ = 0; static int64_t abZ = 0;
+                if (!zr.empty() && schrittZ < 3)
+                {
+                    const bool zHost = zr.rfind("host:", 0) == 0; uint32_t zSes = 0; int zLv = 0, zSw = 1;
+                    if (zHost) std::sscanf(zr.c_str() + 5, "%u:%d:%d", &zSes, &zLv, &zSw); else std::sscanf(zr.c_str() + 6, "%u", &zSes);
+                    int zz; bool da; { std::lock_guard<std::mutex> l(s_m); zz = s_zustand; da = s_lobbys.count(zSes) != 0; }
+                    {   // title screen: "1 Player", then the player's own profile on Select Profile (loaded from his card like a player picks it,
+                        // j3606/j3609: 'A' (0) loaded, main menu). Cursor set straight onto each item, no menu walk.
+                        // The Select Profile list is no text menu (j3612: '1 Player' found in 62 ticks, the profile name never): its rows are
+                        // Create New Profile, Check for Saved Profiles, then the card's profiles. The profile's row = 2 + its slot (kept with
+                        // the name when the round started), picked with the pad.
+                        static bool titelGetan = false; static const std::string prof = [] { const char *e = std::getenv("TS2_ZURUECK_PROFIL"); return std::string(e ? e : ""); }();
+                        if (!titelGetan && schrittZ == 0 && !prof.empty() && ts2fig::screen.load() == 0x00555468u && !ts2botmatch::aktiv)
+                        {
+                            titelGetan = true; using S = ts2botmatch::Schritt;
+                            const size_t dp = prof.find(':'); const int slot = dp == std::string::npos ? 0 : std::clamp(std::atoi(prof.c_str()), 0, 15);
+                            // wait for the finished list: the card check ("Checking / Please Wait...") comes first, on PAL for about 3 s
+                            // (j3615 X2: the presses landed during it, the cursor stopped on "Check for Saved Profiles")
+                            std::vector<S> pl = {S{"sx", 10, "1 Player"}, S{"da", 0, "Create New Profile"}, S{"", 30, ""}};
+                            for (int i = 0; i < 2 + slot; ++i) pl.push_back(S{"down", 14, ""});
+                            pl.push_back(S{"x", 20, ""});
+                            ts2botmatch::planStarten(pl);
+                            std::fprintf(stderr, "[lobby] back from co-op: title -> 1 Player -> profile '%s' (row %d)\n", dp == std::string::npos ? prof.c_str() : prof.c_str() + dp + 1, 2 + slot);
+                        }
+                    }
+                    if (schrittZ == 0)
+                    {
+                        if (!g_hauptmenue.load() || ts2botmatch::aktiv) abZ = 0;
+                        else if (!abZ) abZ = ms();
+                        else if (ms() - abZ > 800)
+                        {
+                            using S = ts2botmatch::Schritt; ts2botmatch::planStarten({S{"home", 0, ""}, S{"sx", 10, "Co-op Story"}});
+                            schrittZ = 1; abZ = ms(); std::fprintf(stderr, "[lobby] back from co-op: opening the co-op lobby page (%s)\n", zHost ? "host" : "guest");
+                        }
+                    }
+                    else if (schrittZ == 2)
+                    {
+                        if (zz == 3) { befehl("ready 1"); schrittZ = 3; std::fprintf(stderr, "[lobby] back from co-op: in the host's lobby again, ready\n"); }
+                        else if (ms() - abZ > 20000) schrittZ = 3;
+                    }
+                    else if (schrittZ == 1)
+                    {
+                        if (zz == 0) befehl("connect");
+                        else if (zz == 2 && zHost)
+                        {
+                            s_wiederSession.store(zSes); s_koopLevel.store(std::clamp(zLv, 0, 9)); s_koopStufe.store(std::clamp(zSw, 0, 2)); ts2lobby::art.store(2);
+                            befehl("create"); schrittZ = 3; std::fprintf(stderr, "[lobby] back from co-op: lobby open again (session %u, level %d, difficulty %d)\n", zSes, zLv, zSw);
+                        }
+                        else if (zz == 2 && da) { befehl("join " + std::to_string(zSes)); schrittZ = 2; abZ = ms(); std::fprintf(stderr, "[lobby] back from co-op: joining the host's lobby again\n"); }
+                        else if (zz >= 3) schrittZ = 3;
+                        else if (ms() - abZ > 90000) { schrittZ = 3; std::lock_guard<std::mutex> l(s_m); s_status = "The host's lobby is gone"; std::fprintf(stderr, "[lobby] back from co-op: the host's lobby did not come up\n"); }
+                    }
+                }
+            }
             // started from the launcher's lobby list (TS2_LOBBY_JOIN=<session>): go online and join that lobby once it is seen
             {
                 static const uint32_t ziel = [] { const char *e = std::getenv("TS2_LOBBY_JOIN"); return e ? uint32_t(std::strtoul(e, nullptr, 10)) : 0u; }();
@@ -11073,6 +12953,7 @@ namespace ts2lobby
                     else if (zz == 2 && tst == "host" && schritt == 1) { befehl("create"); schritt = 2;
                         if (const char *mm = std::getenv("TS2_LOBBY_TEST_MODE")) { const int ziel = std::atoi(mm); for (int k = 0; k < 16; ++k) { int jetzt; { std::lock_guard<std::mutex> l(s_m); jetzt = s_modus; } if (jetzt == ziel) break; befehl("mode"); } }
                         if (const char *oo = std::getenv("TS2_LOBBY_TEST_OPT")) { std::lock_guard<std::mutex> l(s_m); for (const char *c = oo; c && *c;) { const int id = std::atoi(c); const char *g = std::strchr(c, '='); if (!g) break; if (id >= 0 && id < 32 && s_opt[id] >= 0) s_opt[id] = std::atoi(g + 1); c = std::strchr(g, ','); if (c) ++c; } }   // test: "7=1,6=1" (option id = choice)
+                        if (const char *kk = std::getenv("TS2_LOBBY_TEST_KARTE")) { std::lock_guard<std::mutex> l(s_m); s_karte = std::clamp(std::atoi(kk), 0, kKartenN - 1); if (std::getenv("TS2_LOBBY_TEST_NOVOTE")) s_vote = false; }   // test: host's map (vote option 1), NOVOTE = vote off
                         if (std::getenv("TS2_LOBBY_TEST_OPTSEITE")) befehl("optseite"); }
                     else if (zz == 2 && tst == "guest" && schritt == 1 && erste) { befehl("join " + std::to_string(erste)); schritt = 2; }   // view: stays in the browser (screenshots)
                     else if (tst == "menu" && schritt == 1 && g_hauptmenue.load())
@@ -11088,7 +12969,13 @@ namespace ts2lobby
                     {
                         static int64_t seit = 0; if (!seit) seit = ms();
                         uint32_t offen = 0; { std::lock_guard<std::mutex> l(s_m); const int64_t jetzt = ms(); for (auto &kv : s_lobbys) if (!kv.second.status && jetzt - kv.second.zuletzt < 4000 && testHostOk(kv.second.host)) offen = kv.first; }
-                        if (offen && ms() - seit > 4000) { befehl("join " + std::to_string(offen)); schritt = 2; std::fprintf(stderr, "[lobby] test: joins from the server browser\n"); }
+                        if (offen && ms() - seit > 4000)
+                        {   // #60 test: pick the game's row like a player (aktion -> co-op games switch to Co-op Story), fallback: direct join
+                            int zeile = -1; { std::lock_guard<std::mutex> l(s_m); const int64_t jetzt = ms(); int n = 0; for (auto &kv : s_lobbys) { if (jetzt - kv.second.zuletzt >= 4000 || !ts2lobby::zeigeModus(kv.second.modus)) continue; if (n >= 5) break; if (kv.first == offen) { zeile = n + 1; break; } ++n; } }
+                            std::fprintf(stderr, "[lobby] test: joins from the server browser (row %d, art %d)\n", zeile, ts2lobby::art.load());
+                            if (zeile > 0) aktion(zeile); else befehl("join " + std::to_string(offen));
+                            schritt = 2;
+                        }
                     }
                     else if (tst == "spec" && schritt == 1 && g_hauptmenue.load())
                     {   // spectator test: into the server browser, then watch the first full game
@@ -11120,7 +13007,7 @@ namespace ts2lobby
                     else if (zz == 8 && (tst == "guest" || tst == "browse") && schritt == 3) { befehl("vote 1"); schritt = 4; std::fprintf(stderr, "[lobby] test: guest votes for option 2\n"); }
                     else if (zz == 3 && (tst == "guest" || tst == "browse") && schritt == 4) { befehl("ready 1"); schritt = 3; }   // after a mode vote: back in the lobby, ready again (the map vote follows)
                     else if (zz == 3 && tst == "host" && schritt == 2 && alle && !modusWahlGemacht && std::getenv("TS2_LOBBY_TEST_MODEVOTE")) { modusWahlGemacht = true; befehl("modevote"); }
-                    else if (zz == 3 && tst == "host" && schritt == 2 && alle && nm >= size_t([] { const char *e = std::getenv("TS2_LOBBY_TEST_MIN"); return e ? std::max(2, std::atoi(e)) : 2; }())) { befehl("chat lets go"); befehl("start"); schritt = 3; std::fprintf(stderr, "[lobby] test: host starts\n"); }
+                    else if (zz == 3 && tst == "host" && schritt == 2 && alle && nm >= size_t([] { const char *e = std::getenv("TS2_LOBBY_TEST_MIN"); return e ? std::max(2, std::atoi(e)) : 2; }()) && ms() - letzter >= [] { const char *e = std::getenv("TS2_LOBBY_TEST_STARTVERZ"); return e ? std::atoi(e) : 0; }()) { befehl("chat lets go"); befehl("start"); schritt = 3; std::fprintf(stderr, "[lobby] test: host starts\n"); }
                     if (schritt != vorher) letzter = ms();
                 }
             }
@@ -11129,6 +13016,17 @@ namespace ts2lobby
             auto &tn = ts2netz::tunnel();
             if (z == 1)
             {
+                {   // #60: another server was picked in game (Gateways list): drop the old connection first. Before, only the
+                    // game's own network Init (the old LAN menu, which hangs on CONNECTING LAN) switched the server.
+                    const ts2netz::Konfig neu = ts2netz::lesen(); bool anders, an;
+                    { std::lock_guard<std::mutex> l2(tn.m); anders = neu.host != ts2netz::konfig().host || neu.port != ts2netz::konfig().port; an = tn.zustand == 1 || tn.zustand == 2; }
+                    if (anders)
+                    {
+                        std::fprintf(stderr, "[lobby] server changed in game -> reconnecting\n");
+                        if (an) { tn.beenden(); for (int w = 0; w < 60; ++w) { { std::lock_guard<std::mutex> l2(tn.m); if (tn.zustand == 0 || tn.zustand == 3) break; } std::this_thread::sleep_for(std::chrono::milliseconds(50)); } }
+                        { std::lock_guard<std::mutex> l2(tn.m); ts2netz::konfig() = neu; }
+                    }
+                }
                 const bool ok = tn.online(15000);
                 std::lock_guard<std::mutex> l(s_m);
                 if (ok) { std::lock_guard<std::mutex> l2(tn.m); ts2netz::Sock so; so.typ = 1; so.lport = kLobbyPort; tn.socks[s_sock] = so; s_zustand = 2; s_status = "Online: " + tn.servername; }
@@ -11257,6 +13155,8 @@ namespace ts2lobby
     }
     // open the full-screen lobby of the bridge (Online+ menu item); online right away
     void zeigen() { befehl("connect"); }   // the game's own lobby screen shows everything (no bridge drawing)
+    // #60 (12 Dec): a gateway picked in the Gateways list -> (re)connect there; the lobby thread switches the tunnel
+    void neuerServer() { std::lock_guard<std::mutex> l(s_m); if (s_zustand <= 2) { s_zustand = 1; s_session = 0; s_status = "Connecting to the server"; } }
     // ---- the lobby screen built from the game's own menu parts (Online+ -> Co-op Lobby) ----
     // left box: info rows, the real map card (picture from the game's level card table), actions; right box: roster
     static std::vector<std::pair<int, std::string>> s_aktionen;   // action number -> command, in row order (filled by links())
@@ -11286,10 +13186,10 @@ namespace ts2lobby
             {
                 const int64_t jetzt = ms(); int n = 0, alle = 0;
                 const bool koopL = ts2lobby::art.load() == 2;
-                for (auto &kv : s_lobbys) if (jetzt - kv.second.zuletzt < 4000 && (kv.second.modus == 0) == koopL) ++alle;
+                for (auto &kv : s_lobbys) if (jetzt - kv.second.zuletzt < 4000 && ts2lobby::zeigeModus(kv.second.modus)) ++alle;
                 inf.push_back((online >= 0 ? std::to_string(online) + (online == 1 ? " Player Online" : " Players Online") : std::string("Players Online: ...")) + "   " + std::to_string(alle) + (alle == 1 ? " Game" : " Games"));
                 akt.push_back({koopL ? "Create Co-op Game" : "Create Game", "create"});
-                for (auto &kv : s_lobbys) { if (jetzt - kv.second.zuletzt >= 4000 || n >= 4 || (kv.second.modus == 0) != koopL) continue;
+                for (auto &kv : s_lobbys) { if (jetzt - kv.second.zuletzt >= 4000 || n >= 4 || !ts2lobby::zeigeModus(kv.second.modus)) continue;
                     if (kv.second.max > 0 && kv.second.spieler >= kv.second.max)
                     {   // full: "Full" in the list; arcade games can be watched from the lobby (plays when a slot is free)
                         if (kv.second.modus != 0) { ++n; akt.push_back({"Spectate " + kv.second.host.substr(0, 12), "spectate " + std::to_string(kv.first)}); }
@@ -11410,7 +13310,8 @@ namespace ts2lobby
             karte = s_modus == 0 ? "Story Co-op" : kKarten[s_karte]; bild = s_modus == 0 ? 17 : kKartenBild[s_karte];
             // during a map vote the card follows the option under the cursor (rows 0..2 of the left menu)
             const int zeile = s_cursorZeile.load();
-            if (s_zustand == 8 && s_voteArt == 0 && zeile >= 0 && zeile < 3) { karte = kKarten[s_voteOpt[zeile][1]]; bild = kKartenBild[s_voteOpt[zeile][1]]; }
+            static const bool voteKarte = [] { const char *e = std::getenv("TS2_LOBBY_VOTEKARTE"); return !(e && *e == '0'); }();   // research 11 Dec (match-end hang)
+            if (voteKarte && s_zustand == 8 && s_voteArt == 0 && zeile >= 0 && zeile < 3) { karte = kKarten[s_voteOpt[zeile][1]]; bild = kKartenBild[s_voteOpt[zeile][1]]; }
         }
         return {{status.substr(0, 34), 0, 0}, {karte, 2, bild}};
     }
@@ -11418,7 +13319,7 @@ namespace ts2lobby
     {
         std::lock_guard<std::mutex> l(s_m);
         if (s_zustand <= 1) return ts2lobby::art.load() == 2 ? "Co-op Story" : "Server Browser";
-        if (s_zustand == 2) { const int64_t jetzt = ms(); int n = 0; const bool koopK = ts2lobby::art.load() == 2; for (auto &kv : s_lobbys) if (jetzt - kv.second.zuletzt < 4000 && (kv.second.modus == 0) == koopK) ++n;
+        if (s_zustand == 2) { const int64_t jetzt = ms(); int n = 0; const bool koopK = ts2lobby::art.load() == 2; for (auto &kv : s_lobbys) if (jetzt - kv.second.zuletzt < 4000 && ts2lobby::zeigeModus(kv.second.modus)) ++n;
             const int online = ts2netz::tunnel().onlineSpieler.load();
             int alt = 0; for (auto &kv : s_lobbys) if (jetzt - kv.second.zuletzt < 4000 && kv.second.bau != kBau) ++alt;
             return (online >= 0 ? std::to_string(online) + " Online   " : std::string()) + std::to_string(n) + (n == 1 ? " Game" : " Games") + (alt > 0 ? "   (" + std::to_string(alt) + " on another version)" : std::string()); }
@@ -11433,7 +13334,7 @@ namespace ts2lobby
         std::lock_guard<std::mutex> l(s_m);
         std::vector<BR> z; const int64_t jetzt = ms();
         const bool koopB = ts2lobby::art.load() == 2;
-        std::vector<const Lobby *> v; for (auto &kv : s_lobbys) if (jetzt - kv.second.zuletzt < 4000 && (kv.second.modus == 0) == koopB) v.push_back(&kv.second);
+        std::vector<const Lobby *> v; for (auto &kv : s_lobbys) if (jetzt - kv.second.zuletzt < 4000 && ts2lobby::zeigeModus(kv.second.modus)) v.push_back(&kv.second);
         std::stable_sort(v.begin(), v.end(), [](const Lobby *a, const Lobby *b) { if (a->status != b->status) return a->status < b->status; return a->spieler > b->spieler; });
         for (const Lobby *lb : v)
         {
@@ -11556,7 +13457,7 @@ namespace ts2lobby
             const bool koop = ts2lobby::art.load() == 2;
             z.push_back(koop ? "Create Co-op Lobby" : "Create Match Lobby");
             const int64_t jetzt = ms(); int n = 0;
-            for (auto &kv : s_lobbys) { if (jetzt - kv.second.zuletzt >= 4000 || n >= 5 || (kv.second.modus == 0) != koop) continue; ++n;
+            for (auto &kv : s_lobbys) { if (jetzt - kv.second.zuletzt >= 4000 || n >= 5 || !ts2lobby::zeigeModus(kv.second.modus)) continue; ++n;
                 z.push_back(kv.second.host.substr(0, 14) + "  " + std::to_string(kv.second.spieler) + "/2  " + ping(kv.second.ping)); }
             if (n == 0) z.push_back("No open lobby yet");
             while (z.size() < 6) z.push_back(" ");
@@ -11626,11 +13527,11 @@ namespace ts2lobby
     // a row was chosen; true = leave the page (Back)
     bool aktion(int i)
     {
-        int zz; bool host; std::vector<uint32_t> sessions; bool ichBereit = false;
+        int zz; bool host; std::vector<uint32_t> sessions; std::vector<int> modi; bool ichBereit = false;
         {
             std::lock_guard<std::mutex> l(s_m); zz = s_zustand; host = s_istHost;
             const bool koop = ts2lobby::art.load() == 2;
-            const int64_t jetzt = ms(); for (auto &kv : s_lobbys) if (jetzt - kv.second.zuletzt < 4000 && sessions.size() < 5 && (kv.second.modus == 0) == koop) sessions.push_back(kv.first);
+            const int64_t jetzt = ms(); for (auto &kv : s_lobbys) if (jetzt - kv.second.zuletzt < 4000 && sessions.size() < 5 && ts2lobby::zeigeModus(kv.second.modus)) { sessions.push_back(kv.first); modi.push_back(kv.second.modus); }
             for (auto &m : s_mitglieder) if (m.vip == ts2netz::tunnel().vip) ichBereit = m.bereit;
         }
         std::fprintf(stderr, "[lobby] page row %d (state %d)\n", i, zz);
@@ -11638,7 +13539,12 @@ namespace ts2lobby
         if (zz == 2)
         {
             if (i == 0) befehl("create");
-            else if (i >= 1 && i <= 5 && size_t(i - 1) < sessions.size()) befehl("join " + std::to_string(sessions[size_t(i - 1)]));
+            else if (i >= 1 && i <= 5 && size_t(i - 1) < sessions.size())
+            {
+                // #60: the server browser lists co-op games too; picking one switches to Co-op Story first
+                if (modi[size_t(i - 1)] == 0 && ts2lobby::art.load() != 2) { std::fprintf(stderr, "[lobby] co-op game picked in the server browser -> Co-op Story\n"); ts2lobby::art.store(2); }
+                befehl("join " + std::to_string(sessions[size_t(i - 1)]));
+            }
             return i == 7;
         }
         if (zz == 3)
@@ -11655,6 +13561,7 @@ namespace ts2lobby
     std::vector<std::string> zeilen() { return std::vector<std::string>(8, " "); }
     std::vector<std::string> vorschau() { return std::vector<std::string>(7, " "); }
     void zeigen() {}
+    void neuerServer() {}
     std::vector<SP> spieler() { return {}; }
     std::string kopfRechts() { return ""; }
     std::vector<BR> browser() { return {}; } bool browserModus() { return false; } uint32_t browserSitzung(int) { return 0; } void schnell() {}
@@ -11679,7 +13586,9 @@ namespace ts2lobby
 namespace ts2netplay
 {
 #if TS2_NETZ_SOCKETS
-    struct Eingabe { uint16_t knoepfe = 0; uint8_t achsen[4] = {0x80, 0x80, 0x80, 0x80}; bool da = false; };
+    // gier/nick (8 Dec): the sender's mouse turn for this tick in 1/100 degree, applied to that player's view on every PC
+    // flags: 1 = steady crosshair (sway 0), 2 = v914 valid (view scale the comfort layer set); grenze = pitch limit this player wants (0 = none)
+    struct Eingabe { uint16_t knoepfe = 0; uint8_t achsen[4] = {0x80, 0x80, 0x80, 0x80}; float gier = 0.f, nick = 0.f; uint8_t flags = 0; float v914 = 0.f, grenze = 0.f; uint8_t fovIdx = 0xFF; float fovWert = 0.f; bool da = false; uint64_t tick = ~0ull; };   /* tick: the lockstep tick this slot holds (9 Dec, see ein_ok) */ /* fovIdx/fovWert: weapon table entry whose aim field of view this player's comfort layer wants changed (0xFF = none) */   // flags 4: gier/nick = view angles the comfort layer set (absolute, degrees)
     constexpr uint32_t kRing = 1024;
     constexpr int kMax = 4;   // up to 4 PCs (story co-op for 4: title "4 Players", one player per PC)
     static Eingabe s_ein[kMax][kRing];
@@ -11687,6 +13596,13 @@ namespace ts2netplay
     static sockaddr_in s_peer{}; static bool s_peerDa = false;
     static uint64_t s_hashTick[kMax] = {0, 0, 0, 0}; static uint32_t s_hash[kMax] = {0, 0, 0, 0};
     static Eingabe &ein(int sp, uint64_t t) { return s_ein[sp][t % kRing]; }
+    // 9 Dec, co-op desync j3771 (slow PC + 120 ms lag): a slot only counts for the tick it was written for. Before, "da" alone
+    // was checked and the slots far ahead were freed one per tick at t + delay + 512; when the input delay went up by two
+    // (11 -> 13) two slots were skipped, kept "da" from 1024 ticks earlier, and 524 ticks later the lockstep used the
+    // other player's input of 1024 ticks ago instead of waiting for the real one (host: guest standing still at t8324 while
+    // the guest walked on his own PC; same numbers in every run). Now every slot carries its tick.
+    static bool ein_ok(int sp, uint64_t t) { const Eingabe &e = ein(sp, t); return e.da && e.tick == t; }
+    static uint64_t s_jetztTick = 0;
     static bool s_aktiv = false;
     bool aktiv() { return s_aktiv; }
     int ich() { return s_ich; }
@@ -11719,6 +13635,21 @@ namespace ts2netplay
     static bool s_tunnel = false; static int s_tSock = 0; static uint32_t s_session = 0;
     static uint32_t s_vip[kMax] = {0, 0, 0, 0}; static bool s_da[kMax] = {false, false, false, false};   // tunnel: the other PCs by player slot
     static bool alleDa() { for (int k = 0; k < s_n; ++k) if (k != s_ich && !s_da[k]) return false; return true; }
+    // Round trip time to the other PCs (8 Dec, BIG T: "co-op story constant 25-40 FPS, game feels very slow"): the lockstep waits
+    // for every player's input of a tick. With the fixed delay of 3 frames (50 ms) every tick stalled as soon as a packet needed
+    // longer than that one way (two players in the USA through the gateway in Germany: about 200 ms) and the game ran at a
+    // fraction of its speed. Now every PC measures the round trip (ping type 5, echo type 6) and sets its own input delay to
+    // cover it; the delay may differ per PC, the inputs are tagged with their tick. TS2_NETPLAY_DELAY=<n> keeps a fixed delay.
+    static bool s_delayFest = false; static int s_rtt[8] = {-1, -1, -1, -1, -1, -1, -1, -1}; static unsigned s_rttN = 0; static double s_warteMs = 0.0; static unsigned s_warteTicks = 0;
+    static uint32_t jetztMs() { return uint32_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); }
+    static int rttMax() { int m = -1; for (int v : s_rtt) m = std::max(m, v); return m; }
+    static const int s_testLag = [] { const char *e = std::getenv("TS2_NET_TEST_LAG"); return e && *e ? std::clamp(std::atoi(e), 0, 2000) : 0; }();   // tests: every packet arrives that many ms late
+    static void sende(const uint8_t *b, size_t n);
+    static void ping()
+    {
+        static uint32_t letzter = 0; const uint32_t j = jetztMs(); if (j - letzter < 200u) return; letzter = j;
+        uint8_t b[16]; std::memcpy(b, "T2NP", 4); b[4] = 5; b[5] = uint8_t(s_ich); b[6] = b[7] = 0; std::memcpy(b + 8, &j, 4); std::memset(b + 12, 0, 4); sende(b, 16);
+    }
     static void hallo()
     {
         if (!s_tunnel) return;
@@ -11735,10 +13666,10 @@ namespace ts2netplay
     }
     static void sendeEingaben(uint64_t bis)
     {
-        uint8_t b[16 + 8 * 6]; std::memcpy(b, "T2NP", 4); b[4] = 1; b[5] = uint8_t(s_ich); b[6] = b[7] = 0;
+        uint8_t b[16 + 8 * 28]; std::memcpy(b, "T2NP", 4); b[4] = 4; b[5] = uint8_t(s_ich); b[6] = b[7] = 0;   // type 4 (8 Dec): entries with the comfort layer's output (19 bytes)
         const uint64_t von = bis >= 7 ? bis - 7 : 0; const uint32_t v32 = uint32_t(von); std::memcpy(b + 8, &v32, 4);
         uint8_t n = 0; size_t o = 13;
-        for (uint64_t t = von; t <= bis; ++t, ++n) { const Eingabe &e = ein(s_ich, t); std::memcpy(b + o, &e.knoepfe, 2); std::memcpy(b + o + 2, e.achsen, 4); o += 6; }
+        for (uint64_t t = von; t <= bis; ++t, ++n) { const Eingabe &e = ein(s_ich, t); std::memcpy(b + o, &e.knoepfe, 2); std::memcpy(b + o + 2, e.achsen, 4); std::memcpy(b + o + 6, &e.gier, 4); std::memcpy(b + o + 10, &e.nick, 4); b[o + 14] = e.flags; std::memcpy(b + o + 15, &e.v914, 4); std::memcpy(b + o + 19, &e.grenze, 4); b[o + 23] = e.fovIdx; std::memcpy(b + o + 24, &e.fovWert, 4); o += 28; }
         b[12] = n; sende(b, o);
     }
     static void empfange()
@@ -11749,9 +13680,21 @@ namespace ts2netplay
             if (s_tunnel)
             {
                 auto &tn = ts2netz::tunnel(); std::lock_guard<std::mutex> l(tn.m);
-                auto it = tn.socks.find(s_tSock); if (it == tn.socks.end() || it->second.rx.empty()) return;
+                auto it = tn.socks.find(s_tSock); if (it == tn.socks.end()) return;
+                if (s_testLag > 0)
+                {   // test: packets wait here until they are s_testLag ms old
+                    static std::deque<std::pair<uint32_t, ts2netz::Datagramm>> spaet;
+                    while (!it->second.rx.empty()) { spaet.emplace_back(jetztMs(), std::move(it->second.rx.front())); it->second.rx.pop_front(); }
+                    if (spaet.empty() || jetztMs() - spaet.front().first < uint32_t(s_testLag)) return;
+                    const ts2netz::Datagramm d = std::move(spaet.front().second); spaet.pop_front();
+                    n = int(std::min<size_t>(d.daten.size(), sizeof(b))); std::memcpy(b, d.daten.data(), size_t(n)); vonVip = d.vip;
+                }
+                else
+                {
+                if (it->second.rx.empty()) return;
                 const ts2netz::Datagramm d = std::move(it->second.rx.front()); it->second.rx.pop_front();
                 n = int(std::min<size_t>(d.daten.size(), sizeof(b))); std::memcpy(b, d.daten.data(), size_t(n)); vonVip = d.vip;
+                }
             }
             else
             {
@@ -11767,13 +13710,27 @@ namespace ts2netplay
                 if (!s_da[sp] || vonVip != s_vip[sp]) continue;
             }
             else if (!s_peerDa) { s_peer = von; s_peerDa = true; std::fprintf(stderr, "[netplay] player %d connected\n", 2 - s_ich); }
+            if (b[4] == 5 && n >= 16) { uint8_t a[16]; std::memcpy(a, b, 16); a[4] = 6; a[5] = uint8_t(s_ich); a[6] = uint8_t(sp); if (s_tunnel) ts2netz::tunnel().datagramm(kPort, s_vip[sp], kPort, a, 16); else sende(a, 16); continue; }
+            if (b[4] == 6 && n >= 16) { if (b[6] == uint8_t(s_ich)) { uint32_t st; std::memcpy(&st, b + 8, 4); const uint32_t d = jetztMs() - st; if (d < 5000u) s_rtt[s_rttN++ % 8u] = int(d); } continue; }
             if (b[4] == 1)
             {
                 uint32_t v32; std::memcpy(&v32, b + 8, 4); const int k = b[12];
                 for (int i = 0; i < k && 13 + 6 * i + 6 <= n; ++i)
                 {
-                    Eingabe &e = ein(sp, uint64_t(v32) + uint64_t(i));
-                    std::memcpy(&e.knoepfe, b + 13 + 6 * i, 2); std::memcpy(e.achsen, b + 13 + 6 * i + 2, 4); e.da = true;
+                    const uint64_t tz = uint64_t(v32) + uint64_t(i); if (tz + kRing / 2 < s_jetztTick || tz > s_jetztTick + kRing / 2) continue;   // stale or far ahead
+                    Eingabe &e = ein(sp, tz);
+                    std::memcpy(&e.knoepfe, b + 13 + 6 * i, 2); std::memcpy(e.achsen, b + 13 + 6 * i + 2, 4); e.da = true; e.tick = tz;
+                }
+            }
+            else if (b[4] == 4)
+            {
+                uint32_t v32; std::memcpy(&v32, b + 8, 4); const int k = b[12];
+                for (int i = 0; i < k && 13 + 28 * i + 28 <= n; ++i)
+                {
+                    const uint64_t tz = uint64_t(v32) + uint64_t(i); if (tz + kRing / 2 < s_jetztTick || tz > s_jetztTick + kRing / 2) continue;   // stale or far ahead
+                    Eingabe &e = ein(sp, tz); const uint8_t *q = b + 13 + 28 * i; e.tick = tz;
+                    std::memcpy(&e.knoepfe, q, 2); std::memcpy(e.achsen, q + 2, 4); std::memcpy(&e.gier, q + 6, 4); std::memcpy(&e.nick, q + 10, 4);
+                    e.flags = q[14]; std::memcpy(&e.v914, q + 15, 4); std::memcpy(&e.grenze, q + 19, 4); e.fovIdx = q[23]; std::memcpy(&e.fovWert, q + 24, 4); e.da = true;
                 }
             }
             else if (b[4] == 2 && n >= 16) { uint32_t tk, h; std::memcpy(&tk, b + 8, 4); std::memcpy(&h, b + 12, 4); s_hashTick[sp] = tk; s_hash[sp] = h; }
@@ -11784,7 +13741,7 @@ namespace ts2netplay
         const char *e = std::getenv("TS2_NETPLAY");
         if (!e || !*e || !ts2netz::netzStart()) return;
         const std::string a(e);
-        if (const char *d = std::getenv("TS2_NETPLAY_DELAY"); d && *d) s_delay = std::clamp(std::atoi(d), 1, 30);
+        if (const char *d = std::getenv("TS2_NETPLAY_DELAY"); d && *d) { s_delay = std::clamp(std::atoi(d), 1, 30); s_delayFest = true; }
         autoLesen();
         if (a == "vhost" || a.rfind("vjoin", 0) == 0)
         {
@@ -11797,7 +13754,7 @@ namespace ts2netplay
             if (!tn.online(20000)) { std::fprintf(stderr, "[netplay] online server not reachable\n"); return; }
             { std::lock_guard<std::mutex> l(tn.m); s_tSock = 0x4E50; ts2netz::Sock so; so.typ = 1; so.lport = kPort; tn.socks[s_tSock] = so; }
             std::fprintf(stderr, "[netplay] %s through the server as player %d of %d (session %u, input delay %d frames)\n", s_ich ? "joining" : "hosting", s_ich + 1, s_n, s_session, s_delay);
-            for (int t = 0; t < s_delay; ++t) for (int k = 0; k < s_n; ++k) ein(k, uint64_t(t)).da = true;
+            for (int t = 0; t < s_delay; ++t) for (int k = 0; k < s_n; ++k) { ein(k, uint64_t(t)).da = true; ein(k, uint64_t(t)).tick = uint64_t(t); }
             s_aktiv = true;
             return;
         }
@@ -11822,7 +13779,7 @@ namespace ts2netplay
             std::fprintf(stderr, "[netplay] joining %s:%d as player 2 (input delay %d frames)\n", host.c_str(), port, s_delay);
         }
         else return;
-        for (int t = 0; t < s_delay; ++t) { ein(0, uint64_t(t)).da = true; ein(1, uint64_t(t)).da = true; }   // the first frames: no input
+        for (int t = 0; t < s_delay; ++t) for (int k = 0; k < 2; ++k) { ein(k, uint64_t(t)).da = true; ein(k, uint64_t(t)).tick = uint64_t(t); }   // the first frames: no input
         s_aktiv = true;
     }
     // Hash of the game state that matters for the simulation (characters, level state): the game data area. A difference
@@ -11859,6 +13816,8 @@ namespace ts2netplay
         }
         uint32_t pl = 0; std::memcpy(&pl, r + 0x0059DC0Cu, 4); pl &= PS2_RAM_MASK;
         if (pl >= 0x100000u && pl < PS2_RAM_SIZE - 0x200u) for (uint32_t o = 0x1A0; o < 0x1AC; o += 4) { uint32_t w; std::memcpy(&w, r + pl + o, 4); h = (h ^ w) * 16777619u; }
+        // 8 Dec: also every player's view angles, position, aim offsets and view scale (the comfort layer's values travel as input now)
+        if (pl >= 0x100000u && pl + uint32_t(s_n) * 0xD60u < PS2_RAM_SIZE - 0x200u) for (int k = 0; k < s_n; ++k) for (uint32_t o : {0x148u, 0x14Cu, 0x1A0u, 0x1A4u, 0x1A8u, 0x8B8u, 0x8BCu, 0x914u}) { uint32_t w; std::memcpy(&w, r + pl + uint32_t(k) * 0xD60u + o, 4); h = (h ^ w) * 16777619u; }
         return h;
     }
     // On the EE thread at every VBlank, before the game reads its pads: put in the inputs of all players for tick t,
@@ -11868,6 +13827,15 @@ namespace ts2netplay
         if (!s_aktiv) return;
         {   // test only (TS2_KOOP_TEST_TOD=<tick>): every PC sets player 1's health to 0 on the same lockstep tick -> end of level
             static const uint64_t tod = [] { const char *e = std::getenv("TS2_KOOP_TEST_TOD"); return e ? std::strtoull(e, nullptr, 10) : 0ull; }();
+            {   // test only (TS2_KOOP_TEST_SCHWACH=<tick>): from that tick on player 1's health is held at 0.01 (the next hit kills -> real GAME OVER)
+                static const uint64_t schwach = [] { const char *e = std::getenv("TS2_KOOP_TEST_SCHWACH"); return e ? std::strtoull(e, nullptr, 10) : 0ull; }();
+                if (schwach && t >= schwach && rdram)
+                {
+                    uint32_t feld = 0; std::memcpy(&feld, rdram + 0x0059DC0Cu, 4); feld &= PS2_RAM_MASK; uint32_t hs = 0;
+                    if (feld >= 0x100000u && feld < PS2_RAM_SIZE - 0x1000u) { std::memcpy(&hs, rdram + feld + 0x1BCu, 4); hs &= PS2_RAM_MASK; }
+                    if (hs >= 0x100000u && hs < PS2_RAM_SIZE - 0x1000u) { float h; std::memcpy(&h, rdram + hs + 0x19Cu, 4); if (h > 0.01f) { const float w = 0.01f; std::memcpy(rdram + hs + 0x19Cu, &w, 4); } }
+                }
+            }
             if (tod && t == tod && rdram)
             {
                 uint32_t feld = 0; std::memcpy(&feld, rdram + 0x0059DC0Cu, 4); feld &= PS2_RAM_MASK; uint32_t hs = 0;
@@ -11876,9 +13844,23 @@ namespace ts2netplay
                 std::fprintf(stderr, "[netplay] test: player 1 health set to 0 at tick %llu (char %06x)\n", (unsigned long long)t, hs);
             }
         }
+        ping();
+        s_jetztTick = t;
+        bool nurLesen = false;   // this tick's own input is dropped (the delay just went down by one, its slot is filled already)
+        if (!s_delayFest && t > 120u && t % 120u == 0u && rttMax() >= 0)
+        {   // one step at a time: up at once when the round trip needs it, down only when two frames are to spare
+            const int ziel = std::clamp(int(std::ceil((double(rttMax()) * 0.5 + 6.0) / 16.667)) + 1, 3, 24);
+            if (ziel > s_delay)
+            {
+                const Eingabe letzte = ein(s_ich, t + uint64_t(s_delay) - 1u);
+                for (int d = s_delay; d < ziel; ++d) { Eingabe &f = ein(s_ich, t + uint64_t(d)); if (!ein_ok(s_ich, t + uint64_t(d))) { f = letzte; f.da = true; f.tick = t + uint64_t(d); } }
+                std::fprintf(stderr, "[netplay] input delay %d -> %d frames (round trip %d ms)\n", s_delay, ziel, rttMax()); s_delay = ziel;
+            }
+            else if (ziel < s_delay - 1) { std::fprintf(stderr, "[netplay] input delay %d -> %d frames (round trip %d ms)\n", s_delay, s_delay - 1, rttMax()); --s_delay; nurLesen = true; }
+        }
         // own input for tick t + delay
         {
-            Eingabe &m = ein(s_ich, t + uint64_t(s_delay));
+            Eingabe verworfen; Eingabe &m = nurLesen ? verworfen : ein(s_ich, t + uint64_t(s_delay));
             uint16_t p = 0; uint8_t ax[4] = {0x80, 0x80, 0x80, 0x80};
             const uint64_t tz = t + uint64_t(s_delay);
             {   // boot menus of the co-op start at full speed until shortly after the last scripted press (lockstep keeps every PC in step)
@@ -11886,6 +13868,72 @@ namespace ts2netplay
                 const uint64_t kEnde = s_n <= 2 ? 3110u : s_n == 3 ? 5660u : 7860u;   // last scripted press of ANY player (kGast / kSp3 / kSp4): every PC stays fast until all are through
                 const bool tb = !aus && s_autoEnde > 0 && t < std::max<uint64_t>(s_autoEnde, kEnde) + 240u;
                 if (ts2botmatch::g_koopTurbo.load(std::memory_order_relaxed) != tb) { ts2botmatch::g_koopTurbo.store(tb); static const auto t0 = std::chrono::steady_clock::now(); std::fprintf(stderr, "[netplay] co-op start turbo %s (tick %llu, %.1f s after start)\n", tb ? "on" : "off", (unsigned long long)t, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()); }
+            }
+            // Comfort layer in online co-op (8 Dec, user: "everything must work, mouse, keyboard, all settings"): the offline mouse /
+            // modern pad layer (maus::tick: mouse and modern stick aiming, permanent aim mode, zoom key, steady crosshair, pitch limit,
+            // use key, sniper scope rules) runs here for the OWN player, at this fixed point of the lockstep tick. Its pad changes
+            // (aim button held, buttons released, right stick taken) land in this tick's pad state; its writes into the game are
+            // taken back at once and sent as input instead (turn, steady crosshair, view scale, wanted pitch limit), and every PC
+            // applies them to that player at the same tick. TS2_KOOP_KOMFORT=0 = no comfort layer in co-op.
+            struct { float gier = 0.f, nick = 0.f; uint8_t flags = 0; float v914 = 0.f, grenze = 0.f; uint8_t fovIdx = 0xFF; float fovWert = 0.f; } kap;
+            static const bool komfort = [] { const char *e = std::getenv("TS2_KOOP_KOMFORT"); return !(e && *e == '0'); }();
+            if (komfort && rdram && tz >= s_autoEnde)
+            {
+                uint32_t feld = 0; std::memcpy(&feld, rdram + 0x0059DC0Cu, 4); feld &= PS2_RAM_MASK;
+                const uint32_t pr = feld + uint32_t(s_ich) * 0xD60u;
+                constexpr uint32_t kTab = 0x004C3818u, kGross = 0x240u; constexpr int kAnz = 46;
+                if (feld >= 0x100000u && pr + 0xD60u < PS2_RAM_SIZE)
+                {
+                    uint8_t alt[5][4]; const uint32_t off[5] = {0x148u, 0x14Cu, 0x8B8u, 0x8BCu, 0x914u};
+                    for (int i = 0; i < 5; ++i) std::memcpy(alt[i], rdram + pr + off[i], 4);
+                    uint8_t altGrenze[4]; std::memcpy(altGrenze, rdram + 0x0059DC1Cu, 4);
+                    float altTab[kAnz]; for (int i = 0; i < kAnz; ++i) std::memcpy(&altTab[i], rdram + kTab + kGross * uint32_t(i) + 0x54u, 4);
+                    // The layer keeps its own view target and puts it back over whatever the game turned (auto-aim, look-ahead). Its
+                    // writes arrive in the game only s_delay ticks later, so the memory lags behind the target (first try j3569: the
+                    // lag was counted as movement every tick, 140 instead of 79 degrees). So: when the memory still is what was applied
+                    // last tick (give or take the game's small turns), the layer continues from its target; a big difference is a real
+                    // jump by the game (respawn, scripted camera) and the layer takes the game's angles.
+                    float g0, n0, v0; std::memcpy(&g0, alt[0], 4); std::memcpy(&n0, alt[1], 4); std::memcpy(&v0, alt[4], 4);
+                    static bool letztGeschrieben = false;
+                    if (letztGeschrieben && maus::g_mausZielG && maus::g_mausZielN && t > 0)
+                    {
+                        const Eingabe &vor = ein(s_ich, t - 1u);
+                        float dg = g0 - vor.gier; while (dg > 180.f) dg -= 360.f; while (dg < -180.f) dg += 360.f;
+                        if ((vor.flags & 4u) && std::isfinite(g0) && std::isfinite(n0) && std::fabs(dg) < 30.f && std::fabs(n0 - vor.nick) < 20.f)
+                        { std::memcpy(rdram + pr + 0x148u, maus::g_mausZielG, 4); std::memcpy(rdram + pr + 0x14Cu, maus::g_mausZielN, 4); }
+                        else if (std::isfinite(g0) && std::isfinite(n0)) { *maus::g_mausZielG = g0 + 1000.f; *maus::g_mausZielN = n0 + 1000.f; }   // far off: the layer takes the game's angles
+                    }
+                    // weapon table (aim field of view per weapon, the layer changes its held weapon's entry while the permanent aim mode
+                    // is on): the layer works on its own copy, the entry it wants changed travels as input
+                    static float schatten[kAnz], tabOrig[kAnz]; static bool schattenDa = false;
+                    if (!schattenDa) { for (int i = 0; i < kAnz; ++i) schatten[i] = tabOrig[i] = altTab[i]; schattenDa = true; }
+                    for (int i = 0; i < kAnz; ++i) std::memcpy(rdram + kTab + kGross * uint32_t(i) + 0x54u, &schatten[i], 4);
+                    { std::lock_guard<std::mutex> ml(g_ts2MausMx); maus::s_ausPad = true; maus::tick(rdram, t); maus::s_ausPad = false; }
+                    ts2PadZoomTick(rdram, t);   // classic pad: right stick scaled while zoomed (pad state only, issue #13)
+                    for (int i = 0; i < kAnz; ++i) { std::memcpy(&schatten[i], rdram + kTab + kGross * uint32_t(i) + 0x54u, 4); if (schatten[i] != tabOrig[i] && kap.fovIdx == 0xFF) { kap.fovIdx = uint8_t(i); kap.fovWert = schatten[i]; } }
+                    float g1, n1, v1, gr1;
+                    std::memcpy(&g1, rdram + pr + 0x148u, 4); std::memcpy(&n1, rdram + pr + 0x14Cu, 4); std::memcpy(&v1, rdram + pr + 0x914u, 4); std::memcpy(&gr1, rdram + 0x0059DC1Cu, 4);
+                    // everything back as it was: only the lockstep input changes the game
+                    for (int i = 0; i < 5; ++i) std::memcpy(rdram + pr + off[i], alt[i], 4);
+                    std::memcpy(rdram + 0x0059DC1Cu, altGrenze, 4);
+                    for (int i = 0; i < kAnz; ++i) std::memcpy(rdram + kTab + kGross * uint32_t(i) + 0x54u, &altTab[i], 4);
+                    letztGeschrieben = g_ts2NickTick == t && std::isfinite(g1) && std::isfinite(n1) && g1 >= 0.f && g1 < 360.f && n1 >= -90.f && n1 <= 90.f;
+                    {   // 8 Dec (j3637 video, 3 PCs): while another player has the game paused ("Game Paused / Awaiting other players")
+                        // the host's mouse still turned his view (61.0 -> 34.6 on every PC). In a pause the mouse turn is not sent and the
+                        // layer takes the game's angles again, so nothing jumps after Continue. TS2_KOOP_PAUSEMAUS=0 = old way.
+                        static const bool pauseStop = [] { const char *e = std::getenv("TS2_KOOP_PAUSEMAUS"); return !(e && *e == '0'); }();
+                        if (pauseStop && g_ps2xSpielPause.load(std::memory_order_relaxed) != 0 && maus::g_mausZielG && maus::g_mausZielN && std::isfinite(g0) && std::isfinite(n0))
+                        { letztGeschrieben = false; *maus::g_mausZielG = g0 + 1000.f; *maus::g_mausZielN = n0 + 1000.f; }
+                    }
+                    if (letztGeschrieben) { kap.flags |= 4u; kap.gier = g1; kap.nick = n1; }
+                    g_vorG.store(g1, std::memory_order_relaxed); g_vorN.store(n1, std::memory_order_relaxed); g_vorDa.store(letztGeschrieben, std::memory_order_relaxed);
+                    if (g_ts2MausZielt.load(std::memory_order_relaxed) && ::ps2xGsBridgeOption(34, 0) == 0) kap.flags |= 8u;      // no auto-aim for this player
+                    if (g_ts2EigenesZiel.load(std::memory_order_relaxed)) kap.flags |= 0x10u;                                     // the port's crosshair: the game's aim HUD stays hidden
+                    if (letztGeschrieben && g_ts2NickHalten && !g_ts2Geschuetz.load(std::memory_order_relaxed)) kap.flags |= 0x20u;   // pitch held against the game's look-ahead
+                    if (g_ts2RuhigZiel.load(std::memory_order_relaxed)) kap.flags |= 1u;
+                    if (std::isfinite(v1) && v1 != v0) { kap.flags |= 2u; kap.v914 = v1; }
+                    if (std::isfinite(gr1) && gr1 > 1.f && gr1 <= 90.f) kap.grenze = gr1;
+                }
             }
             if (tz < s_autoEnde)
             {
@@ -11895,19 +13943,23 @@ namespace ts2netplay
             else
             {
                 ::ps2xGsBridgePad(p, ax);
-                // Mouse in online co-op: the mouse layer writes the camera directly (only for the local player 1), so in
-                // netplay the mouse becomes right stick input instead and goes through the normal input exchange. Works
-                // the same for host and guest. Strong movements saturate like a fully pushed stick.
-                int dx = 0, dy = 0;
-                if (::ps2xGsBridgeMouse(dx, dy) != 0 && (dx || dy))
+            }
+            // 15 Dec 2026 (user: in co-op the shots do not land on the crosshair): the mouse layer holds the game's aim mode
+            // (L2) through g_ps2xPadZusatz / g_ps2xPadMaske, which only the local pad read applied. The lockstep input took the
+            // raw pad, so online the aim mode was never held and the game spread every shot around the crosshair. Now the same
+            // layer bits go into the sent input (as offline: (pad | extra) & ~mask). TS2_KOOP_ZIELMODUS=0 = old way.
+            if (tz >= s_autoEnde)
+            {
+                static const bool mitSchicht = [] { const char *e = std::getenv("TS2_KOOP_ZIELMODUS"); return !(e && *e == '0'); }();
+                if (mitSchicht)
                 {
-                    static float fx = 0.f, fy = 0.f;   // short smoothing: mouse deltas come in bursts, the stick should not flicker
-                    fx = fx * 0.45f + float(dx) * 0.55f; fy = fy * 0.45f + float(dy) * 0.55f;
-                    const float k = 7.0f;
-                    ax[2] = uint8_t(std::clamp(128.f + fx * k, 0.f, 255.f)); ax[3] = uint8_t(std::clamp(128.f + fy * k, 0.f, 255.f));
+                    const unsigned zus = g_ps2xPadZusatz.load(std::memory_order_relaxed), mk = g_ps2xPadMaske.load(std::memory_order_relaxed);
+                    p = static_cast<uint16_t>((p | zus) & ~mk);
                 }
             }
-            m.knoepfe = p; std::memcpy(m.achsen, ax, 4); m.da = true;
+            if (::ps2xGsBridgeOption(4, 0) != 0) kap.flags |= 0x40u;   // this player wants inverted look (settings menu), see the profile flags below
+            m.gier = kap.gier; m.nick = kap.nick; m.flags = kap.flags; m.v914 = kap.v914; m.grenze = kap.grenze; m.fovIdx = kap.fovIdx; m.fovWert = kap.fovWert;
+            m.knoepfe = p; std::memcpy(m.achsen, ax, 4); m.da = true; m.tick = tz;
             ein(s_ich, t + uint64_t(s_delay) + kRing / 2).da = false;   // ring slot far ahead is free again
             for (int k = 0; k < s_n; ++k) if (k != s_ich) ein(k, t + uint64_t(s_delay) + kRing / 2).da = false;
         }
@@ -11915,15 +13967,31 @@ namespace ts2netplay
         empfange();
         // wait for the other player's input for tick t
         const auto t0 = std::chrono::steady_clock::now(); auto letztes = t0; bool gemeldet = false;
-        auto fehlt = [&]() { for (int k = 0; k < s_n; ++k) if (k != s_ich && !ein(k, t).da) return k; return -1; };
+        auto fehlt = [&]() { for (int k = 0; k < s_n; ++k) if (k != s_ich && !ein_ok(k, t)) return k; return -1; };
         while (fehlt() >= 0)
         {
             std::this_thread::sleep_for(std::chrono::microseconds(250));
             empfange();
             const auto jetzt = std::chrono::steady_clock::now();
-            if (jetzt - letztes > std::chrono::milliseconds(15)) { letztes = jetzt; if (s_tunnel ? !alleDa() : !s_peerDa) hallo(); sendeEingaben(t + uint64_t(s_delay)); }
+            if (jetzt - letztes > std::chrono::milliseconds(15)) { letztes = jetzt; if (s_tunnel ? !alleDa() : !s_peerDa) hallo(); sendeEingaben(t + uint64_t(s_delay)); ping(); }
             if (!gemeldet && jetzt - t0 > std::chrono::seconds(2) && t > uint64_t(s_delay)) { gemeldet = true; std::fprintf(stderr, "[netplay] waiting for player %d (tick %llu)\n", fehlt() + 1, (unsigned long long)t); }
-            if (jetzt - t0 > std::chrono::seconds(t <= uint64_t(s_delay) ? 600 : 20)) { std::fprintf(stderr, "[netplay] player %d lost at tick %llu, playing on alone\n", fehlt() + 1, (unsigned long long)t); s_aktiv = false; return; }
+            if (jetzt - t0 > std::chrono::seconds(t <= uint64_t(s_delay) ? 600 : 20))
+            {
+                std::fprintf(stderr, "[netplay] player %d lost at tick %llu, playing on alone\n", fehlt() + 1, (unsigned long long)t);
+                // 8 Dec: in online co-op a lost player ends the round for this PC too: back into the lobby (the host opens it again,
+                // a guest whose host is gone ends in the Co-op Story list with "The host's lobby is gone"). TS2_KOOP_ZURUECK=0 = play on alone.
+                { const char *z = std::getenv("TS2_KOOP_ZURUECK"); if (std::getenv("TS2_KOOP_BOOT") && !(z && *z == '0')) ts2KoopZurueckLobby("player lost"); }
+                s_aktiv = false; return;
+            }
+        }
+        // 9 Dec (co-op desync, BIG T + j3761): the widescreen / names / tables writer ran on the VBlank thread, so on a slow PC
+        // its RAM writes landed at another point of the game frame than on the partner's PC. In co-op it runs here, at the
+        // same lockstep tick on every PC. TS2_KOOP_WSLOCK=0 = old way (VBlank thread) for comparisons.
+        { static const bool wsLock = [] { const char *e = std::getenv("TS2_KOOP_WSLOCK"); return !(e && *e == '0'); }();
+          if (wsLock && rdram) ts2WidescreenTick(rdram); else if (!wsLock && rdram) { static bool einmal = false; if (!einmal) { einmal = true; std::fprintf(stderr, "[netplay] widescreen writer on the VBlank thread (TS2_KOOP_WSLOCK=0)\n"); } } }
+        {   // how long the lockstep had to wait for the other players (play.log: shows a connection that is too slow for the delay)
+            s_warteMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); ++s_warteTicks;
+            if (s_warteTicks >= 1800u) { std::fprintf(stderr, "[netplay] tick %llu: input delay %d frames, round trip %d ms, waited %.1f ms per tick for the other players\n", (unsigned long long)t, s_delay, rttMax(), s_warteMs / s_warteTicks); s_warteMs = 0.0; s_warteTicks = 0; }
         }
         // put both players in: host = port 1, guest = port 2 (buttons active low as the pad override expects)
         {   // research (4 PCs, patch of player 4's quarter): TS2_KOOP_RT=0 keeps the 5th camera (256x256 render target, made at
@@ -11941,8 +14009,92 @@ namespace ts2netplay
         static const uint64_t versatz = [] { const char *e = std::getenv("TS2_NET_VERSATZ"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();   /* 4 Dec: 0 for both since the cycle estimate fix (j3004: the shift moved PAL players one frame late) */
         const uint64_t te = t >= versatz ? t - versatz : 0u;
         const Eingabe &e0 = ein(0, te);
-        ps2_stubs::setPadOverrideState(static_cast<uint16_t>(~e0.knoepfe), e0.achsen[0], e0.achsen[1], e0.achsen[2], e0.achsen[3]);
-        for (int k = 1; k < s_n; ++k) { const Eingabe &e = ein(k, te); ::ps2xSetPadOverridePlayer(k, static_cast<uint16_t>(~e.knoepfe), e.achsen[0], e.achsen[1], e.achsen[2], e.achsen[3]); }   // players 3/4 switch the multitap on
+        // Select never reaches the game in online co-op (8 Dec, j3566; CaptinLipscJam "Tab changes his camera view to me"):
+        // in the story it switches the split screen layout (the views slide from one player's full screen to the split),
+        // which breaks every PC's own full screen view. Keyboard Tab is Select. Masked for every player on every PC (lockstep).
+        // TS2_KOOP_SELECT=1 = old behaviour.
+        static const bool selectDurch = [] { const char *e = std::getenv("TS2_KOOP_SELECT"); return !(e && *e == '0'); }();   // 8 Dec later (video j3578): Select does nothing visible in co-op and keeps both PCs in sync -> passes through again, TS2_KOOP_SELECT=0 masks it
+        const uint16_t selMaske = selectDurch ? 0xFFFFu : static_cast<uint16_t>(~0x0001u);
+        ps2_stubs::setPadOverrideState(static_cast<uint16_t>(~(e0.knoepfe & selMaske)), e0.achsen[0], e0.achsen[1], e0.achsen[2], e0.achsen[3]);
+        {   // TS2_VPZU=<from tick>: every 30 ticks the view rects each player got (after the full screen override), pause and Select bits
+            static const uint64_t ab = [] { const char *e = std::getenv("TS2_VPZU"); return e && *e ? std::strtoull(e, nullptr, 10) : 0ull; }();
+            if (ab && t >= ab && t % 30u == 0u)
+            {
+                std::fprintf(stderr, "[vpzu] t=%llu ich=%d pause=%d", (unsigned long long)t, s_ich, g_ps2xSpielPause.load(std::memory_order_relaxed));
+                for (int k = 0; k < s_n; ++k) std::fprintf(stderr, " | p%d %d,%d-%d,%d @%u sel=%d", k + 1, ts2koopbild::rect[k][0].load(), ts2koopbild::rect[k][1].load(), ts2koopbild::rect[k][2].load(), ts2koopbild::rect[k][3].load(), ts2koopbild::rectTick[k].load(), (ein(k, te).knoepfe & 1u) ? 1 : 0);
+                std::fprintf(stderr, "\n");
+            }
+        }
+        {   // TS2_NET_EINLOG=1: every 60 ticks the inputs put in for all players, plus own raw script/mask state
+            static const int el = [] { const char *e = std::getenv("TS2_NET_EINLOG"); return e && (*e == '1' || *e == '2') ? *e - '0' : 0; }();   // 2 = every tick
+            if (el && t % (el == 2 ? 1u : 60u) == 0u)
+            {
+                std::fprintf(stderr, "[einlog] t=%llu ich=%d", (unsigned long long)t, s_ich);
+                for (int k = 0; k < s_n; ++k) { const Eingabe &e = ein(k, te); std::fprintf(stderr, " e%d=%04x %02x%02x%02x%02x f%x %.1f/%.1f%s", k, e.knoepfe, e.achsen[0], e.achsen[1], e.achsen[2], e.achsen[3], unsigned(e.flags), e.gier, e.nick, e.da ? "" : "(-)"); }
+                std::fprintf(stderr, " skript=%d %04x roh=%04x maske=%04x zusatz=%04x\n", g_skriptPadDa ? 1 : 0, g_skriptPad, g_skriptPadRoh, g_ps2xPadMaske.load(), g_ps2xPadZusatz.load());
+            }
+        }
+        if (rdram)
+        {   // mouse turns of all players (see own input above): only in a running level with valid view angles, the same on every PC
+            uint32_t feld = 0, anz = 0; std::memcpy(&feld, rdram + 0x0059DC0Cu, 4); std::memcpy(&anz, rdram + ts2G(0x2ABCu), 4); feld &= PS2_RAM_MASK;
+            float grenze = 0.f; std::memcpy(&grenze, rdram + 0x0059DC1Cu, 4);
+            {   // pitch limit (one value for all players): the largest one any player's comfort layer wants, the game's own otherwise
+                float soll = 0.f; for (int k = 0; k < s_n; ++k) soll = std::max(soll, ein(k, te).grenze);
+                if (soll > 1.f && soll <= 90.f && grenze > 1.f && grenze <= 90.f && soll != grenze) { std::memcpy(rdram + 0x0059DC1Cu, &soll, 4); grenze = soll; }
+            }
+            {   // weapon table: every entry is the original unless a player's comfort layer wants another aim field of view for it
+                constexpr uint32_t kTab = 0x004C3818u, kGross = 0x240u; constexpr int kAnz = 46;
+                static float orig[kAnz]; static bool origDa = false;
+                if (!origDa && feld >= 0x100000u && anz >= 2u) { for (int i = 0; i < kAnz; ++i) std::memcpy(&orig[i], rdram + kTab + kGross * uint32_t(i) + 0x54u, 4); origDa = true; }
+                if (origDa) for (int i = 0; i < kAnz; ++i)
+                {
+                    float soll = orig[i];
+                    for (int k = s_n - 1; k >= 0; --k) { const Eingabe &e = ein(k, te); if (e.fovIdx == i && std::isfinite(e.fovWert) && e.fovWert > 1.f && e.fovWert <= 120.f) soll = e.fovWert; }
+                    float ist; std::memcpy(&ist, rdram + kTab + kGross * uint32_t(i) + 0x54u, 4);
+                    if (ist != soll) std::memcpy(rdram + kTab + kGross * uint32_t(i) + 0x54u, &soll, 4);
+                }
+            }
+            {   // Every player's own look setting in the fresh co-op profiles (8 Dec, BIG T / CaptinLipscJam "controls inverted"): the
+                // profiles the co-op start makes carry the PS2 default "Inverse Look: On" (video j3575). Measured (j3577/j3579):
+                // the Preferences flags are one byte per profile, profile table *(gp-0x2B14) + player * 0x20D4 + 0x22, bit 0 =
+                // Inverse Look. It follows every player's own "invert" setting (sent with the input, the same on every PC); it is
+                // written when that wish is first seen or changes, so the game's own Preferences menu still works in between.
+                static uint8_t wunschAlt[kMax] = {0xFF, 0xFF, 0xFF, 0xFF};
+                uint32_t pz = 0; std::memcpy(&pz, rdram + ts2G(0x2B14u), 4); pz &= PS2_RAM_MASK;
+                if (pz >= 0x100000u && pz + uint32_t(kMax) * 0x20D4u < PS2_RAM_SIZE) for (int k = 0; k < s_n; ++k)
+                {
+                    const Eingabe &e = ein(k, te); if (!ein_ok(k, te)) continue;
+                    const uint8_t wunsch = (e.flags & 0x40u) ? 1u : 0u;
+                    uint8_t &b = rdram[pz + uint32_t(k) * 0x20D4u + 0x22u];
+                    if (b == 0u) continue;                    // the profile does not exist yet (first try j3581: written at tick 8, the profile came later with its default)
+                    if (wunsch == wunschAlt[k]) continue;
+                    std::fprintf(stderr, "[netplay] player %d: inverse look %s (profile flags %02x -> %02x, tick %llu)\n", k + 1, wunsch ? "on" : "off", b, uint8_t((b & 0xFEu) | wunsch), (unsigned long long)t);
+                    b = uint8_t((b & 0xFEu) | wunsch); wunschAlt[k] = wunsch;
+                }
+            }
+            unsigned ruhig = 0, keinAuto = 0, eigenZiel = 0, blick = 0;
+            for (int k = 0; k < s_n && k < int(anz); ++k)
+            {
+                const Eingabe &e = ein(k, te);
+                if (e.flags & 8u) keinAuto |= 1u << k;
+                if (e.flags & 0x10u) eigenZiel |= 1u << k;
+                if ((e.flags & 0x24u) == 0x24u && std::isfinite(e.nick)) { blick |= 1u << k; g_blickNick[k].store(e.nick, std::memory_order_relaxed); }
+                const uint32_t pk = feld + uint32_t(k) * 0xD60u;
+                if (feld >= 0x100000u && pk + 0xD60u < PS2_RAM_SIZE)
+                {
+                    if (e.flags & 1u) { ruhig |= 1u << k; const float null = 0.f; std::memcpy(rdram + pk + 0x8B8u, &null, 4); std::memcpy(rdram + pk + 0x8BCu, &null, 4); }
+                    if ((e.flags & 2u) && std::isfinite(e.v914) && e.v914 > 0.05f && e.v914 < 5.f) std::memcpy(rdram + pk + 0x914u, &e.v914, 4);
+                }
+                if (!(e.flags & 4u) || !std::isfinite(e.gier) || !std::isfinite(e.nick) || !(e.gier >= 0.f && e.gier < 360.f)) continue;
+                if (feld < 0x100000u || pk + 0xD60u >= PS2_RAM_SIZE || !(grenze > 1.f && grenze <= 90.f)) continue;
+                float gier, nick; std::memcpy(&gier, rdram + pk + 0x148u, 4); std::memcpy(&nick, rdram + pk + 0x14Cu, 4);
+                if (!(gier >= 0.f && gier < 360.f) || !(nick >= -90.f && nick <= 90.f)) continue;   // no first-person view right now
+                gier = e.gier; nick = std::clamp(e.nick, -grenze, grenze);
+                std::memcpy(rdram + pk + 0x148u, &gier, 4); std::memcpy(rdram + pk + 0x14Cu, &nick, 4);
+            }
+            g_ruhigMaske.store(ruhig, std::memory_order_relaxed); g_keinAutoMaske.store(keinAuto, std::memory_order_relaxed); g_eigenZielMaske.store(eigenZiel, std::memory_order_relaxed); g_blickMaske.store(blick, std::memory_order_relaxed);
+        }
+        for (int k = 1; k < s_n; ++k) { const Eingabe &e = ein(k, te); ::ps2xSetPadOverridePlayer(k, static_cast<uint16_t>(~(e.knoepfe & selMaske)), e.achsen[0], e.achsen[1], e.achsen[2], e.achsen[3]); }   // players 3/4 switch the multitap on
         {   // TS2_SIMLOG=2 (PALUS): every tick, player 1 position and view, plus the game's VSync counter, to find where USA and PAL part
             static const bool jeder = [] { const char *e = std::getenv("TS2_SIMLOG"); return e && *e == '2'; }();
             {   // TS2_SIMDUMP=t1,t2,..: words of player 1's info record (0xD60) and character (0x800) at those ticks (USA/PAL compare)
@@ -11976,6 +14128,12 @@ namespace ts2netplay
                 {
                     std::string z = "[simall] t=" + std::to_string(t);
                     { uint64_t rng = 0; std::memcpy(&rng, rdram + (kTs2PalBuild ? 0x0059ED84u : 0x0059DEE4u), 8); char b3[40]; std::snprintf(b3, sizeof b3, " rng %016llx", (unsigned long long)rng); z += b3; }   // game rand() state (0x33E870: gp-0x230C)
+                    {   // 9 Dec: the game's frame step (timeTickStart 0x33E630): retraces since the last frame gp-0x2338, frame count gp-0x2330,
+                        // step floats gp-0x232C / gp-0x2328
+                        uint32_t rt = 0, fz = 0; float f1 = 0.f, f2 = 0.f; std::memcpy(&rt, rdram + ts2G(0x2338u), 4); std::memcpy(&fz, rdram + ts2G(0x2330u), 4);
+                        std::memcpy(&f1, rdram + ts2G(0x232Cu), 4); std::memcpy(&f2, rdram + ts2G(0x2328u), 4);
+                        char b4[64]; std::snprintf(b4, sizeof b4, " fr %u %u %.3f %.3f", rt, fz, f1, f2); z += b4;
+                    }
                     for (uint32_t k = 0; k < anz; ++k)
                     {
                         float v[3]; std::memcpy(v, rdram + feld + k * 0xD60u + 0x194u, 12); float hp = -1.f;
@@ -12088,6 +14246,10 @@ namespace ts2profil
     constexpr size_t kMax = 1u << 21;
     static uintptr_t *s_pc = nullptr; static int *s_tid = nullptr; static std::atomic<size_t> s_n{0};
     static uintptr_t *s_ret = nullptr; static uint32_t *s_iop = nullptr;
+    // 18 Dec 2026: PS2X_PROFIL_STACK=1 also scans the 768 bytes above the stack pointer for return addresses into the game binary
+    // (up to 6), so samples inside libc / the driver can be charged to the function that called them (no frame pointers here).
+    constexpr int kStk = 6; static uintptr_t *s_stk = nullptr;
+    extern "C" char __executable_start; extern "C" char etext;
     static void handler(int, siginfo_t *, void *ctx)
     {
         const size_t i = s_n.fetch_add(1, std::memory_order_relaxed);
@@ -12102,6 +14264,13 @@ namespace ts2profil
         s_tid[i] = static_cast<int>(syscall(SYS_gettid));
         // word at the stack pointer: the return address for leaf functions (vdso clock_gettime, memcpy) -> who calls them
         s_ret[i] = *reinterpret_cast<const uintptr_t *>(uc->uc_mcontext.gregs[REG_RSP]);
+        if (s_stk)
+        {
+            const uintptr_t lo = reinterpret_cast<uintptr_t>(&__executable_start), hi = reinterpret_cast<uintptr_t>(&etext);
+            const uintptr_t *sp = reinterpret_cast<const uintptr_t *>(uc->uc_mcontext.gregs[REG_RSP]);
+            int n = 0;
+            for (int k = 0; k < 96 && n < kStk; ++k) { const uintptr_t v = sp[k]; if (v > lo && v < hi) s_stk[i * kStk + n++] = v; }
+        }
 #endif
         s_iop[i] = g_ts2IopPc;
     }
@@ -12115,7 +14284,12 @@ namespace ts2profil
         const size_t k = std::min(s_n.load(), kMax);
         std::set<int> tids; for (size_t i = 0; i < k; ++i) tids.insert(s_tid[i]);
         for (int t : tids) { char pfad[64]; std::snprintf(pfad, sizeof pfad, "/proc/self/task/%d/comm", t); char name[64] = "?"; if (FILE *c = std::fopen(pfad, "r")) { if (std::fgets(name, sizeof name, c)) name[std::strcspn(name, "\n")] = 0; std::fclose(c); } std::fprintf(f, "#thread %d %s\n", t, name); }
-        for (size_t i = 0; i < k; ++i) std::fprintf(f, "%lx %d %lx %x\n", static_cast<unsigned long>(s_pc[i]), s_tid[i], static_cast<unsigned long>(s_ret[i]), s_iop[i]);
+        for (size_t i = 0; i < k; ++i)
+        {
+            std::fprintf(f, "%lx %d %lx %x", static_cast<unsigned long>(s_pc[i]), s_tid[i], static_cast<unsigned long>(s_ret[i]), s_iop[i]);
+            if (s_stk) { std::fputc(' ', f); for (int j = 0; j < kStk && s_stk[i * kStk + j]; ++j) std::fprintf(f, "%s%lx", j ? "," : "", static_cast<unsigned long>(s_stk[i * kStk + j])); }
+            std::fputc('\n', f);
+        }
         std::fclose(f); std::rename(tmp.c_str(), p);
     }
     static void dump() { dumpNach(true); }
@@ -12127,15 +14301,34 @@ namespace ts2profil
             s_pc = static_cast<uintptr_t *>(std::calloc(kMax, sizeof(uintptr_t))); s_tid = static_cast<int *>(std::calloc(kMax, sizeof(int)));
             s_ret = static_cast<uintptr_t *>(std::calloc(kMax, sizeof(uintptr_t))); s_iop = static_cast<uint32_t *>(std::calloc(kMax, sizeof(uint32_t)));
             if (!s_pc || !s_tid || !s_ret || !s_iop) return;
+            if (const char *st = std::getenv("PS2X_PROFIL_STACK"); st && *st == '1') s_stk = static_cast<uintptr_t *>(std::calloc(kMax * kStk, sizeof(uintptr_t)));
             struct sigaction sa{}; sa.sa_sigaction = handler; sa.sa_flags = SA_SIGINFO | SA_RESTART; sigemptyset(&sa.sa_mask);
             sigaction(SIGPROF, &sa, nullptr);
             const char *us = std::getenv("PS2X_PROFIL_US"); const long iv = us ? std::max(200L, std::atol(us)) : 2000L;
             itimerval t{}; t.it_interval.tv_usec = iv; t.it_value.tv_usec = iv; setitimer(ITIMER_PROF, &t, nullptr);
             std::atexit(dump); std::at_quick_exit(dump);
             // periodic snapshot: the test harness can end the process via _exit, which skips atexit
+            // PS2X_PROFIL_RESET=<s>: drop the samples of the first <s> seconds (profile only the scene that follows)
+            if (const char *r = std::getenv("PS2X_PROFIL_RESET"); r && std::atoi(r) > 0)
+            {
+                const int sek = std::atoi(r);
+                std::thread([sek] { std::this_thread::sleep_for(std::chrono::seconds(sek)); s_n.store(0); std::fprintf(stderr, "[profil] samples reset after %d s\n", sek); }).detach();
+            }
             std::thread([] { for (;;) { std::this_thread::sleep_for(std::chrono::seconds(15)); dumpNach(false); } }).detach();
             std::fprintf(stderr, "[profil] sampling every %ld us -> %s\n", iv, std::getenv("PS2X_PROFIL"));
         }
     } s_start;
 }
 #endif
+
+// 18 Dec 2026 (user: the PCSX2 GS fallback must go completely, so nothing can differ when playing online or anywhere else):
+// the own renderer is forced before anything reads the switches, whatever the launcher, a settings file or the environment say.
+// PCSX2's GS then gets no drawing at all (PS2X_GS_OWN_ONLY); the bridge library only carries the window and SPU2 sound.
+#include <cstdlib>
+namespace { struct Ts2NurEigenerRenderer { Ts2NurEigenerRenderer() {
+#ifdef _WIN32
+    _putenv_s("PS2X_GS_GPU", "1"); _putenv_s("PS2X_GS_OWN_ONLY", "1");
+#else
+    ::setenv("PS2X_GS_GPU", "1", 1); ::setenv("PS2X_GS_OWN_ONLY", "1", 1);
+#endif
+} } s_ts2NurEigenerRenderer; }

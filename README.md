@@ -11,7 +11,7 @@ Windows, Linux and Steam Deck · USA and PAL disc · online co-op for 4 PCs · c
 [![Steam Deck](https://img.shields.io/badge/Steam%20Deck-60%20fps-1a9fff?style=for-the-badge&logo=steamdeck&logoColor=white)](#play-it)
 [![Play on RecompLauncher](https://img.shields.io/badge/play%20on-RecompLauncher-8a2be2?style=for-the-badge)](https://recomplauncher.com)
 [![Achievements](https://img.shields.io/badge/achievements-98-f2c230?style=for-the-badge)](docs/ACHIEVEMENTS.md)
-[![1.6 Beta](https://img.shields.io/badge/1.6%20beta-own%20renderer-e05d44?style=for-the-badge)](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/tag/v1.6.0-beta1)
+[![1.6](https://img.shields.io/badge/1.6-own%20renderer-e05d44?style=for-the-badge)](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/tag/v1.6.0)
 
 [![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4?logo=windows&logoColor=white)](#play-it)
 [![Linux](https://img.shields.io/badge/Linux-any%20distro-fcc624?logo=linux&logoColor=black)](#play-it)
@@ -27,8 +27,7 @@ Windows, Linux and Steam Deck · USA and PAL disc · online co-op for 4 PCs · c
 </div>
 
 > [!IMPORTANT]
-> **Crystal Cut 1.5.5 is the current version:** half the CPU time for the game thread, online co-op for up to 4 players, **98 achievements** right in the game. [Patch notes](news/2026-12-10-patch-notes-1-5-5.md) · [All achievements](docs/ACHIEVEMENTS.md)<br>
-> **Crystal Cut 1.6 Beta 1 is out: our own renderer.** 4x at a locked 60 fps, 69 to 89 % less GPU work, 6x resolution. Public test build. [Download](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/tag/v1.6.0-beta1) · [The big devlog](news/2026-12-17-devlog-new-renderer-1-6-beta-1.md)<br>
+> **Crystal Cut 1.6 is out: The Renderer Update.** The PCSX2 graphics are gone, every pixel now comes from our own native renderer. 4x at a locked 60 fps, 69 to 89 % less GPU work, up to 6x resolution, Steam Deck at 60, micro stutter fixed. [Download](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/tag/v1.6.0) · [Patch notes](news/2026-12-20-patch-notes-1-6-0.md)<br>
 > **Play it on [RecompLauncher](https://recomplauncher.com)** and your unlocks show up on your RecompLauncher profile too.<br>
 > **[Join the Discord](https://discord.gg/2pG9a8HNSh)** for test builds, quick help and people to play online with.
 
@@ -37,8 +36,8 @@ Windows, Linux and Steam Deck · USA and PAL disc · online co-op for 4 PCs · c
 
 <table>
 <tr>
-<td width="50%" valign="top"><a href="news/2026-12-17-devlog-new-renderer-1-6-beta-1.md"><img src="news/img/2026-12-17-chart-gpu-work.png" width="100%" alt=""></a><br><sub>2026-12-17 · Devlog · 1.6 Beta 1</sub><br><b><a href="news/2026-12-17-devlog-new-renderer-1-6-beta-1.md">The new renderer, all the way down</a></b></td>
-<td width="50%" valign="top"><a href="news/2026-12-10-patch-notes-1-5-5.md"><img src="docs/img/by-the-numbers.png" width="100%" alt=""></a><br><sub>2026-12-10 · Release</sub><br><b><a href="news/2026-12-10-patch-notes-1-5-5.md">Crystal Cut 1.5.5: the performance update</a></b></td>
+<td width="50%" valign="top"><a href="news/2026-12-20-patch-notes-1-6-0.md"><img src="news/img/2026-12-17-chart-gpu-work.png" width="100%" alt=""></a><br><sub>2026-12-20 · Release</sub><br><b><a href="news/2026-12-20-patch-notes-1-6-0.md">Crystal Cut 1.6: The Renderer Update</a></b></td>
+<td width="50%" valign="top"><a href="news/2026-12-17-devlog-new-renderer-1-6-beta-1.md"><img src="docs/img/by-the-numbers.png" width="100%" alt=""></a><br><sub>2026-12-17 · Devlog</sub><br><b><a href="news/2026-12-17-devlog-new-renderer-1-6-beta-1.md">The new renderer, all the way down</a></b></td>
 </tr>
 </table>
 
@@ -67,7 +66,7 @@ That is why it runs at 60 fps on a Steam Deck, why it can play online with up to
 
 <img src="news/img/2026-12-17-chart-gpu-work.png" width="100%" alt="GPU work of our first own renderer and the new renderer at 1x to 4x">
 
-Up to 1.5.5 the picture was drawn by the graphics part of PCSX2. Since **1.6 Beta** it is drawn by **our own GPU renderer**, written for this game: real render targets, the GPU's own rasterizer, depth test and blending, real GPU textures. The PS2's rules stay exact: same memory layout, same blending, same texture filtering, checked frame by frame.
+Up to 1.5.5 the picture was drawn by the graphics part of PCSX2. Since **1.6** it is drawn by **our own GPU renderer**, written for this game: real render targets, the GPU's own rasterizer, depth test and blending, real GPU textures. The PS2's rules stay exact: same memory layout, same blending, same texture filtering, checked frame by frame.
 
 | Same PC, same route | First own renderer | New renderer (1.6) |
 |---|---|---|
@@ -90,7 +89,7 @@ The renderer is its own project now: **[Crystal Engine](https://github.com/Desti
 | **Runs on** | PS2 | Windows 10/11, Linux, Steam Deck, natively |
 | **Game code** | PS2 CPU | translated to C++ once, built on your PC |
 | **Frame rate** | 60 in most scenes, drops in busy ones | locked 60, also in split screen |
-| **Picture** | 4:3, 512x448 | 4:3 or real 16:9 / 21:9 / 32:9, up to 8x resolution, FXAA, CAS, texture packs |
+| **Picture** | 4:3, 512x448 | 4:3 or real 16:9, real resolution up to 6x, edge smoothing, AMD CAS, 16x filtering, texture packs |
 | **Multiplayer** | split screen, LAN with the network adapter | split screen, **online lobbies**, **online Story co-op for 4 PCs** |
 | **Controls** | DualShock 2 | any gamepad, mouse and keyboard, modern aiming, everything rebindable |
 | **Content** | what the menus showed | plus 9 Arcade maps, 25 characters, One on One, cut story enemies, found on the disc |
@@ -103,7 +102,7 @@ The renderer is its own project now: **[Crystal Engine](https://github.com/Desti
 <td width="50%"><img src="docs/screenshots/compare-widescreen.jpg" width="100%" alt="Original 4:3 next to real 16:9"></td>
 </tr>
 <tr>
-<td><sub>Same frame: PS2 resolution left, 4x right. Up to 8x, or Auto.</sub></td>
+<td><sub>Same frame: PS2 resolution left, 4x right. Up to 6x, or Auto.</sub></td>
 <td><sub>Real widescreen, not stretched: the camera sees more of the scene.</sub></td>
 </tr>
 </table>
@@ -294,7 +293,7 @@ flowchart LR
     V --> B
     I --> B
     RT["runtime: kernel · DMA · timing · network"] --> B
-    B -->|"drawing commands"| GS["Crystal Engine GPU renderer<br/>(PCSX2 GS up to 1.5.5)"]
+    B -->|"drawing commands"| GS["Crystal Engine GPU renderer<br/>(PCSX2 GS up to 1.5.5, gone since 1.6)"]
     B -->|"sound"| S["SPU2"]
     B -->|"online"| G["gateway"]
 ```
