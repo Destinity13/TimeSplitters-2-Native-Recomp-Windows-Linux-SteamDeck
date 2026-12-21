@@ -5,6 +5,16 @@
 Every runtime build gets a number (`pcNNN`). Only builds that changed something visible are listed; the bug details
 are in [FINDINGS](FINDINGS.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md).
 
+## 21 December 2026: 1.6.5 AMD on Windows, scopes, doors
+
+| Area | What changed | Checked |
+|---|---|---|
+| **AMD on Windows** | crash at the first picture (RX 7900 XTX report): the picture was copied without checking how many bytes the read-back delivered; an incomplete picture is now skipped for that frame | crash address mapped to `GSGpuBackend::Present` with a rebuilt 1.6.4 exe and its pdb |
+| **Shaders** | specialised draw shaders only on Mesa (Linux AMD/Intel, Steam Deck); the driver thread-pool call is gone | AMD/Linux full test, specialised shaders still on there |
+| **Mouse aiming** | a door, button or switch no longer snaps the view to the horizon (the game sets the pitch in one step of more than 20 degrees); a weapon change while zoomed lets go of the aim for a moment | simulated snap: old -31.7 to 0 degrees, new stays at -31.7 |
+| **Widescreen** | Vintage Rifle scope in 16:9: everything outside the scope ring is black (the side parts are 3D and got narrower in 16:9) | Chicago start, picture before/after |
+| **PAL** | Arcade League time limits at 60 Hz (#63): 41 more constants | 41 of 41 words in the PAL ELF, setup sets 781 instead of 740 |
+
 ## 21 December 2026: 1.6.4 Nvidia fix
 
 | Area | What changed | Checked |

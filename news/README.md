@@ -4,6 +4,7 @@ Patch notes, dev logs and what we're working on next. The same posts also show u
 
 | Date | Post | Type |
 |---|---|---|
+| 2026-12-21 | **[1.6.5: AMD on Windows, scopes, doors](2026-12-21-patch-notes-1-6-5.md)** | Release |
 | 2026-12-21 | **[1.6.4: Nvidia fix](2026-12-21-patch-notes-1-6-4.md)** | Release |
 | 2026-12-20 | **[Crystal Cut 1.6: The Renderer Update](2026-12-20-patch-notes-1-6-0.md)** | Release |
 | 2026-12-10 | **[Crystal Cut 1.5.5: the performance update](2026-12-10-patch-notes-1-5-5.md)** | Release |

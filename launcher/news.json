@@ -1,5 +1,11 @@
 [
   {
+    "date": "2026-12-21T10:00:00Z",
+    "title": "1.6.5: AMD on Windows, scopes, doors",
+    "tag": "Release",
+    "body": "- AMD on Windows: crash at the first picture fixed\n- Doors and buttons no longer snap your view to the horizon (mouse)\n- Vintage Rifle scope in widescreen: no more level strips at the sides\n- PAL 60 Hz: Arcade League matches no longer end early (#63)"
+  },
+  {
     "date": "2026-12-21T00:30:00Z",
     "title": "1.6.4: Nvidia fix",
     "tag": "Release",
