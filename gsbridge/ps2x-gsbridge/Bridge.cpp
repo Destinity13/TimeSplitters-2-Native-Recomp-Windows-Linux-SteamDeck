@@ -2089,7 +2089,7 @@ namespace ps2xmenu
 		int eigenR = 1;          // own renderer (10 Dec: the only renderer); 0 only through klassische_grafik=1 (hidden fallback: PCSX2 draws)
 		int kanten = 0;          // own renderer: anti-aliasing 0 off, 4, 8 (MSAA, sample 0 stays the exact GS picture)
 		int fensterHz = 60;      // own renderer: pictures per second in the window (60 = like the PS2, 120/144/165/240 with in-between frames)
-		int zwischen = 0;        // in-between frames: 0 interpolate (smoothest, one frame later), 1 extrapolate (no added delay)
+		int zwischen = 0;        // in-between frames: 0 off, 1 interpolate (smoothest, one frame later), 2 extrapolate (no added delay); 22 Dec 2026: three values, the start scripts always read 0 as off
 		int fsr = 0;             // own renderer: AMD FSR 1 upscaling of the PS2 picture, 0 off, 2 or 3 times
 		int api = 0;             // own renderer: 0 OpenGL, 1 Vulkan (grafik_api / renderer_api)
 		int scale = ps2xAufSteamDeck() ? 1 : 2;   // own renderer: real internal resolution (eigene_aufloesung / render_scale); 14 Dec: default 2x on a PC, 1x on the Steam Deck
@@ -2239,7 +2239,7 @@ namespace ps2xmenu
 			else if (k == "klassische_grafik") cfg.eigenR = v != 0 ? 0 : 1;   // (eigener_renderer of older versions is ignored)
 			else if (k == "kantenglaettung") cfg.kanten = v >= 8 ? 8 : v >= 4 ? 4 : 0;
 			else if (k == "fenster_hz") cfg.fensterHz = std::clamp(v, 60, 360);
-			else if (k == "zwischenbilder") cfg.zwischen = v != 0 ? 1 : 0;
+			else if (k == "zwischenbilder") cfg.zwischen = std::clamp(v, 0, 2);
 			else if (k == "fsr") cfg.fsr = v >= 3 ? 3 : v >= 2 ? 2 : 0;
 			else if (k == "grafik_api") cfg.api = line.substr(eq + 1) == "vulkan" ? 1 : 0;
 			else if (k == "eigene_aufloesung") cfg.scale = std::clamp(v, 1, 4);
@@ -4217,12 +4217,13 @@ static const int kBotSetsN = 9;
 					const double sek = std::chrono::duration<double>(std::chrono::steady_clock::now() - hinweisAb).count();
 					// 20 Dec (user on the Steam Deck: the notice could not be closed): ImGui never sees the gamepad here, so the pad
 					// state the game gets counts too: Cross / A, Circle, Start or any mouse click close it; after 20 s it goes by itself.
-					bool zu = sek > 20.0;
+					bool zu = sek > 15.0;   // 22 Dec 2026 (user: must go away on every platform, or after 15 s)
 					static u32 padVor = 0xFFFFu;
 					const u32 pad = ps2xosd::btns.load();
-					const bool padNeu = (pad & ~padVor & (0x4000u | 0x2000u | 0x0008u)) != 0;
+					const bool padNeu = (pad & ~padVor & 0xFFFFu) != 0;   // 22 Dec 2026: any pad button
+					bool tasteNeu = false; for (int kk = ImGuiKey_NamedKey_BEGIN; kk < ImGuiKey_NamedKey_END && !tasteNeu; ++kk) { if (kk >= ImGuiKey_MouseLeft && kk <= ImGuiKey_MouseWheelY) continue; tasteNeu = ImGui::IsKeyPressed(static_cast<ImGuiKey>(kk), false); }   // any key
 					padVor = pad;
-					if (sek > 1.5 && (padNeu || ImGui::IsMouseClicked(0) || ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) || ImGui::IsKeyPressed(ImGuiKey_Space, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false))) zu = true;
+					if (sek > 1.5 && (padNeu || tasteNeu || ImGui::IsMouseClicked(1) || ImGui::IsMouseClicked(2) || ImGui::IsMouseClicked(0) || ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) || ImGui::IsKeyPressed(ImGuiKey_Space, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false))) zu = true;
 					const ImGuiViewport* vp = ImGui::GetMainViewport();
 					const float fs = ImGui::GetFontSize();
 					ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
@@ -4241,7 +4242,7 @@ static const int kBotSetsN = 9;
 						ImGui::TextWrapped("Something looks wrong? Send your play.log (app/build/play.log) on our Discord in #send-logs or open a GitHub issue. Every report helps.");
 						ImGui::Spacing();
 						ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(170, 180, 200, 255));
-						ImGui::TextWrapped("Press A, Enter or click to continue (closes by itself after 20 seconds). Shown once.");
+						ImGui::TextWrapped("Press any key or button, or click, to continue (closes by itself after 15 seconds). Shown once.");
 						ImGui::PopStyleColor();
 						if (ImGui::Button("Got it")) zu = true;
 					}
@@ -5026,9 +5027,9 @@ static const int kBotSetsN = 9;
 						if (c.scale >= 2) ps2xGrauUmbruch(tr("Every PS2 pixel is drawn as 4, 9 or 16 real pixels: more detail, no upscaler. The PS2 pixel the game reads stays exact."));
 						if (c.fensterHz > 60)
 						{
-							static const char* kZwEn[] = {"Interpolate (smoothest)", "Extrapolate (no added delay)"};
-							static const char* kZwDe[] = {"Interpolieren (am fluessigsten)", "Extrapolieren (keine Zusatzverzoegerung)"};
-							combo(tr("In-between frames"), &c.zwischen, sprache.load() == 1 ? kZwDe : kZwEn, 2);
+							static const char* kZwEn[] = {"Off", "Interpolate (smoothest)", "Extrapolate (no added delay)"};
+							static const char* kZwDe[] = {"Aus", "Interpolieren (am fluessigsten)", "Extrapolieren (keine Zusatzverzoegerung)"};
+							combo(tr("In-between frames"), &c.zwischen, sprache.load() == 1 ? kZwDe : kZwEn, 3);
 							hilfe(tr("The game runs at 60. The renderer builds the pictures in between from the moving geometry. Interpolate shows them one frame later, extrapolate predicts them."));
 						}
 					}
