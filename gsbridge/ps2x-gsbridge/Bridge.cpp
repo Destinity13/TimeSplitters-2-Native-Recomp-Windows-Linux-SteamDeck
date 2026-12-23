@@ -1929,7 +1929,7 @@ namespace ps2xmenu
 			{"Anti-aliasing (FXAA)", "Kantenglaettung (FXAA)"}, {"Sharpening (AMD CAS)", "Schaerfe (AMD CAS)"}, {"Sharpening strength", "Schaerfe-Staerke"},
 			{"PS2 dithering", "PS2-Dithering"}, {"TV / CRT filter", "Bildfilter (TV/CRT)"}, {"Colour", "Farbe"}, {"Colour adjustment", "Farbanpassung"},
 			{"Brightness", "Helligkeit"}, {"Contrast", "Kontrast"}, {"Saturation", "Saettigung"}, {"Reset colours", "Farben zuruecksetzen"},
-			{"Post effects (vkBasalt)", "Effekte (vkBasalt)"}, {"Applies at the next start. Home key toggles the effects in game. Needs vkBasalt installed.", "Wirkt beim naechsten Spielstart. Pos1 schaltet die Effekte im Spiel an/aus. Benoetigt vkBasalt."},
+			{"Post effects", "Effekte"}, {"Applies at the next start.", "Wirkt beim naechsten Spielstart."},
 			{"Volume", "Lautstaerke"}, {"Achievement sound", "Erfolgs-Sound"}, {"Play", "Abspielen"}, {"Plays when you unlock an achievement.", "Ertoent, wenn du einen Erfolg freischaltest."}, {"Original sound chip (SPU2) at 48 kHz. Sound is paused while this menu is open.", "Original-Soundchip (SPU2) mit 48 kHz. Im Menue ist der Ton angehalten."},
 			{"Gamepad", "Gamepad"}, {"Rumble", "Vibration"}, {"Rumble strength", "Vibrationsstaerke"},
 			{"Any modern gamepad is detected automatically (Xbox, PlayStation, Switch, Deck).", "Jedes moderne Gamepad wird automatisch erkannt (Xbox, PlayStation, Switch, Deck)."},
@@ -2397,13 +2397,28 @@ namespace ps2xmenu
 		  << "\nvibration_staerke=" << c.rumblePct << "\nvsync=" << c.vsync << "\nbildrate=" << c.hz << "\nlautstaerke=" << c.volume << "\nkamera_unschaerfe=" << c.camBlur << "\nnachzieheffekt=" << c.nachzieh << "\ntreffer_toenung=" << c.reizarm << "\nlebensbogen=" << c.lebensbogen << "\nmuendungsfeuer=" << c.muendung << "\nexplosionen=" << c.explosion << "\nweiche_schnitte=" << c.weichSchnitt << "\nmapmaker_tastenhilfe=" << c.mmHilfe << "\nstartmenue=" << c.startMenu << "\neffekte=" << (c.fx == 1 ? "original-plus" : c.fx == 2 ? "klar" : c.fx == 3 ? "filmisch" : "aus") << "\ntrilinear=" << c.tri << "\nhd_text=" << c.hdText << "\nmaus_zielen=" << c.maus << "\nmaus_empfindlichkeit=" << c.mausSens << "\nmaus_invertiert=" << c.mausInvert << "\nmaus_zielmodus_dauer=" << c.mausZielmodus << "\nsprache=" << c.lang << "\neingabeanzeige=" << c.showInput << "\nmaus_mit_pad=" << (c.mausMitPad ? 1 : 0) << "\nbelegung_version=" << c.belVersion << "\nzoom_empfindlichkeit=" << c.zoomSens << "\nfadenkreuz=" << c.fadenkreuz << "\nfadenkreuz_immer=" << c.fadenkreuzImmer << "\nzielfernrohr=" << c.scope << "\nonline_plus_effekte=" << c.impact << "\nschaden_stoss=" << c.impactKick << "\ntreffermarker=" << c.impactMarker << "\ntreffer_klang=" << c.impactSound << "\nerfolg_klang=" << c.erfolgKlang << "\nrueckstoss=" << c.impactRecoil << "\nansager=" << c.impactAnsage << "\nschaden_rand=" << c.impactRand << "\nblickwinkel_max=" << c.nickMax << "\nmenue_taste=" << c.menuTaste << "\nalles_frei=" << c.unlockAll << "\nleicht_plus=" << c.leichtPlus << "\nfruehere_stimmen=" << c.fruehStimmen << "\nmapmaker_gegner=" << c.mmGegner << "\npad_modern=" << c.padModern << "\npad_tempo=" << c.padSens << "\ntouch_umschauen=" << c.touchLook << "\ngyro=" << c.gyro << "\nauto_ziel=" << c.autoAim << "\nruhiges_fadenkreuz=" << c.ruhigZiel << "\nleben_unendlich=" << c.cheatHealth << "\nruestung_unendlich=" << c.cheatArmor << "\nmunition_unendlich=" << c.cheatAmmo << "\nsichtfeld=" << c.fov << "\nklassische_grafik=" << (c.eigenR ? 0 : 1) << "\nkantenglaettung=" << c.kanten << "\nfenster_hz=" << c.fensterHz << "\nzwischenbilder=" << c.zwischen << "\nfsr=" << c.fsr << "\ngrafik_api=" << (c.api ? "vulkan" : "opengl") << "\neigene_aufloesung=" << c.scale << ccZeilen(c) << "\ntexturpakete=" << c.packs << "\nonline_server=" << c.onlineServer << "\nonline_name=" << c.onlineName << "\nonline_passwort=" << c.onlinePw << "\nonline_favoriten=" << c.onlineFavs << "\n";
 		for (int i = 0; i < kAnzAktionen; ++i)
 			f << "taste_" << i << "=" << c.bel[i][0] << "," << c.bel[i][1] << "   # " << kAktionen[i].name << "\n";
-		std::ofstream aus(iniPath(), std::ios::trunc);
-		if (!cfgEnglish()) { aus << f.str(); return; }
-		aus << "# " << cfgName() << " - settings (changed in the game menu: ESC/F1 or the Guide button)\n";
-		std::istringstream in(f.str());
-		std::string z;
-		std::getline(in, z); // deutsche Kopfzeile
-		while (std::getline(in, z)) aus << cfgZeile(z, true) << "\n";
+		// 23 Dec 2026 (code check): two faults here. A key this menu does not know (written by a newer launcher or by the game: "play
+		// anonymously", texture quality) was lost at every save, so such lines now stay as they are. And the file was emptied first
+		// and filled afterwards: a crash or a full disk in between left the player without any settings. Now a finished file takes its place.
+		static std::mutex schreiben; std::lock_guard<std::mutex> ls(schreiben);
+		const std::string pfad = iniPath(), neu = pfad + ".new";
+		std::string text = f.str(), z;
+		if (cfgEnglish())
+		{
+			std::istringstream in(text); std::getline(in, z); // deutsche Kopfzeile
+			text = std::string("# ") + cfgName() + " - settings (changed in the game menu: ESC/F1 or the Guide button)\n";
+			while (std::getline(in, z)) text += cfgZeile(z, true) + "\n";
+		}
+		{
+			std::set<std::string> hat; std::istringstream in(text);
+			auto name = [](const std::string& zeile) { const std::string i = cfgZeile(zeile, false); const size_t g = i.find('='); return g == std::string::npos || i[0] == '#' ? std::string() : i.substr(0, g); };
+			while (std::getline(in, z)) hat.insert(name(z));
+			std::ifstream alt(pfad);
+			while (std::getline(alt, z)) { while (!z.empty() && (z.back() == '\r' || z.back() == ' ')) z.pop_back(); const std::string n = name(z); if (!n.empty() && hat.insert(n).second) text += z + "\n"; }
+		}
+		bool gut; { std::ofstream aus(neu, std::ios::trunc | std::ios::binary); aus << text; aus.flush(); gut = aus.good(); }
+		std::error_code ec; if (gut) std::filesystem::rename(neu, pfad, ec);
+		if (!gut || ec) { std::fprintf(stderr, "[ps2xgs] the settings could not be saved (%s)\n", ec ? ec.message().c_str() : "write error"); std::filesystem::remove(neu, ec); }
 	}
 	// ---------- Texturquellen (HD-Text + Pakete) -> zusammengesetzter Ersatzordner ----------
 	// Sources: <dir>/texturquellen/<name>/... (hd-text = our re-typeset pages; packs are imported by the start script from
@@ -5106,9 +5121,6 @@ static const int kBotSetsN = 9;
 				static const char* kCasDe[] = {"Aus", "Schaerfen", "Schaerfen + Skalieren"};
 				combo(tr("Sharpening (AMD CAS)"), &c.cas, sprache.load() == 1 ? kCasDe : kCasEn, 3);
 				if (c.cas) regler(tr("Sharpening strength"), &c.casSharp, 0, 100);
-				static const char* kDithEn[] = {"Off (clean, recommended)", "Scaled", "Original (unscaled)"};
-				static const char* kDithDe[] = {"Aus (sauber, empfohlen)", "Skaliert", "Original (unskaliert)"};
-				combo(tr("PS2 dithering"), &c.dither, sprache.load() == 1 ? kDithDe : kDithEn, 3);
 				static const char* kTvEn[] = {"None", "Scanlines", "Diagonal", "Triangular", "Wave", "CRT (Lottes)", "4x RGSS", "NxAGSS"};
 				static const char* kTvDe[] = {"Kein Filter", "Scanlines", "Diagonal", "Dreieck", "Welle", "CRT (Lottes)", "4x RGSS", "NxAGSS"};
 				combo(tr("TV / CRT filter"), &c.tv, sprache.load() == 1 ? kTvDe : kTvEn, 8);
@@ -5122,11 +5134,11 @@ static const int kBotSetsN = 9;
 					if (ImGui::Button(tr("Reset colours"))) { c.sbB = c.sbC = c.sbS = 50; }
 				}
 #ifndef _WIN32
-				head(tr("Post effects (vkBasalt)"));
+				head(tr("Post effects"));   // the own renderer applies them itself since 13 Dec, vkBasalt is not needed any more
 				static const char* kFxEn[] = {"Off", "Original+ (SMAA only)", "Clear (SMAA + sharpen + contrast)", "Cinematic (SMAA + sharpen + colour grade)"};
 				static const char* kFxDe[] = {"Aus", "Original+ (nur SMAA)", "Klar (SMAA + Schaerfe + Kontrast)", "Filmisch (SMAA + Schaerfe + Farblook)"};
 				combo("##fx", &c.fx, sprache.load() == 1 ? kFxDe : kFxEn, 4);
-				ps2xGrauUmbruch(tr("Applies at the next start. Home key toggles the effects in game. Needs vkBasalt installed."));
+				ps2xGrauUmbruch(tr("Applies at the next start."));
 #endif
 			}
 			if (s_seite == 3)
@@ -5744,6 +5756,71 @@ namespace ps2xin
 	}
 	void pollExtraPads() {}
 #else
+	// 23 Dec 2026 (code check): seats for the gamepads, seat 0 = player 1. Before, player 1 simply took the first gamepad of the
+	// list: when his went to sleep in split screen, player 2's drove both characters, and when it came back it was player 3 and
+	// moved nobody until a restart. Now a gamepad that comes back gets its own seat again. Only when nobody was playing with
+	// another one (a spare gamepad, the Deck's own buttons) does that one step in for player 1, and it steps back afterwards.
+	struct PadPlaetze
+	{
+		struct Sitz { u32 id = 0; std::string wer; long long benutzt = 0; void* g = nullptr; };   // id 0 = free, benutzt 0 = never
+		struct Heim { std::string wer; int sitz; bool weg; u32 id; };
+		Sitz s[4];
+		std::vector<Heim> heim;
+		long long verlorenMs = 0;   // when seat 0 became free
+		int freierSitz() const { for (int i = 0; i < 4; ++i) if (!s[i].id) return i; return -1; }
+		void umsetzen(int von, int nach) { std::swap(s[von], s[nach]); }
+		// da: the connected gamepads in SDL order; auf / zu: open and close one
+		template <class Auf, class Zu> void abgleich(const std::vector<std::pair<u32, std::string>>& da, long long jetzt, Auf auf, Zu zu)
+		{
+			for (int i = 0; i < 4; ++i)
+				if (s[i].id && std::none_of(da.begin(), da.end(), [&](const auto& d) { return d.first == s[i].id; }))
+				{
+					for (Heim& h : heim) if (h.id == s[i].id) h.weg = true;
+					zu(s[i].g); s[i] = Sitz{};
+					if (i == 0) verlorenMs = jetzt;
+				}
+			for (const auto& [id, wer] : da)
+			{
+				if (std::any_of(std::begin(s), std::end(s), [&, i = id](const Sitz& x) { return x.id == i; })) continue;
+				Heim* mein = nullptr;
+				for (Heim& h : heim) if (h.weg && h.wer == wer && (!mein || (!s[h.sitz].id && s[mein->sitz].id))) mein = &h;
+				int ziel = mein ? mein->sitz : freierSitz();
+				if (mein && s[ziel].id && std::any_of(heim.begin(), heim.end(), [&](const Heim& h) { return h.id == s[ziel].id && h.sitz == ziel; }))
+					ziel = freierSitz();   // another gamepad was taken for this seat on purpose: it stays
+				if (ziel < 0) continue;   // more than four
+				void* g = auf(id); if (!g) continue;
+				if (s[ziel].id)
+				{   // somebody stepped in: back to his own seat, or to a free one
+					int zurueck = -1; for (const Heim& h : heim) if (h.id == s[ziel].id && !s[h.sitz].id) zurueck = h.sitz;
+					if (zurueck < 0) zurueck = freierSitz();
+					if (zurueck < 0) { zu(g); continue; }
+					umsetzen(ziel, zurueck);
+				}
+				s[ziel] = Sitz{id, wer, 0, g};
+				if (mein) { mein->weg = false; mein->id = id; mein->sitz = ziel; } else heim.push_back({wer, ziel, false, id});
+			}
+			if (!s[0].id)
+				for (int i = 1; i < 4; ++i)
+					if (s[i].id && (s[i].benutzt == 0 || verlorenMs - s[i].benutzt > 600000)) { umsetzen(i, 0); break; }
+		}
+	};
+	static PadPlaetze plaetze;
+	static std::string padKennung(SDL_JoystickID id)
+	{
+		char z[64] = {}; SDL_GUIDToString(SDL_GetGamepadGUIDForID(id), z, sizeof(z)); return z;
+	}
+	static void padSitze()
+	{
+		std::vector<std::pair<u32, std::string>> da; int n = 0;
+		if (SDL_JoystickID* ids = SDL_GetGamepads(&n)) { for (int i = 0; i < n; ++i) da.emplace_back(ids[i], padKennung(ids[i])); SDL_free(ids); }
+		SDL_Gamepad* alt[4] = {gp, gpx[0], gpx[1], gpx[2]};
+		plaetze.abgleich(da, jetztMs(), [](u32 id) { return static_cast<void*>(SDL_OpenGamepad(id)); }, [](void* g) { SDL_CloseGamepad(static_cast<SDL_Gamepad*>(g)); });
+		gp = static_cast<SDL_Gamepad*>(plaetze.s[0].g);
+		for (int i = 0; i < 3; ++i) gpx[i] = static_cast<SDL_Gamepad*>(plaetze.s[i + 1].g);
+		for (int i = 0; i < 4; ++i)
+			if (SDL_Gamepad* g = static_cast<SDL_Gamepad*>(plaetze.s[i].g); g && g != alt[i])
+				Console.WriteLn(fmt::format("[ps2x] Gamepad{}: {}", i ? fmt::format(" Spieler {}", i + 1) : std::string(), SDL_GetGamepadName(g) ? SDL_GetGamepadName(g) : "?"));
+	}
 	void pollPad()
 	{
 		if (!sdlOk)
@@ -5765,21 +5842,8 @@ namespace ps2xin
 		}
 		SDL_PumpEvents();
 		SDL_UpdateGamepads();
-		if (gp && !SDL_GamepadConnected(gp)) { SDL_CloseGamepad(gp); gp = nullptr; }
-		if (!gp)
-		{
-			int n = 0;
-			if (SDL_JoystickID* ids = SDL_GetGamepads(&n))
-			{
-				if (n > 0)
-				{
-					gp = SDL_OpenGamepad(ids[0]);
-					if (gp) Console.WriteLn(fmt::format("[ps2x] Gamepad: {}", SDL_GetGamepadName(gp) ? SDL_GetGamepadName(gp) : "?"));
-				}
-				SDL_free(ids);
-			}
-		}
-		if (!gp) { padOn.store(false); padBtns.store(0); padAxes.store(0x80808080u); return; }
+		padSitze();   // seat 0 = gp, seats 1 to 3 = gpx
+		if (!gp) { padOn.store(false); padBtns.store(0); padAxes.store(0x80808080u); pollExtraPads(); return; }
 		auto btn = [](SDL_GamepadButton b) { return SDL_GetGamepadButton(gp, b); };
 		u32 m = 0;
 		if (btn(SDL_GAMEPAD_BUTTON_DPAD_UP)) m |= UP;
@@ -5841,7 +5905,7 @@ namespace ps2xin
 			if (weg(SDL_GAMEPAD_AXIS_RIGHTX) || weg(SDL_GAMEPAD_AXIS_RIGHTY)) padZielMs.store(jetztMs());
 			if (m || weg(SDL_GAMEPAD_AXIS_LEFTX) || weg(SDL_GAMEPAD_AXIS_LEFTY) || weg(SDL_GAMEPAD_AXIS_RIGHTX) || weg(SDL_GAMEPAD_AXIS_RIGHTY) ||
 			    btn(SDL_GAMEPAD_BUTTON_GUIDE) || SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 12000 || SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 12000)
-				padAktivMs.store(jetztMs());
+				{ padAktivMs.store(jetztMs()); plaetze.s[0].benutzt = jetztMs(); }
 		}
 		padBtns.store(m);
 		padAxes.store(ax(SDL_GAMEPAD_AXIS_LEFTX) | (ax(SDL_GAMEPAD_AXIS_LEFTY) << 8) | (ax(SDL_GAMEPAD_AXIS_RIGHTX) << 16) | (ax(SDL_GAMEPAD_AXIS_RIGHTY) << 24));
@@ -5849,26 +5913,9 @@ namespace ps2xin
 		pollExtraPads();
 	}
 
-	// ps2x: players 2-4 = the other connected gamepads in SDL order (without player 1's)
+	// ps2x: players 2-4 = seats 1 to 3 (padSitze)
 	void pollExtraPads()
 	{
-		const SDL_JoystickID first = gp ? SDL_GetGamepadID(gp) : 0;
-		for (int i = 0; i < 3; ++i)
-			if (gpx[i] && !SDL_GamepadConnected(gpx[i])) { SDL_CloseGamepad(gpx[i]); gpx[i] = nullptr; }
-		int n = 0;
-		if (SDL_JoystickID* ids = SDL_GetGamepads(&n))
-		{
-			for (int k = 0; k < n; ++k)
-			{
-				if (ids[k] == first) continue;
-				bool known = false;
-				for (int i = 0; i < 3; ++i) if (gpx[i] && SDL_GetGamepadID(gpx[i]) == ids[k]) known = true;
-				if (known) continue;
-				for (int i = 0; i < 3; ++i)
-					if (!gpx[i]) { gpx[i] = SDL_OpenGamepad(ids[k]); if (gpx[i]) Console.WriteLn(fmt::format("[ps2x] Gamepad Spieler {}: {}", i + 2, SDL_GetGamepadName(gpx[i]) ? SDL_GetGamepadName(gpx[i]) : "?")); break; }
-			}
-			SDL_free(ids);
-		}
 		for (int i = 0; i < 3; ++i)
 		{
 			SDL_Gamepad* g = gpx[i];
@@ -5892,6 +5939,7 @@ namespace ps2xin
 			if (SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 12000) m |= L2;
 			if (SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 12000) m |= R2;
 			auto a = [g](SDL_GamepadAxis x) -> u32 { const int v = SDL_GetGamepadAxis(g, x); return static_cast<u32>((v + 32768) >> 8) & 0xFFu; };
+			if (m) plaetze.s[i + 1].benutzt = jetztMs();
 			if (ps2xmenu::open.load()) m = 0;
 			xBtns[i].store(m);
 			xAxes[i].store(a(SDL_GAMEPAD_AXIS_LEFTX) | (a(SDL_GAMEPAD_AXIS_LEFTY) << 8) | (a(SDL_GAMEPAD_AXIS_RIGHTX) << 16) | (a(SDL_GAMEPAD_AXIS_RIGHTY) << 24));
@@ -6024,7 +6072,7 @@ static void ps2xKey(KeySym ks, bool down, bool alt)
 			std::strftime(tb, sizeof(tb), "%Y%m%d_%H%M%S", std::localtime(&now));
 			const std::string p = ps2xhot::shotDir() + "/ts2_" + tb + ".png";
 			gsCall([p]() { ps2xShotAspect(); GSQueueSnapshot(p); });
-			ps2xhot::toast("Screenshot: " + p);
+			ps2xhot::toast("Screenshot: " + std::filesystem::path(p).filename().string());   // without the folder: it holds the user name
 		}
 		else if (ps2xmenu::open.load())
 		{
@@ -6145,6 +6193,34 @@ static KeySym ps2xVkToKeySym(WPARAM vk, LPARAM lp)
 				return static_cast<KeySym>(0x01000000u + ch);
 			}
 			return 0;
+	}
+}
+
+// 23 Dec 2026 (code check): the gamepad was read from a window timer meant to come every 4 ms. Windows never fires those more often than
+// every 10 to 16 ms, and only when no other message waits, so a button press reached the game up to a whole picture late. Now the
+// window thread itself looks every 4 ms; the timer stays for the moments when Windows holds the loop (moving or resizing the window).
+static void ps2xFensterTakt(HWND hwnd)
+{
+	ps2xin::pollPad(); // Gamepad ~250 Hz
+	if (ps2xin::mausGefangen.load() && !ps2xMausWill()) // menu opened / mouse aiming off -> release
+	{
+		if (ps2xin::padSeitMaus()) { std::fprintf(stderr, "[maus] released: gamepad in use\n"); ps2xin::padFrei.store(true); }
+		ps2xin::wiederFangen.store(ps2xmenu::open.load() && !ps2xin::padSeitMaus());
+		ps2xin::mausGefangen.store(false);
+		ClipCursor(nullptr);
+	}
+	else if (!ps2xin::mausGefangen.load() && ps2xin::wiederFangen.load() && !ps2xmenu::open.load())
+	{
+		ps2xin::wiederFangen.store(false);
+		if (GetForegroundWindow() == hwnd && ps2xMausWill())
+		{
+			RAWINPUTDEVICE rid{0x01, 0x02, 0, hwnd};
+			RegisterRawInputDevices(&rid, 1, sizeof(rid));
+			RECT cr; GetClientRect(hwnd, &cr); MapWindowPoints(hwnd, nullptr, reinterpret_cast<POINT*>(&cr), 2);
+			ClipCursor(&cr);
+			ps2xin::mausDX.store(0); ps2xin::mausDY.store(0);
+			ps2xin::mausAktivMs.store(ps2xin::jetztMs()); ps2xin::mausGefangen.store(true);
+		}
 	}
 }
 
@@ -6291,27 +6367,7 @@ static LRESULT CALLBACK ps2xWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 			ps2xin::keyStick.store(0);
 			return 0;
 		case WM_TIMER:
-			ps2xin::pollPad(); // Gamepad ~250 Hz
-			if (ps2xin::mausGefangen.load() && !ps2xMausWill()) // menu opened / mouse aiming off -> release
-			{
-				if (ps2xin::padSeitMaus()) { std::fprintf(stderr, "[maus] released: gamepad in use\n"); ps2xin::padFrei.store(true); }
-				ps2xin::wiederFangen.store(ps2xmenu::open.load() && !ps2xin::padSeitMaus());
-				ps2xin::mausGefangen.store(false);
-				ClipCursor(nullptr);
-			}
-			else if (!ps2xin::mausGefangen.load() && ps2xin::wiederFangen.load() && !ps2xmenu::open.load())
-			{
-				ps2xin::wiederFangen.store(false);
-				if (GetForegroundWindow() == hwnd && ps2xMausWill())
-				{
-					RAWINPUTDEVICE rid{0x01, 0x02, 0, hwnd};
-					RegisterRawInputDevices(&rid, 1, sizeof(rid));
-					RECT cr; GetClientRect(hwnd, &cr); MapWindowPoints(hwnd, nullptr, reinterpret_cast<POINT*>(&cr), 2);
-					ClipCursor(&cr);
-					ps2xin::mausDX.store(0); ps2xin::mausDY.store(0);
-					ps2xin::mausAktivMs.store(ps2xin::jetztMs()); ps2xin::mausGefangen.store(true);
-				}
-			}
+			ps2xFensterTakt(hwnd);
 			return 0;
 		case WM_SETCURSOR:
 			if (LOWORD(lp) == HTCLIENT && !ps2xmenu::open.load()) { SetCursor(nullptr); return TRUE; } // mouse pointer only in the menu
@@ -6379,11 +6435,22 @@ bool GSRunner::CreatePlatformWindow()
 		s_win_cv.notify_all();
 		if (!h)
 			return;
-		MSG m;
-		while (GetMessageW(&m, nullptr, 0, 0) > 0)
+		auto naechster = std::chrono::steady_clock::now();
+		for (bool ende = false; !ende;)
 		{
-			TranslateMessage(&m);
-			DispatchMessageW(&m);
+			MSG m;
+			while (!ende && PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE))
+			{
+				if (m.message == WM_QUIT) { ende = true; break; }
+				TranslateMessage(&m);
+				DispatchMessageW(&m);
+				if (std::chrono::steady_clock::now() >= naechster) break;   // a fast mouse must not hold up the gamepad
+			}
+			if (ende) break;
+			const auto jetzt = std::chrono::steady_clock::now();
+			if (jetzt >= naechster) { if (IsWindow(h)) ps2xFensterTakt(h); naechster = jetzt + std::chrono::milliseconds(4); }
+			const auto rest = std::chrono::duration_cast<std::chrono::milliseconds>(naechster - std::chrono::steady_clock::now()).count();
+			MsgWaitForMultipleObjectsEx(0, nullptr, static_cast<DWORD>(std::clamp<long long>(rest, 1, 4)), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
 		}
 	});
 	{
