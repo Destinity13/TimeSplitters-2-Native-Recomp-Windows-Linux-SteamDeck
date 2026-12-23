@@ -17,7 +17,7 @@ An honest list, as of 24 December 2026 (release 1.6.6). Found something else? Pl
 
 ## Being looked at
 
-- **SBP90** can flicker or vanish for a moment depending on where you look (seen in arcade on Planet X).
+- **Weapons above 60 Hz:** the flicker we know of is fixed in 1.6.6. If one still flickers for you, tell us which weapon, which map and your display rate.
 - **Widescreen effects** in Chicago and Notre Dame (liquid from barrels and hydrants, candle flames) are still missing or in the wrong place (#59). Next on the list.
 
 ## Online

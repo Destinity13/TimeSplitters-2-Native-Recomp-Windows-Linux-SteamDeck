@@ -86,7 +86,7 @@ constexpr EGLenum EGL_OPENGL_API = 0x30A2, EGL_PLATFORM_SURFACELESS_MESA = 0x31D
     X(void, glCreateFramebuffers, (GLsizei, GLuint *)) X(void, glNamedFramebufferTexture, (GLuint, GLenum, GLuint, GLint)) \
     X(GLenum, glCheckNamedFramebufferStatus, (GLuint, GLenum)) X(void, glBindFramebuffer, (GLenum, GLuint)) X(void, glViewport, (GLint, GLint, GLsizei, GLsizei)) \
     X(void, glEnable, (GLenum)) X(void, glDisable, (GLenum)) X(void, glBlendFuncSeparate, (GLenum, GLenum, GLenum, GLenum)) \
-    X(void, glBlendEquationSeparate, (GLenum, GLenum)) X(void, glBlendColor, (float, float, float, float)) X(void, glDepthFunc, (GLenum)) \
+    X(void, glBlendEquationSeparate, (GLenum, GLenum)) X(void, glBlendColor, (float, float, float, float)) X(void, glDepthFunc, (GLenum)) X(void, glClipControl, (GLenum, GLenum)) \
     X(void, glDepthMask, (GLboolean)) X(void, glColorMask, (GLboolean, GLboolean, GLboolean, GLboolean)) X(void, glDrawArrays, (GLenum, GLint, GLsizei)) \
     X(void, glCreateVertexArrays, (GLsizei, GLuint *)) X(void, glBindVertexArray, (GLuint)) X(void, glUniform1f, (GLint, float)) \
     X(void, glUniform2f, (GLint, float, float)) X(void, glUniform1ui, (GLint, GLuint)) X(void, glBindImageTexture, (GLuint, GLuint, GLint, GLboolean, GLint, GLenum, GLenum)) \
@@ -123,7 +123,10 @@ inline void (*&textFn())(int, const char *) { static void (*f)(int, const char *
 // fragment (the menus cover each pixel about 16 times). PCSX2 keeps its targets at 8 bits per channel, 4 bytes.
 // TS2_GS_HWRT8=1: RGBA8 targets. Same encoding (rgb = value / 255, a = alpha / 128), but the target clamps: alpha above
 // 0x80 is stored (and used as a blend factor) as 0x80, every write is rounded to 8 bits and clamped like the real GS does.
-inline GLenum hwColFmt() { static const GLenum f = [] { const char *e = std::getenv("TS2_GS_HWRT8"); return (e && *e == '1') ? GLenum(0x8058) /* RGBA8 */ : GLenum(0x881A) /* RGBA16F */; }(); return f; }
+// 23 Dec 2026 (p59, user: "a general render problem"): the default now, as in PCSX2. The real GS stops at 255 after EVERY write; the
+// float targets kept counting, so light, glass and smoke drawn over each other came out too bright (pause menu: 0.60 % of the picture
+// off against the exact path, 0.007 % with 8 bits; level selection 0.034 -> 0.010 %). TS2_GS_HWRT8=0 = float targets as before (tests).
+inline GLenum hwColFmt() { static const GLenum f = [] { const char *e = std::getenv("TS2_GS_HWRT8"); return (e && *e == '0') ? GLenum(0x881A) /* RGBA16F */ : GLenum(0x8058) /* RGBA8 */; }(); return f; }
 // 22 Dec 2026 (user: "shaders belong to the installation or the first start, never INTO the game"): a linked draw-shader
 // variant as a file (12 bytes in front: mark, the driver's format, length). Written by the prepare step
 // (GpuGs::hwSpecPrepare), loaded by the game. A driver that does not accept the file (updated since) returns 0.
@@ -163,6 +166,10 @@ inline GLuint loadProgramBinary(const std::string &path)
 // shaders, ts2gs_core.h HwSpecCompiler). makeCurrent() is called once on that thread. Empty = no worker context.
 struct GlWorkerCtx { std::function<bool()> makeCurrent; };
 inline GlWorkerCtx &glWorkerCtx() { static GlWorkerCtx w; return w; }
+// 23 Dec 2026 (p56): one more context of that kind for the thread that hands the in-between frames to the window (only made when the
+// display rate is above 60).
+inline GlWorkerCtx &glPaceCtx() { static GlWorkerCtx w; return w; }
+inline bool paceCtxWanted() { const char *e = std::getenv("TS2_GS_HZ"), *z = std::getenv("TS2_GS_HZ_DIRECT"); return e && std::atoi(e) > 60 && !(z && *z == '0'); }
 // compiles and links draw-shader variants on its own thread and context (low priority), the renderer only picks up finished
 // programs: no shader compile on the drawing thread at all (j4992: compiling there took the 4x deathmatch from 61.7 to 38.5 fps)
 class HwSpecCompiler
@@ -313,6 +320,7 @@ inline bool initGl()
     wglMake(nullptr, nullptr); wglDelete(legacy);
     if (!ctx || !wglMake(dc, ctx)) { std::fprintf(stderr, "[ts2gs] OpenGL 4.5 context failed\n"); return false; }
     if (HGLRC wctx = createAttribs(dc, ctx, attr)) glWorkerCtx().makeCurrent = [=] { return wglMake(dc, wctx) != FALSE; };
+    if (paceCtxWanted()) if (HGLRC pctx = createAttribs(dc, ctx, attr)) glPaceCtx().makeCurrent = [=] { return wglMake(dc, pctx) != FALSE; };
     // core functions of OpenGL 1.1 come from opengl32.dll itself, everything newer from wglGetProcAddress
     auto getProc = [&](const char *n) -> void * {
         void *p = reinterpret_cast<void *>(wglProc(n));
@@ -347,6 +355,14 @@ inline bool initGl()
 // headless context on the calling thread: EGL surfaceless (Mesa) or default display, OpenGL 4.5 core
 inline bool initGl()
 {
+    // 23 Dec 2026 (p57, RX 7900 XT, Mesa 26.3): with in-between frames the targets are loaded from GS memory for every picture, and with
+    // Mesa's colour compression (DCC) blocks of single wrong pixels stayed in them (same recording: 12.6 % of the pixels off with it, 0.3 %
+    // without, 0.3 % on the compute path). Only when the display rate is above 60, only if nothing is set from outside.
+    if (paceCtxWanted() && !std::getenv("TS2_GS_DCC"))
+    {
+        const char *d = std::getenv("AMD_DEBUG"); const std::string v = d && *d ? std::string(d) + ",nodcc" : std::string("nodcc");
+        setenv("AMD_DEBUG", v.c_str(), 1);
+    }
     void *egl = dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
     if (!egl) { std::fprintf(stderr, "[ts2gs] no libEGL.so.1\n"); return false; }
     auto sym = [&](const char *n) { return dlsym(egl, n); };
@@ -404,6 +420,7 @@ inline bool initGl()
     EGLContext ctx = createContext(dpy, cfg, nullptr, ctxAttr);
     if (!ctx || !makeCurrent(dpy, nullptr, nullptr, ctx)) { std::fprintf(stderr, "[ts2gs] EGL context failed\n"); return false; }
     if (EGLContext wctx = createContext(dpy, cfg, ctx, ctxAttr)) glWorkerCtx().makeCurrent = [=] { bindApi(EGL_OPENGL_API); return makeCurrent(dpy, nullptr, nullptr, wctx) != 0; };
+    if (paceCtxWanted()) if (EGLContext pctx = createContext(dpy, cfg, ctx, ctxAttr)) glPaceCtx().makeCurrent = [=] { bindApi(EGL_OPENGL_API); return makeCurrent(dpy, nullptr, nullptr, pctx) != 0; };
 #define TS2GS_LOAD(r, n, a) n = reinterpret_cast<r (*) a>(getProc(#n)); if (!n) { std::fprintf(stderr, "[ts2gs] missing %s\n", #n); return false; }
     TS2GS_GL_FUNCS(TS2GS_LOAD)
 #undef TS2GS_LOAD
@@ -676,6 +693,7 @@ public:
         w[0] = (sprite ? 16384u : (fl & 1u)) | (tme ? 2u : 0u) | ((fl & 4u) != 0u ? 4u : 0u) | (fst ? 8u : 0u) | (sw[21] != 0u ? 16u : 0u) | ((sw[22] & 3u) << 5) | (grad ? 128u : 0u)
              | (hires > 1u ? 256u : 0u) | ((clo & 3u) << 10) | (((clo >> 2) & 3u) << 12);
         if ((fl & 8u) != 0u && (sw[12] & 0xDFu) == 0x49u) w[0] |= 32768u | ((sw[12] & 0x20u) != 0u ? 65536u | ((sw[13] & 0xFFu) << 17) : 0u);   // Cd * (1 + C), see hwBlendMap
+        else if ((fl & 8u) != 0u && hwMulOn() && hwMulKind(sw[12])) w[0] |= 0x2000000u | ((sw[12] & 0x20u) != 0u ? 65536u | ((sw[13] & 0xFFu) << 17) : 0u);   // Cs * C in the shader, see hwMulOn
         w[1] = sw[11]; w[2] = sw[29]; w[3] = sw[30]; w[4] = F; w[5] = sw[37] * F; w[6] = sw[38] * F;
         w[7] = (clo >> 4) & 0x3FFu; w[8] = (clo >> 14) & 0x3FFu; w[9] = (clo >> 24) | ((chi & 0x3u) << 8); w[10] = (chi >> 2) & 0x3FFu;
         w[11] = sw[17]; w[12] = sw[7]; w[13] = sw[8]; w[14] = sw[9]; w[15] = sw[10];
@@ -938,14 +956,18 @@ public:
             if (const char *e = std::getenv("TS2_GS_HWRT"); e && *e == '1')
             {
                 // 18 Dec 2026: early-Z is the default (Deck 2x worst fps +28 %, in-game pictures checked); TS2_GS_HWZ=0 = exact double depth per fragment, 1 = float fma
-            static const std::string hwz = [] { const char *e = std::getenv("TS2_GS_HWZ"); const char k = e && *e ? *e : '2'; return (k == '1' || k == '2') ? std::string("#define HWZ ") + k + "\n" : std::string(); }();   // 18 Dec: depth mode, see gs_hw_frag.glsl
+            static const std::string hwz = [] { const char *e = std::getenv("TS2_GS_HWZ"); const char k = e && *e ? *e : '2'; return (k == '1' || k == '2') ? std::string("#define HWZ ") + k + "\n" + (k == '2' && hwZ01() ? "#define HWZ01\n" : "") : std::string(); }();   // 18 Dec: depth mode, see gs_hw_frag.glsl
+            if (hwZ01()) glClipControl(0x8CA1 /* LOWER_LEFT */, 0x935F /* ZERO_TO_ONE */);
                 static const std::string vary = [] { const char *e = std::getenv("TS2_GS_HWVARY"); return (e && *e == '1') ? std::string("#define HW_VARY\n") : std::string(); }();   // 19 Dec 2026: weights from the rasterizer; off by default (PC -0.6 %%, Deck within noise: no gain for the risk)
                 m_hwVsSrc = hwz + vary + readFile(dir + "/gs_hw_vert.glsl");
-                m_hwFsHead = common + "\n#define HW_FRAG\n#define HW_FBFETCH\n" + hwz + vary + (hwZcopyOn() ? "" : "#define HW_NOZC\n") + (hwTexOn() ? (hwAnisoOn() ? "#define HW_TEX\n#define HW_ANISO\n" : "#define HW_TEX\n") : "") + (std::getenv("TS2_GS_HWABL") ? "#define HWABL " + std::string(std::getenv("TS2_GS_HWABL")) + "\n" : std::string());
+                m_hwFsHead = common + "\n#define HW_FRAG\n#define HW_FBFETCH\n" + hwz + vary + (hwMulOn() ? "#define HW_MULSH\n" : "") + (hwZcopyOn() ? "" : "#define HW_NOZC\n") + (hwTexOn() ? (hwAnisoOn() ? "#define HW_TEX\n#define HW_ANISO\n" : "#define HW_TEX\n") : "") + (std::getenv("TS2_GS_HWABL") ? "#define HWABL " + std::string(std::getenv("TS2_GS_HWABL")) + "\n" : std::string());
                 m_hwFsBody = readFile(dir + "/gs_raster.comp") + "\n" + readFile(dir + "/gs_hw_frag.glsl");
+                // 23 Dec 2026: program and shader files have to belong together (a lab run with an old shader folder drew levels without their world)
+                if ((hwZ01() && m_hwVsSrc.find("ifdef HWZ01") == std::string::npos) || (hwMulOn() && m_hwFsBody.find("ifdef HW_MULSH") == std::string::npos))
+                { std::fprintf(stderr, "[ts2gs] the shader files in gs_shaders are older than the program: please set the game up again\n"); return false; }
                 if (!prepChild) hwDraw = makeGfxProgram(m_hwVsSrc, m_hwFsHead + m_hwFsBody, "gs_hw_draw");
                 if (hwDraw) { m_hwGen.pr = hwDraw; m_hwGen.ready = true; hwProgLocs(m_hwGen); }
-                if (hwDraw && !prepChild && hwFastOn() && hwz == "#define HWZ 2\n" && !hwZcopyOn() && hwTexOn() && hwAnisoOn() && !std::getenv("TS2_GS_HWABL"))
+                if (hwDraw && !prepChild && hwFastOn() && hwz.compare(0, 14, "#define HWZ 2\n") == 0 && !hwZcopyOn() && hwTexOn() && hwAnisoOn() && !std::getenv("TS2_GS_HWABL"))
                 {   // 22 Dec 2026: the fast draw path's program, built once here at the start
                     const std::string ffs = readFile(dir + "/gs_fast_frag.glsl");
                     // 23 Dec 2026: built twice from the same file. FAST_PLAIN = the ordinary run; without it the two special kinds.
@@ -991,7 +1013,7 @@ public:
                 }
                 const std::string msDef = hwMs ? "#define HW_MS\n#define HW_SAMPLES " + std::to_string(hwMs) + "\n" : std::string();
                 hwSync = makeProgram(common, msDef + (hwZcopyOn() ? "" : "#define HW_NOZC\n") + (hwColFmt() == 0x8058u ? "#define HW_RT8\n" : "") + readFile(dir + "/hw_sync.comp"), "hw_sync");
-                if (hwColFmt() == 0x8058u) { glDisable(0x0BD0 /* DITHER */); std::fprintf(stderr, "[ts2gs] hardware targets: 8 bits per channel (TS2_GS_HWRT8=1, research)\n"); }
+                if (hwColFmt() == 0x8058u) { glDisable(0x0BD0 /* DITHER */); std::fprintf(stderr, "[ts2gs] hardware targets: 8 bits per channel, depth %s\n", hwZ01() ? "0..1 (exact)" : "-1..1"); }
                 hwZfill = makeGfxProgram(readFile(dir + "/hw_zfill.vert"), msDef + readFile(dir + "/hw_zfill.frag"), "hw_zfill");
                 if (hwDraw && hwSync && hwZfill) { glCreateVertexArrays(1, &hwVao); hwRtOn = true; }
                 std::fprintf(stderr, "[ts2gs] hardware targets (new renderer, step 1): %s, multisampling %ux\n", hwRtOn ? "on" : "failed, compute path", hwMs);
@@ -1474,6 +1496,12 @@ public:
     // 18 Dec 2026 evening (4x: 68 % of GPU draw time is fixed cost per pixel, not shading): every fragment wrote colour (RGBA16F)
     // AND an R32F depth copy next to the real depth buffer. The copy now goes away: the resolve reads the depth buffer itself
     // (same value, it is what the copy held) and the R32F texture is only a staging area for uploads (zfill). TS2_GS_HWZCOPY=1 old way.
+    // 23 Dec 2026 (p59, user: "a general render problem"; pause menu 2.5 % of the picture off, 17 layers of light one depth step apart, only the
+    // first was drawn): OpenGL's own depth range is -1..1, and the game's 32-bit depths sit right at -1, where a float only knows steps of
+    // 128 of them (the hand weapon has 65,000 depths of its own: 500 were left, so its parts won by turns, and far surfaces as well).
+    // With the range 0..1 (glClipControl, core since 4.5) the depth of a corner arrives as it is: every whole number up to 16.7 million
+    // exactly. TS2_GS_Z01=0 = as before (tests).
+    static bool hwZ01() { static const bool on = [] { const char *e = std::getenv("TS2_GS_Z01"); return !(e && *e == '0'); }() && glClipControl; return on; }
     static bool hwZcopyOn() { static const bool on = [] { const char *e = std::getenv("TS2_GS_HWZCOPY"); return e && *e == '1'; }(); return on; }
     static bool hwAnisoOn() { static const bool on = [] { const char *e = std::getenv("TS2_GS_HWANISO"); return !(e && *e == '0'); }(); return on; }
     static bool hwTexOn() { static const bool on = [] { const char *e = std::getenv("TS2_GS_HWTEX"); return !(e && *e == '0'); }(); return on; }
@@ -2149,7 +2177,8 @@ public:
                 if (fast) { uint32_t fw[18]; hwFastWords(swp, kinds == 2u, fw); glUniform1uiv(fastSp ? m_hwFast.fws : m_hwFast.fw, 18, fw); ++hwFastRuns; hwFastPrims += j - i; if (fastSp) hwFastSpPrims += j - i; } else hwFullPrims += j - i;
             }
             if (cur->tex >= 0) glUniform1ui(cur->tex, texOn ? 1u : 0u);
-            if (g.blend == 0u) glDisablei(0x0BE2, 0);
+            if (g.blend == 0u || (g.blend & 0x20010u) == 0x20000u) glDisablei(0x0BE2, 0);   // (0x20000: the shader has multiplied; 0x10: plus the target)
+            else if ((g.blend & 0x20000u) != 0u) { glEnablei(0x0BE2, 0); glBlendEquationSeparate(0x8006, 0x8006); glBlendFuncSeparate(1, 1, 1, 0); }
             else
             {
                 glEnablei(0x0BE2, 0);
@@ -2819,6 +2848,7 @@ public:
     // sharedPoll() tells when the GPU is done; the caller then hands the slot to the bridge.
     struct SharedSlot { GLuint mem = 0, buf = 0; size_t size = 0; GLsync fence = nullptr; uint32_t w = 0, h = 0; };
     SharedSlot m_sh[3]; uint32_t m_shNext = 0; size_t m_shBytes = 0; bool m_shTried = false, m_shOn = false;
+    std::mutex m_shMx;   // p56: the slots are used by the drawing thread (60 pictures/s) or by the pacing thread (in-between frames)
     bool sharedReady(size_t bytes)
     {
         if (vk || !sharedAllocFn() || !glImportMemoryFdEXT || !glCreateMemoryObjectsEXT || !glNamedBufferStorageMemEXT) return false;
@@ -3073,6 +3103,7 @@ public:
         presentEncode(psm, fbpBlock, fbw, ox, oy, w, h, true, ow, oh, src);
         presTexVergleich(src, ow, oh);
         const size_t bytes = size_t(ow) * oh * 4u;
+        std::lock_guard<std::mutex> shl(m_shMx);
         if (!sharedReady(bytes)) return -1;
         const int k = int(m_shNext); m_shNext = (m_shNext + 1u) % 3u;
         if (src >= 0) gpuScopeBalken(src, ow, oh);   // (texture path: the bars are part of its last pass)
@@ -3090,6 +3121,7 @@ public:
     {
         TCat tcat_(this, 12);
         if (k < 0 || k > 2) return false;
+        std::lock_guard<std::mutex> shl(m_shMx);
         SharedSlot &sl = m_sh[k];
         if (!sl.fence) return false;
         const GLenum st = glClientWaitSync(sl.fence, wait ? 0x1u : 0u, wait ? 1000000000ull : 0ull);
@@ -3097,6 +3129,49 @@ public:
         glDeleteSync(sl.fence); sl.fence = nullptr;
         w = sl.w; h = sl.h;
         return true;
+    }
+    // ---- p56, 23 Dec 2026 (user: "240 pictures did not arrive", RX 7900 XT at 4x: 100-120 in the window, the game itself down to
+    // 50-55): every shown picture of the in-between mode was read back to the CPU by the drawing thread, waiting for it, and sent up
+    // again (about 5 ms each at 4x), while the 60 Hz mode had the way without a copy for weeks. Now a finished picture stays in a
+    // buffer on the GPU (OutBuf, a ring in the backend); the pacing thread has its own context and copies it into the slot shared
+    // with the window when it is due (or reads it back there, where nobody waits, when the window offers no slots: Windows).
+    struct OutBuf { GLuint buf = 0; size_t size = 0; GLsync fence = nullptr; uint32_t w = 0, h = 0; };
+    bool presentToBuf(uint32_t psm, uint32_t fbpBlock, uint32_t fbw, uint32_t ox, uint32_t oy, uint32_t w, uint32_t h, OutBuf &o)
+    {
+        TCat tcat_(this, 9);
+        radarFrameEnd();
+        uint32_t ow = 0, oh = 0; int src = 7;
+        presentEncode(psm, fbpBlock, fbw, ox, oy, w, h, true, ow, oh, src);
+        const size_t bytes = size_t(ow) * oh * 4u;
+        if (!bytes) return false;
+        if (src >= 0) gpuScopeBalken(src, ow, oh);
+        if (o.fence) { glDeleteSync(o.fence); o.fence = nullptr; }
+        if (o.size < bytes)
+        {
+            if (!o.buf) glCreateBuffers(1, &o.buf);
+            o.size = bytes + bytes / 8u; glNamedBufferData(o.buf, GLsizeiptr(o.size), nullptr, 0x88EA /* DYNAMIC_COPY */);
+        }
+        picToBuffer(src, o.buf, bytes, true);
+        tsStop();
+        o.w = ow; o.h = oh;
+        o.fence = glFenceSync(0x9117 /* GL_SYNC_GPU_COMMANDS_COMPLETE */, 0);
+        glFlush();
+        return true;
+    }
+    // pacing thread (its own context): the picture into the next slot shared with the window; -1 = no slots here
+    int outToShared(const OutBuf &o)
+    {
+        const size_t bytes = size_t(o.w) * o.h * 4u;
+        std::lock_guard<std::mutex> shl(m_shMx);
+        if (!sharedReady(bytes)) return -1;
+        const int k = int(m_shNext); m_shNext = (m_shNext + 1u) % 3u;
+        SharedSlot &sl = m_sh[k];
+        if (sl.fence) { glClientWaitSync(sl.fence, 0x1u, 1000000000ull); glDeleteSync(sl.fence); sl.fence = nullptr; }
+        glCopyNamedBufferSubData(o.buf, sl.buf, 0, 0, GLsizeiptr(bytes));
+        sl.w = o.w; sl.h = o.h;
+        GLsync f = glFenceSync(0x9117, 0);
+        glClientWaitSync(f, 0x1u /* FLUSH */, 100000000ull); glDeleteSync(f);
+        return k;
     }
     int kantenStaerke()
     {
@@ -3425,7 +3500,16 @@ public:
     // the whole GS memory state of another renderer (same GL context): start point for an in-between frame
     void copyStateFrom(GpuGs &o)
     {
-        o.flush(); o.hwResolvePending(nullptr); flush(); hwResolvePending(nullptr);
+        o.flush(); o.hwResolvePending(nullptr); flush();
+        // 23 Dec 2026 (p56, code reading; user with in-between frames on: "the weapon disappears depending on where it is held"): the
+        // targets on the graphics card (colour and depth) still held the LAST in-between picture and were taken for current ones,
+        // because the write counters come from the other renderer. They are not written back any more (their memory is replaced
+        // right here) and are loaded again when they are used. TS2_GS_MIDFRESH=0 = as before (tests).
+        static const bool frisch = [] { const char *e = std::getenv("TS2_GS_MIDFRESH"); return !(e && *e == '0'); }();
+        if (!frisch) hwResolvePending(nullptr);
+        else for (HwRt &r : m_hwRts) { r.gen = 0; r.dirty = false; r.dz = false; r.dx0 = r.dy0 = 0; r.dx1 = r.dy1 = -1; }
+        if (frisch) for (HwZ &z : m_hwZs) z.gen = 0;
+        if (!vk) glMemoryBarrier(0xFFFFFFFFu);   // 23 Dec 2026 (p57, j5495: blocks of garbage in the in-between pictures): what shaders wrote has to be there before it is copied
         bCopy(o.bufs[0], bufs[0], 0, 0, 4 << 20);
         bCopy(o.bufs[1], bufs[1], 0, 0, size_t(512) * CLUT_SLOTS * 4);
         if (ssk > 1u && o.ssk == ssk)
@@ -3908,6 +3992,11 @@ private:
     // 17 Dec 2026 (step 3): every GS blend (A-B)*C+D that fixed-function blending can express. Cs*fs + Cd*fd with
     // fs/fd = [D==X] + ([A==X]-[B==X])*C; factors ZERO, ONE, C, 1-C; a negative one via (reverse) subtract.
     // Packed: bit 31 set, bits 0-1 src factor, 4-5 dst factor, 8-9 equation (0 add, 1 src-dst, 2 dst-src), 12-13 C (As, Ad, FIX).
+    // 23 Dec 2026 (p62): colour times alpha is done by the pixel shader, in whole numbers and cut off like the GS does it (>> 7); the blend unit
+    // rounds up half of the time, and with the layers of a wall over each other dark places came out 2 to 3 of 255 too bright (NeoTokyo:
+    // 14 %). Of 100 primitives 85 are Cs * As alone: they need no blending at all now. TS2_GS_HWMUL=0 = as before (tests).
+    static bool hwMulOn() { static const bool on = [] { const char *e = std::getenv("TS2_GS_HWMUL"); return !(e && *e == '0'); }(); return on; }
+    static bool hwMulKind(uint32_t al) { const uint32_t C = (al >> 4) & 3u, D = (al >> 6) & 3u; return (al & 15u) == 8u && (C == 0u || C == 2u) && (D == 1u || D == 2u); }   // (Cs - 0) * As or FIX, + 0 or + Cd
     static uint32_t hwBlendMap(uint32_t A, uint32_t B, uint32_t C, uint32_t D, uint32_t fpsm)
     {
         if (C == 1u && fpsm != 0u) return 0u;   // Ad of a 24-bit frame: no alpha stored
@@ -4300,7 +4389,7 @@ private:
             if (hwRtOn)
             {   // hardware path: the fixed-function state of this draw state
                 const uint32_t A = uint32_t(c.alpha & 3u), B = uint32_t((c.alpha >> 2) & 3u), C = uint32_t((c.alpha >> 4) & 3u), D = uint32_t((c.alpha >> 6) & 3u);
-                uint32_t bl = 0u; if (st.prim.abe) { bl = C == 3u ? 0u : hwBlendMap(A, B, C, D, uint32_t(c.frame.psm)); if (!bl) bl = 9u; }
+                uint32_t bl = 0u; if (st.prim.abe) { bl = C == 3u ? 0u : hwBlendMap(A, B, C, D, uint32_t(c.frame.psm)); if (!bl) bl = 9u; else if (hwMulOn() && hwMulKind(uint32_t(c.alpha))) bl = 0x80020000u | (C << 12) | (D == 1u ? 0x10u : 0u); }
                 const uint32_t zte = uint32_t((c.test >> 16) & 1u), ztst = uint32_t((c.test >> 17) & 3u);
                 m_hwGl.push_back({uint32_t(c.frame.fbp), uint32_t(std::max<uint32_t>(c.frame.fbw, 1u)), uint32_t(c.frame.psm), uint32_t(c.zbuf.zbp), uint32_t(c.zbuf.psm), bl, float(uint32_t((c.alpha >> 32) & 0xFFu)) / 128.0f,
                                   zte ? ztst : 1u, !c.zbuf.zmask, zte && ztst >= 2u, uint32_t(c.frame.fbmsk) == 0xFF000000u, uint32_t(std::min<int>(int(c.scissor.y1), 2047)),

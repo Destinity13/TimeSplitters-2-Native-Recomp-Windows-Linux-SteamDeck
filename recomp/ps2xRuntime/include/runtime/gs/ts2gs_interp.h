@@ -54,8 +54,25 @@ inline bool coherent(const GSPrimitiveBatch &a, const GSPrimitiveBatch &b)
     return true;
 }
 
+// 23 Dec 2026 (p57): the same corner of a mesh keeps its texture coordinates from frame to frame, whatever the camera does
+inline bool sameTexture(const GSPrimitiveBatch &a, const GSPrimitiveBatch &b)
+{
+    if (!b.state.prim.tme) return true;
+    for (int v = 0; v < b.vertexCount; ++v)
+    {
+        const auto &p = a.vertices[v], &q = b.vertices[v];
+        if (b.state.prim.fst) { if (std::abs(int(p.u) - int(q.u)) > 1 || std::abs(int(p.v) - int(q.v)) > 1) return false; }
+        else
+        {
+            if (p.q == 0.f || q.q == 0.f) return false;
+            const float s0 = p.s / p.q, s1 = q.s / q.q, t0 = p.t / p.q, t1 = q.t / q.q;
+            if (std::fabs(s0 - s1) > 0.002f * (1.f + std::fabs(s1)) || std::fabs(t0 - t1) > 0.002f * (1.f + std::fabs(t1))) return false;
+        }
+    }
+    return true;
+}
 // matching: for every primitive of 'to', the index of the same primitive in 'from' (or -1)
-inline std::vector<int> match(const std::vector<GSPrimitiveBatch> &fromP, const std::vector<GSPrimitiveBatch> &toP, uint64_t &matched, uint64_t *runInfo = nullptr, uint32_t fbpA = ~0u, uint32_t fbpC = ~0u)
+inline std::vector<int> match(const std::vector<GSPrimitiveBatch> &fromP, const std::vector<GSPrimitiveBatch> &toP, uint64_t &matched, uint64_t *runInfo = nullptr, uint32_t fbpA = ~0u, uint32_t fbpC = ~0u, bool uv = false)
 {
     struct Run { uint64_t key; size_t first, count; };
     auto runs = [](const std::vector<GSPrimitiveBatch> &f, uint32_t own, uint32_t other) {
@@ -98,11 +115,11 @@ inline std::vector<int> match(const std::vector<GSPrimitiveBatch> &fromP, const 
     std::vector<uint8_t> usedA(ra.size(), 0);
     // align run j of A with run b of C primitive by primitive. Meshes lose or gain a few triangles between frames
     // (back faces, clipping), so a pair that does not move together is skipped on either side.
-    auto tryPair = [&](size_t j, const Run &b) {
+    auto tryPair = [&](size_t j, const Run &b, bool strict = false) {
         const size_t na = ra[j].count, nb = b.count;
         std::vector<std::pair<size_t, size_t>> pairs;
         size_t x = 0, y = 0;
-        auto coh = [&](size_t i, size_t k) { return i < na && k < nb && coherent(fromP[ra[j].first + i], toP[b.first + k]); };
+        auto coh = [&](size_t i, size_t k) { return i < na && k < nb && (!strict || sameTexture(fromP[ra[j].first + i], toP[b.first + k])) && coherent(fromP[ra[j].first + i], toP[b.first + k]); };
         while (x < na && y < nb)
         {
             if (coh(x, y)) { pairs.push_back({x, y}); ++x; ++y; continue; }
@@ -120,12 +137,28 @@ inline std::vector<int> match(const std::vector<GSPrimitiveBatch> &fromP, const 
         return true;
     };
     std::vector<uint8_t> doneC(rb.size(), 0);
+    if (uv)
+    {   // p57: first with the texture coordinates as proof, near the same place in the list of runs
+        size_t pu = 0;
+        for (size_t bi = 0; bi < rb.size(); ++bi)
+        {
+            const auto &b = rb[bi];
+            for (size_t j = pu; j < ra.size() && j < pu + 96; ++j)
+            {
+                if (ra[j].key != b.key || usedA[j]) continue;
+                if (!tryPair(j, b, true)) continue;
+                pu = j + 1; doneC[bi] = 1;
+                break;
+            }
+        }
+    }
     for (size_t bi = 0; bi < rb.size(); ++bi)
     {
+        if (doneC[bi]) continue;
         const auto &b = rb[bi];
         for (size_t j = pa; j < ra.size() && j < pa + 96; ++j)
         {
-            if (ra[j].key != b.key) continue;
+            if (ra[j].key != b.key || (uv && usedA[j])) continue;
             if (!tryPair(j, b)) continue;
             pa = j + 1; doneC[bi] = 1;
             break;
@@ -179,7 +212,46 @@ inline GSPrimitiveBatch blend(const GSPrimitiveBatch &a, const GSPrimitiveBatch 
 
 struct InterpStats { uint64_t matched = 0, blended = 0, followed = 0, fielded = 0; uint64_t runs[3] = {0, 0, 0}; };
 // per primitive and corner: where it goes at t = 0.5, minus where it is in C (z as a double)
-struct InterpPlan { std::vector<std::array<float, 6>> dxy; std::vector<std::array<double, 3>> dz; std::vector<int> m; };
+// p57: how a whole camera view (or a rigid object) moved: C -> A as one projective map of the screen position and the depth. All
+// parts of the world use the same one, so no gap can open between them, whatever was matched and whatever was not.
+struct InterpModel
+{
+    double ox = 2048, oy = 2048, oz = 0, sx = 1.0 / 256, sz = 1;   // normalisation: ((x - ox) * sx, (y - oy) * sx, (z - oz) * sz)
+    double a[4] = {1, 0, 0, 0}, b[4] = {0, 1, 0, 0}, c[3] = {0, 0, 0}, d[4] = {0, 0, 1, 0};
+    // the way back: numbers of the map from A to C (rows x, y, z, w; normalised positions)
+    bool zurueck(double (&I)[16]) const
+    {
+        double M[4][8] = {{a[0], a[1], a[2], a[3], 1, 0, 0, 0}, {b[0], b[1], b[2], b[3], 0, 1, 0, 0}, {d[0], d[1], d[2], d[3], 0, 0, 1, 0}, {c[0], c[1], c[2], 1, 0, 0, 0, 1}};
+        for (int k = 0; k < 4; ++k)
+        {
+            int p = k; for (int r = k + 1; r < 4; ++r) if (std::fabs(M[r][k]) > std::fabs(M[p][k])) p = r;
+            if (std::fabs(M[p][k]) < 1e-12) return false;
+            if (p != k) for (int i = 0; i < 8; ++i) std::swap(M[p][i], M[k][i]);
+            const double q = 1.0 / M[k][k]; for (int i = 0; i < 8; ++i) M[k][i] *= q;
+            for (int r = 0; r < 4; ++r) if (r != k) { const double f = M[r][k]; if (f != 0) for (int i = 0; i < 8; ++i) M[r][i] -= f * M[k][i]; }
+        }
+        for (int r = 0; r < 4; ++r) for (int i = 0; i < 4; ++i) I[r * 4 + i] = M[r][4 + i];
+        return true;
+    }
+    // the position at the fraction f of the way from C (0) to A (1); false: behind the picture plane
+    bool at(double x, double y, double z, double f, double &X, double &Y, double &Z) const
+    {
+        const double px = (x - ox) * sx, py = (y - oy) * sx, pz = (z - oz) * sz;
+        const double w = 1.0 + f * (c[0] * px + c[1] * py + c[2] * pz); if (!(w > 0.1)) return false;
+        const double e = 1.0 - f;
+        X = (e * px + f * (a[0] * px + a[1] * py + a[2] * pz + a[3])) / w / sx + ox;
+        Y = (e * py + f * (b[0] * px + b[1] * py + b[2] * pz + b[3])) / w / sx + oy;
+        Z = (e * pz + f * (d[0] * px + d[1] * py + d[2] * pz + d[3])) / w / sz + oz;
+        return true;
+    }
+};
+struct InterpPlan { std::vector<std::array<float, 6>> dxy; std::vector<std::array<double, 3>> dz; std::vector<int> m;
+                    bool ok = true; std::vector<int8_t> model; std::vector<InterpModel> models; float known = 1.f; int kam = 0, kamVon = 0; int parts[5] = {0, 0, 0, 0, 0};
+                    std::vector<uint16_t> win; std::vector<GSScissorReg> wins;   // windows (scissor) made larger by the motion, 0 = as it is
+                    std::vector<GSPrimitiveBatch> rand; size_t randVor = ~size_t(0);
+                    std::vector<uint8_t> kante;   // p66: a layer of its own (sky, glow) that the game cut at the picture edge: that edge stays
+                    std::vector<uint8_t> uvf;   // p64: this primitive shows a piece of the picture itself (glass, heat): the piece moves along
+                    double bx0 = -1e9, by0 = -1e9, bx1 = 1e9, by1 = 1e9; };   // p60: building of A that left the picture on the way to C (the game does not draw it any more), at its place in C; drawn before primitive randVor of C
 
 inline InterpPlan planInBetween(const std::vector<GSPrimitiveBatch> &AP, const std::vector<GSPrimitiveBatch> &CP, uint32_t dispFbp, InterpStats &st, uint32_t fbpA = ~0u)
 {
@@ -317,16 +389,73 @@ inline InterpPlan planInBetween(const std::vector<GSPrimitiveBatch> &AP, const s
             }
         return plan;
 }
+#include "runtime/gs/ts2gs_interp2.h"
 // the primitive k of C at blend factor t
-inline GSPrimitiveBatch inBetweenPrim(const InterpPlan &p, const GSPrimitiveBatch &c, size_t k, float t)
+template <class G> void inBetweenEdge(G &g, const InterpPlan &p, const GSPrimitiveBatch &next, float t)
+{
+    const GSTex0Reg *last = nullptr; auto palette = [&g](const GSPrimitiveBatch &b) { GSTex0Reg x = b.state.context.tex0; const uint32_t f = uint32_t(x.psm); if (f != 0x13u && f != 0x14u && f != 0x1Bu && f != 0x24u && f != 0x2Cu) return; /* 8 or 4 bits with a palette */ x.cld = 1; g.loadClut(x, b.state.texclut); };
+    for (const auto &e : p.rand)
+    {
+        GSPrimitiveBatch r = e; bool ja = true;
+        for (int v = 0; v < 3 && ja; ++v) { double X, Y, Z; ja = p.models[0].at(e.vertices[v].x, e.vertices[v].y, e.vertices[v].z, 1.0 - double(t), X, Y, Z); r.vertices[v].x = float(X); r.vertices[v].y = float(Y); r.vertices[v].z = std::max(0.0, Z); }
+        if (!ja) continue;
+        if (!last || std::memcmp(last, &e.state.context.tex0, sizeof *last) != 0) { palette(e); last = &e.state.context.tex0; }
+        g.submit(r);
+    }
+    if (last) palette(next);   // the palette C had loaded here
+}
+inline GSPrimitiveBatch inBetweenPrimXY(const InterpPlan &p, const GSPrimitiveBatch &c, size_t k, float t)
 {
     GSPrimitiveBatch r = c;
+    if (!p.win.empty() && p.win[k]) r.state.context.scissor = p.wins[p.win[k]];
+    if (!p.model.empty() && p.model[k] >= 0)
+    {   // p57: moves with the view (or a rigid part): the exact projective way, edges stay straight and closed
+        const InterpModel &q = p.models[size_t(p.model[k])]; double X[3], Y[3], Z[3];
+        for (int v = 0; v < c.vertexCount; ++v) if (!q.at(c.vertices[v].x, c.vertices[v].y, c.vertices[v].z, 1.0 - double(t), X[v], Y[v], Z[v])) return r;
+        for (int v = 0; v < c.vertexCount; ++v)
+        {   // p60: the game cuts some layers (sky, glow) exactly at the picture edge: such a corner stays at the edge, or a strip of the edge would be bare
+            // (plan.kante: not a solid wall, that would open a crack to its neighbour, and not the light or shadow on a wall: it has to stay exactly
+            // on that wall, or the depth test throws it away and the wall is bright for one picture, 23 Dec 2026, Chicago)
+            const double cx = c.vertices[v].x, cy = c.vertices[v].y; if (p.kante.empty() || !p.kante[k]) { r.vertices[v].x = float(X[v]); r.vertices[v].y = float(Y[v]); r.vertices[v].z = std::max(0.0, Z[v]); continue; }
+            if ((std::fabs(cx - p.bx0) < 1.2 && X[v] > cx) || (std::fabs(cx - p.bx1 - 1) < 1.3 && X[v] < cx)) X[v] = cx;
+            if ((std::fabs(cy - p.by0) < 1.2 && Y[v] > cy) || (std::fabs(cy - p.by1 - 1) < 1.3 && Y[v] < cy)) Y[v] = cy;
+            r.vertices[v].x = float(X[v]); r.vertices[v].y = float(Y[v]); r.vertices[v].z = std::max(0.0, Z[v]);
+        }
+        return r;
+    }
     const float s = 2.f * (1.f - t);
     for (int v = 0; v < c.vertexCount; ++v)
     {
         r.vertices[v].x = c.vertices[v].x + p.dxy[k][v * 2] * s;
         r.vertices[v].y = c.vertices[v].y + p.dxy[k][v * 2 + 1] * s;
+        if (c.vertexCount == 3 && !p.kante.empty() && p.kante[k])
+        {   // (cut at the picture edge: see above)
+            const double cx = c.vertices[v].x, cy = c.vertices[v].y;
+            if ((std::fabs(cx - p.bx0) < 1.2 && r.vertices[v].x > cx) || (std::fabs(cx - p.bx1 - 1) < 1.3 && r.vertices[v].x < cx)) r.vertices[v].x = c.vertices[v].x;
+            if ((std::fabs(cy - p.by0) < 1.2 && r.vertices[v].y > cy) || (std::fabs(cy - p.by1 - 1) < 1.3 && r.vertices[v].y < cy)) r.vertices[v].y = c.vertices[v].y;
+        }
         r.vertices[v].z = c.vertices[v].z + p.dz[k][v] * double(s);
+    }
+    return r;
+}
+inline GSPrimitiveBatch inBetweenPrim(const InterpPlan &p, const GSPrimitiveBatch &c, size_t k, float t)
+{
+    GSPrimitiveBatch r = inBetweenPrimXY(p, c, k, t);
+    if (p.uvf.empty() || !p.uvf[k]) return r;
+    const auto &x = c.state.context; const double ofx = double(x.xyoffset.ofx) / 16.0, ofy = double(x.xyoffset.ofy) / 16.0;
+    const double tw = double(1u << std::min<uint32_t>(10u, uint32_t(x.tex0.tw))), th = double(1u << std::min<uint32_t>(10u, uint32_t(x.tex0.th)));
+    double u[3], v[3];
+    for (int i = 0; i < c.vertexCount && i < 3; ++i)
+    {   // only what shows the picture about where it stands (a mirror or a copy in another size keeps its own piece)
+        const auto &q = c.vertices[i]; const double w = q.q != 0.f ? double(q.q) : 1.0;
+        u[i] = c.state.prim.fst ? q.u / 16.0 : double(q.s) / w * tw; v[i] = c.state.prim.fst ? q.v / 16.0 : double(q.t) / w * th;
+        if (!(std::fabs(u[i] - (q.x - ofx)) < 48.0 && std::fabs(v[i] - (q.y - ofy)) < 48.0)) return r;
+    }
+    for (int i = 0; i < c.vertexCount && i < 3; ++i)
+    {
+        auto &q = r.vertices[i]; const double dx = double(q.x) - c.vertices[i].x, dy = double(q.y) - c.vertices[i].y;
+        if (c.state.prim.fst) { q.u = uint16_t(std::clamp(std::lround((u[i] + dx) * 16.0), 0l, 65535l)); q.v = uint16_t(std::clamp(std::lround((v[i] + dy) * 16.0), 0l, 65535l)); }
+        else { const double w = q.q != 0.f ? double(q.q) : 1.0; q.s = float((u[i] + dx) / tw * w); q.t = float((v[i] + dy) / th * w); }
     }
     return r;
 }

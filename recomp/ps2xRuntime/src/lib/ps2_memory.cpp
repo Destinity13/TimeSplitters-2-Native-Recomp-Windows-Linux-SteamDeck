@@ -3,6 +3,7 @@
 #endif
 #include <unordered_map>
 #include <deque>
+#include <thread>
 #include <array>
 #include <cmath>
 #include <climits>
@@ -2638,6 +2639,20 @@ std::atomic<uint64_t> g_ps2xMapEditorTick{0};
 // story frontend (3D hub behind the menus) was taken for the game: panels sliding in crossed into the outer third, were
 // pushed to the 16:9 edge and jumped back (sweep 24 Nov, like issue #16). Not in a level = laid out like a menu.
 std::atomic<uint64_t> g_ps2xImLevelTick{0};
+// 23 Dec 2026 (rank, radar and ammo in the middle for one single picture during a stutter): "in a level", "in the map maker" and "in a
+// minigame" were told from the age of a tick, at most 3 VBlanks. When the PC needs longer than that for one picture (a stutter, or a game
+// that does not reach 20 fps), the age grew although nothing had changed, and the HUD of that picture was laid out like a menu. So the age
+// also counts in finished pictures: only when the game has shown 3 new ones without that sign is it really over (at most one second).
+// The frame flips at every tick come from ts2_override.cpp. TS2_HUD_RUCKLER=0 = old behaviour.
+std::atomic<uint32_t> g_ps2xFlipBeiTick[256];
+extern std::atomic<uint64_t> g_ps2xBildwechsel;   // gs_frontend.cpp: real frame flips
+static bool ps2xZeichenFrisch(uint64_t zeichen, uint64_t jetzt)
+{
+    static const bool an = [] { const char *e = std::getenv("TS2_HUD_RUCKLER"); return !(e && *e == '0'); }();
+    if (zeichen == 0u) return false;
+    if (jetzt <= zeichen + 3u) return true;
+    return an && jetzt - zeichen <= 60u && static_cast<uint32_t>(g_ps2xBildwechsel.load(std::memory_order_relaxed)) - g_ps2xFlipBeiTick[zeichen & 255u].load(std::memory_order_relaxed) <= 2u;
+}
 std::atomic<uint64_t> g_ps2xMinispielTick{0};   // ts2_override.cpp: a uplink minigame drew a frame at this input tick (#43)
 std::atomic<float> g_ps2xFovSkal{1.0f};   // 19 Dec 2026: tan(fov/2) / tan(30) of the camera (ts2_override.cpp), 3D radar parts
 // Width factor of the 2D squeeze: (4/3) / window aspect. 0.75 = 16:9; set every frame by the port (ts2WidescreenTick) from
@@ -4045,7 +4060,7 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
     auto untexSprite = [&]() { return (curPrim & 7) == 6 && !tme(); };
     static const bool mapEditFix = [] { const char *e = std::getenv("TS2_MAPEDIT_FIX"); return !(e && *e == '0'); }();
     const uint64_t mapEdT = g_ps2xMapEditorTick.load(std::memory_order_relaxed), nowT = g_ps2xInputTick.load(std::memory_order_relaxed);
-    const bool imEditor = mapEditFix && mapEdT != 0u && nowT >= mapEdT && nowT - mapEdT <= 3u;
+    const bool imEditor = mapEditFix && nowT >= mapEdT && ps2xZeichenFrisch(mapEdT, nowT);
     // Untextured lines/triangles (not SPRITEs) were taken for 3D and kept their stretched 16:9 place, while the text next to
     // them was squeezed to 4:3: the highlight bar in the pause menu inventory stuck out to the left (sweep 24 Nov), the
     // MapMaker grid sat beside cursor and tiles. In the editor all of them are 2D; elsewhere those at the HUD depth (0 or
@@ -4176,8 +4191,8 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
         primSeen |= 1u << (curPrim & 7) | ((curPrim & 0x40) ? 0x100u : 0u) | (tme() ? 0x200u : 0u);
         uMin = std::min(uMin, curU); uMax = std::max(uMax, curU); vMin = std::min(vMin, curV); vMax = std::max(vMax, curV); });
     statistikLauf = false; n3d += n3dSchnell;
-    static std::atomic<int64_t> last3dMs{0};
-    if (n3d >= 24) last3dMs.store(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(), std::memory_order_relaxed);
+    static std::atomic<int64_t> last3dMs{0}; static std::atomic<uint64_t> last3dFlip{0};
+    if (n3d >= 24) { last3dMs.store(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(), std::memory_order_relaxed); last3dFlip.store(g_ps2xBildwechsel.load(std::memory_order_relaxed), std::memory_order_relaxed); }
     // Pause menu titles (issue #16): "OPTIONS", "INVENTORY", "STATUS" are 3D text (STQ, already right in widescreen)
     // with single letters drawn as 2D (FST). Squeezed, such a letter slid onto its neighbour. So while paused the
     // boxes of small textured STQ packets are noted, and a 2D glyph lying inside one keeps its place.
@@ -4211,7 +4226,7 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
         static const bool miniBild = [] { const char *e = std::getenv("TS2_MINI_BILD"); return !(e && *e == '0'); }();
         static float s_miniScMitte = 320.0f;   // picture centre in SCISSOR units, taken from the minigame's clear
         const uint64_t miT = g_ps2xMinispielTick.load(std::memory_order_relaxed);
-        if (miniBild && miT != 0u && nowT >= miT && nowT - miT <= 3u && nVert + n3d > 0u)
+        if (miniBild && nowT >= miT && ps2xZeichenFrisch(miT, nowT) && nVert + n3d > 0u)
         {
             // Frame copies (the Hall of Fame fades over the last picture) carry content that is already squeezed:
             // squeezed again they showed every line twice and the old level picture at the sides. They stay 1:1.
@@ -4419,7 +4434,7 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
         // or match runs (level tick 0x23FBC0, same signal as the menu layout). TS2_PARTIKEL_MENU=1 = old behaviour.
         static const bool partikelMenu = [] { const char *e = std::getenv("TS2_PARTIKEL_MENU"); return e && *e == '1'; }();
         const uint64_t lvP = g_ps2xImLevelTick.load(std::memory_order_relaxed);
-        const bool imLevelP = partikelMenu || (lvP != 0u && nowT <= lvP + 3u);
+        const bool imLevelP = partikelMenu || ps2xZeichenFrisch(lvP, nowT);
         const bool partikelFrei = !pause && imLevelP && (modus == 1 || (modus == 2 && ((bild >> 6) & 1) == 0));
         if (nVert && nTief * 2 >= nVert)
         {
@@ -4438,7 +4453,7 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
     {
         static const bool kopieMenu = [] { const char *e = std::getenv("TS2_PARTIKEL_MENU"); return e && *e == '1'; }();
         const uint64_t lvK = g_ps2xImLevelTick.load(std::memory_order_relaxed);
-        if ((kopieMenu || (lvK != 0u && nowT <= lvK + 3u)) && nSprKopie && nSprKopie * 2 >= nSpr) { PS2X_WARUM(); return false; }
+        if ((kopieMenu || ps2xZeichenFrisch(lvK, nowT)) && nSprKopie && nSprKopie * 2 >= nSpr) { PS2X_WARUM(); return false; }
     }
     // Lamp glow sprites keep their place but are squeezed around their own centre, so they stay round (TS2_GLOW_FIX=0 =
     // old behaviour: ts2_override then hands over no centres)
@@ -4487,6 +4502,10 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
     }
     // Menu detection for TS2_HUD_RAND: menus draw wide 2D areas (background, header); there are none in the
     // game. As long as such an area came within the last 150 ms everything stays centred (menus stay assembled).
+    {   // TS2_STOTTER=ms (research): the drawing thread stops that long every 180 ticks, like a real stutter while the clock of the game runs on
+        static const long st = [] { const char *e = std::getenv("TS2_STOTTER"); return e ? std::atol(e) : 0L; }(); static uint64_t letzter = 0;
+        if (st > 0 && nowT / 180u != letzter) { letzter = nowT / 180u; std::this_thread::sleep_for(std::chrono::milliseconds(st)); }
+    }
     static std::atomic<int64_t> lastWideMs{0};
     const int64_t nowMs = ps2xMsGrob();
     // TS2 draws into x 64..575 (512 wide, centre 320): "wide" = almost the whole picture width
@@ -4523,9 +4542,21 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
     static const bool pauseMenue = [] { const char *e = std::getenv("TS2_PAUSE_MENU"); return !(e && *e == '0'); }();
     static const bool levelFix = [] { const char *e = std::getenv("TS2_LEVEL_MENU"); return !(e && *e == '0'); }();
     const uint64_t levelT = g_ps2xImLevelTick.load(std::memory_order_relaxed);
-    const bool ausserLevel = levelFix && levelT != 0u && nowT > levelT + 3u;   // the hook has run at least once (game binary with it)
-    const bool imMenue = ausserLevel || nowMs - lastWideMs.load(std::memory_order_relaxed) < 150 || nowMs - last3dMs.load(std::memory_order_relaxed) > 250 ||
+    const bool ausserLevel = levelFix && levelT != 0u && !ps2xZeichenFrisch(levelT, nowT);   // the hook has run at least once (game binary with it)
+    // 23 Dec 2026 (recorded on the Deck: rank, radar and ammo in the middle for one single picture): "no 3D scene for 250 ms" was also true when the
+    // PC stopped that long between the world and the HUD of one and the same picture. Two pictures without 3D have to be over as well (1 s at most).
+    static const bool ruckAn = [] { const char *e = std::getenv("TS2_HUD_RUCKLER"); return !(e && *e == '0'); }();
+    const int64_t ohne3d = nowMs - last3dMs.load(std::memory_order_relaxed);
+    const bool kein3d = ohne3d > 250 && (!ruckAn || ohne3d > 1000 || g_ps2xBildwechsel.load(std::memory_order_relaxed) - last3dFlip.load(std::memory_order_relaxed) > 2u);
+    const bool imMenue = ausserLevel || nowMs - lastWideMs.load(std::memory_order_relaxed) < 150 || kein3d ||
                          (pauseMenue && g_ps2xSpielPause.load(std::memory_order_relaxed) != 0);
+    {   // TS2_MENUELAGE=n: the first n changes between level and menu layout, with the reason (research)
+        static std::atomic<long> rest{[] { const char *e = std::getenv("TS2_MENUELAGE"); return e ? std::atol(e) : 0L; }()};
+        static std::atomic<int> alt{-1};
+        if (rest.load(std::memory_order_relaxed) > 0 && alt.exchange(imMenue ? 1 : 0) != (imMenue ? 1 : 0) && rest.fetch_sub(1) > 0)
+            std::fprintf(stderr, "[lage] %s at tick %llu: level sign %lld ticks old, wide area %lld ms, 3D %lld ms, pause %d\n", imMenue ? "MENU" : "level", (unsigned long long)nowT,
+                         (long long)(nowT - levelT), (long long)(nowMs - lastWideMs.load()), (long long)(nowMs - last3dMs.load()), g_ps2xSpielPause.load());
+    }
     // 3 Dec (PAL Siberia, thin black chevrons at the picture edges, j2994): in a running level the HUD always lies inside the
     // picture. A flat packet that reaches past an edge (light shafts 230-677, falling snow far off screen) is world drawing;
     // squeezed towards the centre, its edges moved into view and left gaps. Such packets keep the game's place.
