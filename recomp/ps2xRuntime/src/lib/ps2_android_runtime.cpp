@@ -9,6 +9,7 @@
 #include <android/keycodes.h>
 #include <android/log.h>
 #include <android/sensor.h>
+#include <android/native_window.h>
 #include <dlfcn.h>
 #include <sched.h>
 #include <dirent.h>
@@ -16,6 +17,7 @@
 #include <chrono>
 #include <cstring>
 #include <vector>
+#include <string>
 #include <cstdlib>
 #include <atomic>
 #include <cmath>
@@ -194,9 +196,36 @@ void *ps2xAndroidFenster(int &breite, int &hoehe)
     if (!app->window) return nullptr;
     breite = ANativeWindow_getWidth(app->window); hoehe = ANativeWindow_getHeight(app->window);
     __android_log_print(ANDROID_LOG_INFO, "ps2x", "[android] window %dx%d for the PCSX2 bridge", breite, hoehe);
+    // The game runs at 60 Hz. On 90/120/144 Hz screens (AYN Thor: 120 Hz) Android otherwise keeps the high rate and the
+    // 60 fps frames land unevenly (judder, VSync waits that cost frames). ANativeWindow_setFrameRate (API 30, the Android
+    // frame pacing recommendation) asks for a 60 Hz mode or an exact multiple. PS2X_ANDROID_HZ=0 = off.
+    {
+        const char *e = std::getenv("PS2X_ANDROID_HZ");
+        const float hz = (e && *e) ? std::strtof(e, nullptr) : 60.0f;
+        if (hz > 0.0f)
+        {
+            // through dlsym from libandroid.so like the ADPF calls (the runtime library does not link libandroid itself)
+            using SetFrameRateFn = int32_t (*)(ANativeWindow *, float, int8_t);
+            static SetFrameRateFn setRate = [] { void *h = dlopen("libandroid.so", RTLD_NOW); return h ? reinterpret_cast<SetFrameRateFn>(dlsym(h, "ANativeWindow_setFrameRate")) : nullptr; }();
+            const int r = setRate ? setRate(app->window, hz, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE) : -999;
+            __android_log_print(ANDROID_LOG_INFO, "ps2x", "[android] frame rate %.0f Hz requested (%d)", hz, r);
+        }
+    }
     return app->window;
 }
-void ps2xAndroidPadZiel(void *fn) { ps2xandroid::s_pad = reinterpret_cast<ps2xandroid::PadFn>(fn); }
+// StartActivity writes files/gamepad_da when a real gamepad is connected at start (built-in controls of handhelds like the
+// AYN Thor, or a paired controller): the bridge then hides the touch buttons until the screen is touched.
+void ps2xAndroidPadZiel(void *fn)
+{
+    ps2xandroid::s_pad = reinterpret_cast<ps2xandroid::PadFn>(fn);
+    const char *home = std::getenv("HOME");
+    if (home && *home && access((std::string(home) + "/gamepad_da").c_str(), F_OK) == 0)
+    {
+        ps2xandroid::s_da = true;
+        ps2xandroid::senden();
+        __android_log_print(ANDROID_LOG_INFO, "ps2x", "[android] gamepad present at start, touch buttons hidden");
+    }
+}
 void ps2xAndroidTouchZiel(void *fn) { ps2xandroid::s_touch = reinterpret_cast<ps2xandroid::TouchFn>(fn); }
 // Frame pacing hint (5 Dec 2026, level profile j3180: 48 fps in Siberia while the CPU cores ran at 1-2.2 GHz of 3.5-4.3):
 // Android's performance hint API (ADPF, API 33+) tells the scheduler the game's threads must finish a frame in 16.7 ms,

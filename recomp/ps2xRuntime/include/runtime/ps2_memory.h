@@ -17,7 +17,7 @@
 #elif defined(USE_SSE2NEON)
 #include "sse2neon.h"
 #else
-#include <immintrin.h> // For SSE/AVX instructions
+#include "ps2x_simd.h" // For SSE/AVX instructions
 #include <smmintrin.h> // For SSE4.1 instructions
 #endif
 

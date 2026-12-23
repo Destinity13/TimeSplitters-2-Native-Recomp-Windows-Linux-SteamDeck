@@ -432,165 +432,140 @@ inline __m128 ps2_vmin(__m128 a, __m128 b)
 
 // Memory access helpers - Hybrid Fast/Slow Path
 // Fast path: Direct RDRAM access (masked).
+// 16 Dec 2026 (performance): generated code no longer stores ctx->pc before every instruction (tools/ts2_pcstore_patch.py);
+// it keeps the instruction address in a local and stores it only where the runtime can look at it: right before a slow
+// (MMIO) load or store. Patched files redefine PS2X_PC_SYNC; everywhere else it does nothing.
+#ifndef PS2X_PC_SYNC
+#define PS2X_PC_SYNC() ((void)0)
+#endif
 // Slow path: Full runtime->Load/Store
 
+// 10 Dec: the fast RAM accessors are forced inline (the profile showed Ps2FastRead32/Write32/Write64 as real calls
+// from the big generated functions) and the rare access that wraps around the end of RAM went into a cold helper.
+// Same results byte for byte, only the hot path is smaller.
+#if defined(__GNUC__) || defined(__clang__)
+#define PS2X_FAST_INLINE static inline __attribute__((always_inline))
+#define PS2X_COLD static __attribute__((noinline, cold))
+#define PS2X_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#else
+#define PS2X_FAST_INLINE static __forceinline
+#define PS2X_COLD static __declspec(noinline)
+#define PS2X_UNLIKELY(x) (x)
+#endif
+
+// 16 Dec 2026 (performance): guest RAM has 64 spare bytes behind it (ps2_memory.cpp), so an access is always one piece:
+// one compare and branch less on every load and store of the generated code. PS2X_RAM_NOPAD=1 at build time = old check.
+#ifndef PS2X_RAM_NOPAD
+static inline bool Ps2FastRangeIsContiguous(uint32_t, uint32_t) { return true; }
+#else
 static inline bool Ps2FastRangeIsContiguous(uint32_t offset, uint32_t bytes)
 {
     return offset <= (PS2_RAM_SIZE - bytes);
 }
+#endif
 
-static inline uint8_t Ps2FastRead8(const uint8_t *rdram, uint32_t addr)
+PS2X_COLD void Ps2FastReadWrap(const uint8_t *rdram, uint32_t offset, void *dst, uint32_t bytes)
+{
+    uint8_t *d = static_cast<uint8_t *>(dst);
+    for (uint32_t i = 0; i < bytes; ++i)
+        d[i] = rdram[(offset + i) & PS2_RAM_MASK];
+}
+
+PS2X_COLD void Ps2FastWriteWrap(uint8_t *rdram, uint32_t offset, const void *src, uint32_t bytes)
+{
+    const uint8_t *s = static_cast<const uint8_t *>(src);
+    for (uint32_t i = 0; i < bytes; ++i)
+        rdram[(offset + i) & PS2_RAM_MASK] = s[i];
+}
+
+PS2X_FAST_INLINE uint8_t Ps2FastRead8(const uint8_t *rdram, uint32_t addr)
 {
     return rdram[addr & PS2_RAM_MASK];
 }
 
-static inline uint16_t Ps2FastRead16(const uint8_t *rdram, uint32_t addr)
+PS2X_FAST_INLINE uint16_t Ps2FastRead16(const uint8_t *rdram, uint32_t addr)
 {
     const uint32_t offset = addr & PS2_RAM_MASK;
-    if (!Ps2FastRangeIsContiguous(offset, sizeof(uint16_t)))
-    {
-        uint8_t wrapped[sizeof(uint16_t)];
-        for (uint32_t i = 0; i < sizeof(uint16_t); ++i)
-        {
-            wrapped[i] = rdram[(offset + i) & PS2_RAM_MASK];
-        }
-        uint16_t value;
-        std::memcpy(&value, wrapped, sizeof(value));
-        return value;
-    }
-
     uint16_t value;
-    std::memcpy(&value, rdram + offset, sizeof(value));
+    if (PS2X_UNLIKELY(!Ps2FastRangeIsContiguous(offset, sizeof(uint16_t))))
+        Ps2FastReadWrap(rdram, offset, &value, sizeof(value));
+    else
+        std::memcpy(&value, rdram + offset, sizeof(value));
     return value;
 }
 
-static inline uint32_t Ps2FastRead32(const uint8_t *rdram, uint32_t addr)
+PS2X_FAST_INLINE uint32_t Ps2FastRead32(const uint8_t *rdram, uint32_t addr)
 {
     const uint32_t offset = addr & PS2_RAM_MASK;
-    if (!Ps2FastRangeIsContiguous(offset, sizeof(uint32_t)))
-    {
-        uint8_t wrapped[sizeof(uint32_t)];
-        for (uint32_t i = 0; i < sizeof(uint32_t); ++i)
-        {
-            wrapped[i] = rdram[(offset + i) & PS2_RAM_MASK];
-        }
-        uint32_t value;
-        std::memcpy(&value, wrapped, sizeof(value));
-        return value;
-    }
-
     uint32_t value;
-    std::memcpy(&value, rdram + offset, sizeof(value));
+    if (PS2X_UNLIKELY(!Ps2FastRangeIsContiguous(offset, sizeof(uint32_t))))
+        Ps2FastReadWrap(rdram, offset, &value, sizeof(value));
+    else
+        std::memcpy(&value, rdram + offset, sizeof(value));
     return value;
 }
 
-static inline uint64_t Ps2FastRead64(const uint8_t *rdram, uint32_t addr)
+PS2X_FAST_INLINE uint64_t Ps2FastRead64(const uint8_t *rdram, uint32_t addr)
 {
     const uint32_t offset = addr & PS2_RAM_MASK;
-    if (!Ps2FastRangeIsContiguous(offset, sizeof(uint64_t)))
-    {
-        uint8_t wrapped[sizeof(uint64_t)];
-        for (uint32_t i = 0; i < sizeof(uint64_t); ++i)
-        {
-            wrapped[i] = rdram[(offset + i) & PS2_RAM_MASK];
-        }
-        uint64_t value;
-        std::memcpy(&value, wrapped, sizeof(value));
-        return value;
-    }
-
     uint64_t value;
-    std::memcpy(&value, rdram + offset, sizeof(value));
+    if (PS2X_UNLIKELY(!Ps2FastRangeIsContiguous(offset, sizeof(uint64_t))))
+        Ps2FastReadWrap(rdram, offset, &value, sizeof(value));
+    else
+        std::memcpy(&value, rdram + offset, sizeof(value));
     return value;
 }
 
-static inline __m128i Ps2FastRead128(const uint8_t *rdram, uint32_t addr)
+PS2X_FAST_INLINE __m128i Ps2FastRead128(const uint8_t *rdram, uint32_t addr)
 {
     const uint32_t offset = addr & PS2_RAM_MASK;
-    if (!Ps2FastRangeIsContiguous(offset, sizeof(__m128i)))
-    {
-        alignas(16) uint8_t wrapped[sizeof(__m128i)];
-        for (uint32_t i = 0; i < sizeof(__m128i); ++i)
-        {
-            wrapped[i] = rdram[(offset + i) & PS2_RAM_MASK];
-        }
-        __m128i value;
-        std::memcpy(&value, wrapped, sizeof(value));
-        return value;
-    }
-
     __m128i value;
-    std::memcpy(&value, rdram + offset, sizeof(value));
+    if (PS2X_UNLIKELY(!Ps2FastRangeIsContiguous(offset, sizeof(__m128i))))
+        Ps2FastReadWrap(rdram, offset, &value, sizeof(value));
+    else
+        std::memcpy(&value, rdram + offset, sizeof(value));
     return value;
 }
 
-static inline void Ps2FastWrite8(uint8_t *rdram, uint32_t addr, uint8_t value)
+PS2X_FAST_INLINE void Ps2FastWrite8(uint8_t *rdram, uint32_t addr, uint8_t value)
 {
     rdram[addr & PS2_RAM_MASK] = value;
 }
 
-static inline void Ps2FastWrite16(uint8_t *rdram, uint32_t addr, uint16_t value)
+PS2X_FAST_INLINE void Ps2FastWrite16(uint8_t *rdram, uint32_t addr, uint16_t value)
 {
     const uint32_t offset = addr & PS2_RAM_MASK;
-    if (!Ps2FastRangeIsContiguous(offset, sizeof(uint16_t)))
-    {
-        uint8_t wrapped[sizeof(uint16_t)];
-        std::memcpy(wrapped, &value, sizeof(value));
-        for (uint32_t i = 0; i < sizeof(uint16_t); ++i)
-        {
-            rdram[(offset + i) & PS2_RAM_MASK] = wrapped[i];
-        }
-        return;
-    }
-    std::memcpy(rdram + offset, &value, sizeof(value));
+    if (PS2X_UNLIKELY(!Ps2FastRangeIsContiguous(offset, sizeof(uint16_t))))
+        Ps2FastWriteWrap(rdram, offset, &value, sizeof(value));
+    else
+        std::memcpy(rdram + offset, &value, sizeof(value));
 }
 
-static inline void Ps2FastWrite32(uint8_t *rdram, uint32_t addr, uint32_t value)
+PS2X_FAST_INLINE void Ps2FastWrite32(uint8_t *rdram, uint32_t addr, uint32_t value)
 {
     const uint32_t offset = addr & PS2_RAM_MASK;
-    if (!Ps2FastRangeIsContiguous(offset, sizeof(uint32_t)))
-    {
-        uint8_t wrapped[sizeof(uint32_t)];
-        std::memcpy(wrapped, &value, sizeof(value));
-        for (uint32_t i = 0; i < sizeof(uint32_t); ++i)
-        {
-            rdram[(offset + i) & PS2_RAM_MASK] = wrapped[i];
-        }
-        return;
-    }
-    std::memcpy(rdram + offset, &value, sizeof(value));
+    if (PS2X_UNLIKELY(!Ps2FastRangeIsContiguous(offset, sizeof(uint32_t))))
+        Ps2FastWriteWrap(rdram, offset, &value, sizeof(value));
+    else
+        std::memcpy(rdram + offset, &value, sizeof(value));
 }
 
-static inline void Ps2FastWrite64(uint8_t *rdram, uint32_t addr, uint64_t value)
+PS2X_FAST_INLINE void Ps2FastWrite64(uint8_t *rdram, uint32_t addr, uint64_t value)
 {
     const uint32_t offset = addr & PS2_RAM_MASK;
-    if (!Ps2FastRangeIsContiguous(offset, sizeof(uint64_t)))
-    {
-        uint8_t wrapped[sizeof(uint64_t)];
-        std::memcpy(wrapped, &value, sizeof(value));
-        for (uint32_t i = 0; i < sizeof(uint64_t); ++i)
-        {
-            rdram[(offset + i) & PS2_RAM_MASK] = wrapped[i];
-        }
-        return;
-    }
-    std::memcpy(rdram + offset, &value, sizeof(value));
+    if (PS2X_UNLIKELY(!Ps2FastRangeIsContiguous(offset, sizeof(uint64_t))))
+        Ps2FastWriteWrap(rdram, offset, &value, sizeof(value));
+    else
+        std::memcpy(rdram + offset, &value, sizeof(value));
 }
 
-static inline void Ps2FastWrite128(uint8_t *rdram, uint32_t addr, __m128i value)
+PS2X_FAST_INLINE void Ps2FastWrite128(uint8_t *rdram, uint32_t addr, __m128i value)
 {
     const uint32_t offset = addr & PS2_RAM_MASK;
-    if (!Ps2FastRangeIsContiguous(offset, sizeof(__m128i)))
-    {
-        alignas(16) uint8_t wrapped[sizeof(__m128i)];
-        std::memcpy(wrapped, &value, sizeof(value));
-        for (uint32_t i = 0; i < sizeof(__m128i); ++i)
-        {
-            rdram[(offset + i) & PS2_RAM_MASK] = wrapped[i];
-        }
-        return;
-    }
-    std::memcpy(rdram + offset, &value, sizeof(value));
+    if (PS2X_UNLIKELY(!Ps2FastRangeIsContiguous(offset, sizeof(__m128i))))
+        Ps2FastWriteWrap(rdram, offset, &value, sizeof(value));
+    else
+        std::memcpy(rdram + offset, &value, sizeof(value));
 }
 
 #define FAST_READ8(addr) Ps2FastRead8(rdram, (uint32_t)(addr))
@@ -608,31 +583,31 @@ static inline void Ps2FastWrite128(uint8_t *rdram, uint32_t addr, __m128i value)
 #define READ8(addr) ([&]() -> uint8_t {                       \
     uint32_t _addr = (uint32_t)(addr);                        \
     return PS2Runtime::isSpecialAddress(_addr)                \
-        ? runtime->Load8(rdram, ctx, _addr)                   \
+        ? (PS2X_PC_SYNC(), runtime->Load8(rdram, ctx, _addr))                   \
         : FAST_READ8(_addr); }())
 
 #define READ16(addr) ([&]() -> uint16_t {                     \
     uint32_t _addr = (uint32_t)(addr);                        \
     return PS2Runtime::isSpecialAddress(_addr)                \
-        ? runtime->Load16(rdram, ctx, _addr)                  \
+        ? (PS2X_PC_SYNC(), runtime->Load16(rdram, ctx, _addr))                  \
         : FAST_READ16(_addr); }())
 
 #define READ32(addr) ([&]() -> uint32_t {                     \
     uint32_t _addr = (uint32_t)(addr);                        \
     return PS2Runtime::isSpecialAddress(_addr)                \
-        ? runtime->Load32(rdram, ctx, _addr)                  \
+        ? (PS2X_PC_SYNC(), runtime->Load32(rdram, ctx, _addr))                  \
         : FAST_READ32(_addr); }())
 
 #define READ64(addr) ([&]() -> uint64_t {                     \
     uint32_t _addr = (uint32_t)(addr);                        \
     return PS2Runtime::isSpecialAddress(_addr)                \
-        ? runtime->Load64(rdram, ctx, _addr)                  \
+        ? (PS2X_PC_SYNC(), runtime->Load64(rdram, ctx, _addr))                  \
         : FAST_READ64(_addr); }())
 
 #define READ128(addr) ([&]() -> __m128i {                     \
     uint32_t _addr = (uint32_t)(addr);                        \
     return PS2Runtime::isSpecialAddress(_addr)                \
-        ? runtime->Load128(rdram, ctx, _addr)                 \
+        ? (PS2X_PC_SYNC(), runtime->Load128(rdram, ctx, _addr))                 \
         : FAST_READ128(_addr); }())
 
 #define WRITE8(addr, val)                                                            \
@@ -640,7 +615,7 @@ static inline void Ps2FastWrite128(uint8_t *rdram, uint32_t addr, __m128i value)
     {                                                                                \
         uint32_t _addr = (addr);                                                     \
         if (PS2Runtime::isSpecialAddress(_addr))                                     \
-            runtime->Store8(rdram, ctx, _addr, (val));                               \
+            PS2X_PC_SYNC(), runtime->Store8(rdram, ctx, _addr, (val));                               \
         else                                                                         \
         {                                                                            \
             ps2TraceGuestWrite(rdram, _addr, 1u, (uint8_t)(val), 0u, "WRITE8", ctx); \
@@ -653,7 +628,7 @@ static inline void Ps2FastWrite128(uint8_t *rdram, uint32_t addr, __m128i value)
     {                                                                                  \
         uint32_t _addr = (addr);                                                       \
         if (PS2Runtime::isSpecialAddress(_addr))                                       \
-            runtime->Store16(rdram, ctx, _addr, (val));                                \
+            PS2X_PC_SYNC(), runtime->Store16(rdram, ctx, _addr, (val));                                \
         else                                                                           \
         {                                                                              \
             ps2TraceGuestWrite(rdram, _addr, 2u, (uint16_t)(val), 0u, "WRITE16", ctx); \
@@ -666,7 +641,7 @@ static inline void Ps2FastWrite128(uint8_t *rdram, uint32_t addr, __m128i value)
     {                                                                                  \
         uint32_t _addr = (addr);                                                       \
         if (PS2Runtime::isSpecialAddress(_addr))                                       \
-            runtime->Store32(rdram, ctx, _addr, (val));                                \
+            PS2X_PC_SYNC(), runtime->Store32(rdram, ctx, _addr, (val));                                \
         else                                                                           \
         {                                                                              \
             ps2TraceGuestWrite(rdram, _addr, 4u, (uint32_t)(val), 0u, "WRITE32", ctx); \
@@ -679,7 +654,7 @@ static inline void Ps2FastWrite128(uint8_t *rdram, uint32_t addr, __m128i value)
     {                                                                                  \
         uint32_t _addr = (addr);                                                       \
         if (PS2Runtime::isSpecialAddress(_addr))                                       \
-            runtime->Store64(rdram, ctx, _addr, (val));                                \
+            PS2X_PC_SYNC(), runtime->Store64(rdram, ctx, _addr, (val));                                \
         else                                                                           \
         {                                                                              \
             ps2TraceGuestWrite(rdram, _addr, 8u, (uint64_t)(val), 0u, "WRITE64", ctx); \
@@ -693,7 +668,7 @@ static inline void Ps2FastWrite128(uint8_t *rdram, uint32_t addr, __m128i value)
         uint32_t _addr = (addr);                                                     \
         __m128i _value = (val);                                                      \
         if (PS2Runtime::isSpecialAddress(_addr))                                     \
-            runtime->Store128(rdram, ctx, _addr, _value);                            \
+            PS2X_PC_SYNC(), runtime->Store128(rdram, ctx, _addr, _value);                            \
         else                                                                         \
         {                                                                            \
             const uint64_t _lo = static_cast<uint64_t>(PS2_EXTRACT_EPI64_0(_value)); \

@@ -530,11 +530,17 @@ namespace ps2_stubs
                 now = basis + static_cast<std::time_t>(g_ps2xDetVsync.load(std::memory_order_acquire) / 60u);
             }
         }
+        // PS2X_FIXED_CLOCK=<seconds since 1970>: fixed console clock for A/B tests (the game's random sounds depend on it)
+        if (const char *fc = std::getenv("PS2X_FIXED_CLOCK"); fc && *fc)
+            now = static_cast<std::time_t>(std::strtoll(fc, nullptr, 10));
         std::tm localTm{};
+        // 23 Dec 2026 (code check): netplay takes UTC, not the time zone of each PC. The game seeds its random numbers with this
+        // clock (0x33C3B8 -> 0x33E850), so two players in different time zones got different numbers and their games ran apart.
+        const bool utc = ps2xDeterministisch();
 #ifdef _WIN32
-        localtime_s(&localTm, &now);
+        if (utc) gmtime_s(&localTm, &now); else localtime_s(&localTm, &now);
 #else
-        localtime_r(&now, &localTm);
+        if (utc) gmtime_r(&now, &localTm); else localtime_r(&now, &localTm);
 #endif
 
         // sceCdCLOCK format (BCD fields).

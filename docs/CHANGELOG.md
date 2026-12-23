@@ -5,6 +5,29 @@
 Every runtime build gets a number (`pcNNN`). Only builds that changed something visible are listed; the bug details
 are in [FINDINGS](FINDINGS.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md).
 
+## 24 December 2026: 1.6.6 renderer, online co-op, launcher
+
+| Area | What changed | Checked |
+|---|---|---|
+| **Renderer** | one path on every driver, no vendor rules, no shader list to prepare; draw calls grouped and textures read from decoded copies at every resolution | Steam Deck: story 2x mean 59.9 fps, 6 bot fight 2x 59.8; GTX 1050 laptop: story 2x 59.5, fight 2x 59.5, 3x 59.7 |
+| **Renderer, slow path** | Cd * (1 + C) blending (lamp halos), destination alpha test and refraction strips are drawn by the hardware path from a copy of the pixels they read; the read range of a region clamp ends at MAXU / MAXV (PAL picture copies counted as "reads its own target") | primitives on the compute path, before and now: story level 3 3.3 million, level 5 9.5 million, level 9 and 10 about half a million each, PAL Siberia one per picture, now 0 in all of them; space station against the exact reference: 1.1 % of the pixels off before, 0.009 % now |
+| **SBP90** | the sight glass reads the upper left 32 x 32 pixels of the frame; it ended the pass and went through the compute path in every other picture, now it is drawn from a copy like the other frame reads | same difference to the exact reference before and after (0.2 % of the pixels by more than 8 of 255) |
+| **Widescreen lights** | light sprites are marked where the game writes them instead of being recognised by their place on the screen | the old rule missed 515 of 10,001 light packets while turning, now 0 |
+| **Sniper Rifle scope** | the black side bars of 1.6.5 belong to the Vintage Rifle alone (they cut the Sniper Rifle's 16:9 picture down to a narrow strip that came and went while zooming); the dark area at the lower right of the scope is no longer taken for a part of the ammo count (bright box) | a real session played back: pictures with black sides 24 before, 0 of 134 now; Vintage Rifle unchanged |
+| **HUD** | a letter without an edge block of its own takes the edge of the letter next to it | arcade HUD while score and rank slide in |
+| **Menus** | only finished pictures are shown (flicker on a GTX 1050 laptop); palette loads travel in the primitive stream | GTX 1050 at 1x: 40 to 60 fps, 0 flicker jumps in 20 shots |
+| **Frame generation** | in-between pictures are no longer dropped before their time | match, pictures per second in the window: 144 Hz 119.9 to 144.0, 165 Hz 119.9 to 165.0, 240 Hz 179.9 to 239.8 |
+| **Story co-op** | nothing that depends on the local view decides the game any more; settings that change the game come from the host | 10 of 10 levels USA and PAL with two PCs, 3 and 4 PCs: 4,601 ticks each, 0 differences |
+| **Story co-op, 3 and 4 players** | the VU1 programs that make vertices are not started for players this PC does not show | state of all 13 characters, random numbers and lines of sight the same in 46,006 (USA) and 41,407 (PAL) compared ticks over 10 levels; Linux PC, Windows laptop and Steam Deck in one game: 12,002 ticks, 0 different; Steam Deck: VU1 thread up to 61 % of a core before, 20 % now |
+| **Co-op network** | inputs carry the first tick the other side still needs and are sent again until they arrive | 340 ms, spike of 500 ms, 10 % loss with 0.3 s gaps, PAL 200 ms with 5 % loss: 0 differences |
+| **Online, PAL languages** | menu rows and game modes are found by text number, not by the English word | French host with German guest, German with Italian arcade, Spanish start from the launcher |
+| **Online rules** | free camera (F7) and turbo (F10) are off in online games | online match 60.0 fps with F10 held, 0 camera starts |
+| **PAL** | online lobby join read the game list through a doubly translated address | address audit, PAL setup and update path |
+| **Windows** | folders and disc images with special characters; controllers read every 4 ms by the window thread; clear messages when the game already runs or the folder is read only | laptop: controller 63 to 206 reads per second, worst gap 31.3 to 6.1 ms |
+| **Bridge 178** | gamepads keep their player after a reconnect; the settings file keeps entries it does not know and is written through a temporary file; in-between frames Off / Interpolate / Extrapolate in the game menu | logic test with 20,000 random sequences; settings kept 0 of 2 before, 2 of 2 now |
+| **Logs** | `[diag]` block at the start, `[health]` line every 10 s in play.log | present in every package library |
+| **Launcher** | built on Ubuntu 22.04 (glibc 2.34 instead of 2.39), started in fresh Ubuntu 22.04 and 24.04, Debian 12 and 13, Fedora, Arch and openSUSE; more than 60 pictures per second switches the in-between frames on; direct AppImage start (#64); settings are read again after the game ends; update download without the 120 s limit and with progress; PAL game language row back; Play waits for a running update; restart after a self-update | update 1.6.5 and 1.5.5 to 1.6.6 and PAL 1.6.4 to 1.6.6 through the launcher's own code, saves kept |
+
 ## 21 December 2026: 1.6.5 AMD on Windows, scopes, doors
 
 | Area | What changed | Checked |

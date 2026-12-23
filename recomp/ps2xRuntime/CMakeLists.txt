@@ -394,6 +394,7 @@ add_library(ps2_runtime STATIC
     src/lib/vu/ps2_vu1_upper.cpp
     src/lib/vu/ps2_vu1_lower.cpp
     src/lib/vu/ps2_vu1_compiled.cpp
+    src/lib/vu/ps2_vu1_native7.cpp
     src/lib/vu/ps2_vu1_compiled_t00.cpp
     src/lib/vu/ps2_vu1_compiled_t01.cpp
     src/lib/vu/ps2_vu1_compiled_t02.cpp
@@ -530,7 +531,10 @@ target_include_directories(ps2_runtime PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/lib/Kernel
 )
 
-target_link_libraries(ps2_runtime PUBLIC ps2_host_backend ffmpeg ps2_iop)
+# Recomp Achievements (RecompLauncher): memory rules on the EE RAM, does nothing when the game is not started by the launcher
+add_subdirectory(third_party/rl_achievements/sdk ${CMAKE_BINARY_DIR}/rl_achievements EXCLUDE_FROM_ALL)
+set_target_properties(rl_achievements PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(ps2_runtime PUBLIC ps2_host_backend ffmpeg ps2_iop rl_achievements)
 target_link_libraries(ps2EntryRunner
     PRIVATE
     ps2_runtime
@@ -613,6 +617,8 @@ endif()
 
 if(PS2X_IS_ANDROID)
     target_sources(ps2EntryRunner PRIVATE src/lib/ps2_android_runtime.cpp)
+    target_include_directories(ps2EntryRunner PRIVATE ${ANDROID_NDK}/sources/android/native_app_glue)
+    set_source_files_properties(src/lib/ps2_android_runtime.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 endif()
 
 install(TARGETS ps2_runtime ps2EntryRunner

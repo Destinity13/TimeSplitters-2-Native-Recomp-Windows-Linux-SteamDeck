@@ -1,3 +1,9 @@
+#include "runtime/ts2_prof.h"
+#include <deque>
+#include <condition_variable>
+#include "runtime/gs/gs_record_backend.h"
+#include "runtime/gs/gs_gpu_backend.h"   // own GPU renderer: OpenGL 4.5 compute (EGL on Linux / Steam Deck, WGL on Windows)
+#define PS2X_HAVE_GPU_GS 1
 #include <functional>
 #include <memory>
 #include "runtime/gs/gs_frontend.h"
@@ -174,12 +180,48 @@ namespace
 namespace
 {
     // PS2X_MTGS=1: rasterizer in its own thread (GSThreadedBackend), otherwise synchronous as before.
-    std::unique_ptr<GSRasterBackend> makeGsBackend()
+    std::unique_ptr<GSRasterBackend> makeGsBackendInner()
     {
+        // PS2X_GS_GPU=1: own GPU renderer (runtime/gs/gs_gpu_backend.h), CPU backend if the GPU does not start
+#ifdef PS2X_HAVE_GPU_GS
+        if (const char *g = std::getenv("PS2X_GS_GPU"); g && *g == '1')
+        {
+            auto gpu = std::make_unique<GSGpuBackend>();
+            if (gpu->ok()) return gpu;
+        }
+#endif
         const char *e = std::getenv("PS2X_MTGS");
         if (e && *e && *e != '0')
             return std::make_unique<GSThreadedBackend>(std::make_unique<GSCpuBackend>());
         return std::make_unique<GSCpuBackend>();
+    }
+    // TS2_GSREC=<file>: record the GS command stream for the own renderer (runtime/gs/gs_record_backend.h)
+    // 22 Dec 2026 (Steam Deck, menus at 2x: 45-51 pictures/s; samples of both graphics threads: the parse thread spent 24 %
+    // gathering the complete draw state for EVERY primitive and 27 % copying, the renderer thread 39 % copying and comparing;
+    // the menus send up to 16700 primitives a frame and change the state at about every fourth). Draw-state runs, the way
+    // PCSX2 keeps one state per batch of vertices: the draw state is rebuilt only after a register write that can change
+    // it (dirty); a batch whose state is byte for byte the state of the batch handed in before it is marked with bit 0x80
+    // in vertexCount. The mark is for the GPU backend's queue only (gs_gpu_backend.h drawBatch); every other backend gets
+    // plain batches as before. `last` is the batch handed in last: it carries the state of the run.
+    // TS2_GS_STATERUNS=0 = every batch complete and unmarked, as before.
+    namespace ps2xrun
+    {
+        bool backendOk = false;      // the plain GPU backend is in use (set in makeGsBackend)
+        const void *owner = nullptr; // the GS object `last` belongs to
+        bool dirty = true;           // a register that can change the draw state was written since `last` was built
+        GSPrimitiveBatch last{};
+        inline bool on() { static const bool e = [] { const char *v = std::getenv("TS2_GS_STATERUNS"); return !(v && *v == '0'); }(); return e; }
+    }
+    std::unique_ptr<GSRasterBackend> makeGsBackend()
+    {
+        ps2xrun::backendOk = false; ps2xrun::dirty = true; ps2xrun::owner = nullptr;
+        if (const char *r = std::getenv("TS2_GSREC"); r && *r)
+            return std::make_unique<GSRecordingBackend>(makeGsBackendInner(), r);
+        auto b = makeGsBackendInner();
+#ifdef PS2X_HAVE_GPU_GS
+        ps2xrun::backendOk = dynamic_cast<GSGpuBackend *>(b.get()) != nullptr;
+#endif
+        return b;
     }
 }
 
@@ -246,8 +288,9 @@ namespace ps2xbridge
     ReadFifoAsyncFn s_readFifoAsync = nullptr;
     ReadFifoWaitFn s_readFifoWait = nullptr;
     FlushFn s_flush = nullptr;
+    void (*s_extFrame)(const unsigned char *, int, int, int) = nullptr;   // own renderer picture into the bridge window
     StartFn s_start = nullptr; TransferFn s_transfer = nullptr; VsyncFn s_vsync = nullptr; QueueFn s_queue = nullptr;
-    bool s_active = false;
+    std::atomic<bool> s_active{false};   // (23 Dec 2026, thread check: set by the main thread after the function pointers, read by the present thread)
 
     bool init()
     {
@@ -260,6 +303,15 @@ namespace ps2xbridge
         if (!h) { std::fprintf(stderr, "[ps2xgs] dlopen failed: %s\n", dlerror()); return false; }
         s_start = reinterpret_cast<StartFn>(dlsym(h, "ps2xgs_start"));
         s_transfer = reinterpret_cast<TransferFn>(dlsym(h, "ps2xgs_transfer"));
+        s_extFrame = reinterpret_cast<void (*)(const unsigned char *, int, int, int)>(dlsym(h, "ps2xgs_external_frame"));
+        // TS2_GS_NOSINK=1 (15 Dec, same-frame comparison): both renderers draw, PCSX2's picture stays in the window and in
+        // the screenshots, the own picture is only made (and dumped with TS2_GS_DUMPAT / TS2_GS_DUMPDIR)
+        if (const char *e = std::getenv("TS2_GS_NOSINK"); e && *e == '1') s_extFrame = [](const unsigned char *, int, int, int) {};
+        ts2gs::repl::Manager::texDirFn() = reinterpret_cast<int (*)(char *, int)>(dlsym(h, "ps2xgs_texrepl_dir"));   // own renderer: texture packs
+#ifdef PS2X_HAVE_GPU_GS
+        ts2gs::sharedAllocFn() = reinterpret_cast<int (*)(unsigned long long, int *, unsigned long long *, unsigned char *)>(dlsym(h, "ps2xgs_shared_alloc"));   // zero copy (newer bridges)
+        ts2gs::sharedReadyFn() = reinterpret_cast<void (*)(int, int, int)>(dlsym(h, "ps2xgs_shared_ready"));
+#endif
         s_vsync = reinterpret_cast<VsyncFn>(dlsym(h, "ps2xgs_vsync"));
         s_queue = reinterpret_cast<QueueFn>(dlsym(h, "ps2xgs_queue_size"));
         s_shot = reinterpret_cast<ShotFn>(dlsym(h, "ps2xgs_screenshot"));
@@ -272,9 +324,11 @@ namespace ps2xbridge
         s_menuMode = reinterpret_cast<MenuModeFn>(dlsym(h, "ps2xgs_menu_mode"));   // newer bridges only (mouse in menus)
         s_gameWide = reinterpret_cast<WideFn>(dlsym(h, "ps2xgs_game_wide"));
         s_option = reinterpret_cast<OptFn>(dlsym(h, "ps2xgs_option"));
+        ts2gs::repl::Manager::optFn() = s_option;
         s_onlineBrowser = reinterpret_cast<OnlineFn>(dlsym(h, "ps2xgs_online_browser"));
         s_onlineStatus = reinterpret_cast<StatusFn>(dlsym(h, "ps2xgs_online_status"));
         s_text = reinterpret_cast<TextFn>(dlsym(h, "ps2xgs_text"));
+        ts2gs::textFn() = s_text;   // 20 Dec 2026: renderer -> overlay (shader progress bar)
         s_textGet = reinterpret_cast<TextGetFn>(dlsym(h, "ps2xgs_text_get"));
         s_flush = reinterpret_cast<FlushFn>(dlsym(h, "ps2xgs_flush"));
         s_readFifo = reinterpret_cast<ReadFifoFn>(dlsym(h, "ps2xgs_read_fifo"));
@@ -285,7 +339,20 @@ namespace ps2xbridge
         s_readFifoWait = reinterpret_cast<ReadFifoWaitFn>(dlsym(h, "ps2xgs_read_fifo_wait"));
         if (!s_start || !s_transfer || !s_vsync) { std::fprintf(stderr, "[ps2xgs] symbols missing\n"); return false; }
         const char *e;
-        const int renderer = (e = std::getenv("PS2X_PCSX2_RENDERER")) ? std::atoi(e) : 14;   // 14 = Vulkan
+        int renderer = (e = std::getenv("PS2X_PCSX2_RENDERER")) ? std::atoi(e) : 14;   // 14 = Vulkan
+#if !defined(_WIN32) && !defined(__ANDROID__) && !defined(__APPLE__)
+        // 19 Dec 2026 (player report, Ubuntu 26.04 + RX 580: black screen, "Failed to load shaderc: libshaderc_shared.so.1 ...
+        // Failed to create GS device"): the bridge's Vulkan window needs libshaderc at run time, and not every distribution
+        // has it. Without it the window goes through OpenGL (12) instead, which needs nothing extra. TS2_TEST_NO_SHADERC=1
+        // pretends it is missing (tests).
+        if (renderer == 14)
+        {
+            const char *t = std::getenv("TS2_TEST_NO_SHADERC");
+            void *sc = (t && *t == '1') ? nullptr : dlopen("libshaderc_shared.so.1", RTLD_NOW | RTLD_LOCAL);
+            if (!sc) { std::fprintf(stderr, "[ps2xgs] libshaderc_shared.so.1 not on this system: window through OpenGL instead of Vulkan\n"); renderer = 12; }
+            else dlclose(sc);
+        }
+#endif
         const float upscale = (e = std::getenv("PS2X_PCSX2_UPSCALE")) ? static_cast<float>(std::atof(e)) : 3.0f;
         const int wide = (e = std::getenv("PS2X_PCSX2_WIDESCREEN")) ? std::atoi(e) : 0;
         const char *live = std::getenv("PS2X_PCSX2_LIVEFILE");
@@ -326,6 +393,10 @@ namespace ps2xbridge
             return false;
         }
         s_active = true;
+#ifdef PS2X_HAVE_GPU_GS
+        if (GSGpuBackend::failed().load() && s_text)
+            s_text(11, "The graphics renderer could not start on this graphics card or driver (OpenGL 4.5 needed). A slow fallback draws instead. See play.log.");
+#endif
         // Sound: attach the real SPU2 chip (PCSX2) to the IOP; PS2X_SPU2=0 switches back
         if (const char *sp = std::getenv("PS2X_SPU2"); !(sp && *sp == '0'))
         {
@@ -340,7 +411,7 @@ namespace ps2xbridge
             else
                 std::fprintf(stderr, "[ps2xgs] SPU2 (sound) active\n");
         }
-        if (!std::getenv("PS2X_PCSX2_ALSO_SW"))
+        if (!std::getenv("PS2X_PCSX2_ALSO_SW") && !(std::getenv("PS2X_GS_GPU") && *std::getenv("PS2X_GS_GPU") == '1'))
             g_ps2xOwnRasterOff.store(true, std::memory_order_relaxed);
         std::fprintf(stderr, "[ps2xgs] PCSX2 GS active (renderer %d, scale %.1fx)\n", renderer, upscale);
         return true;
@@ -348,6 +419,30 @@ namespace ps2xbridge
 }
 
 bool ps2xGsBridgeActive() { return ps2xbridge::init(); }
+// 22 Dec 2026: TS2_GS_PREPARE=1: prepare the specialised draw shaders instead of running the game (main.cpp)
+int ps2xGsPrepareShaders()
+{
+#if defined(PS2X_HAVE_GPU_GS) && !defined(__ANDROID__)
+    return GSGpuBackend::prepareShaders();
+#else
+    std::printf("PREP off\n"); return 0;
+#endif
+}
+// 17 Dec 2026: the own renderer chooses its "Auto" resolution at its start, before the bridge (and its window) starts.
+// Loading the library (as init() does a moment later, same handle) and asking it for the monitor height starts nothing.
+int ps2xGsBridgeMonitorHeight()
+{
+#if defined(_WIN32) || defined(__ANDROID__)
+    return 0;
+#else
+    const char *lib = std::getenv("PS2X_PCSX2_GS");
+    if (!lib || !*lib) return 0;
+    void *h = dlopen(lib, RTLD_NOW | RTLD_LOCAL);
+    if (!h) return 0;
+    auto fn = reinterpret_cast<int (*)()>(dlsym(h, "ps2xgs_monitor_height"));
+    return fn ? fn() : 0;   // older bridges: 0 (then 3x)
+#endif
+}
 
 // X11 must be made thread-safe before the first Xlib call (raylib/GLFW window) because PCSX2's window
 // runs in its own thread. So as a constructor at program start, only if the bridge is wanted.
@@ -559,8 +654,27 @@ void *ps2xGsBridgeReadFifoAsync(uint8_t *dst, uint32_t qwc)
     if (ps2xbridge::s_flush) ps2xbridge::s_flush();
     return ps2xbridge::s_readFifoAsync(dst, qwc);
 }
+// 10 Dec (native lamp test, renderer step 1): read only rows y0..y0+rows-1 of the pending local->host transfer.
+// The game set BITBLTBUF/TRXPOS(0,0)/TRXREG/TRXDIR=1 for the whole picture; TRXPOS.SSAY and TRXREG.RRH are set to the
+// row band and the transfer is started again (TRXDIR=1 initialises the transfer with the current TRXPOS, as in PCSX2),
+// then exactly the band is read. Same bytes as the full read for those rows. nullptr = not available.
+void *ps2xGsBridgeReadRowsAsync(uint8_t *dst, uint32_t y0, uint32_t rows, uint32_t width, uint32_t bytesPerPixel)
+{
+    if (!ps2xbridge::s_active || !ps2xbridge::s_transfer || !ps2xbridge::s_readFifoAsync || !ps2xbridge::s_readFifoWait) return nullptr;
+    alignas(16) uint64_t pkt[8] = {
+        3ull | (1ull << 15) | (1ull << 60), 0xEull,                           // GIFtag: NLOOP 3, EOP, PACKED, NREG 1 = A+D
+        static_cast<uint64_t>(y0) << 16, 0x51ull,                             // TRXPOS: SSAX 0, SSAY y0
+        static_cast<uint64_t>(width) | (static_cast<uint64_t>(rows) << 32), 0x52ull,   // TRXREG: RRW width, RRH rows
+        1ull, 0x53ull};                                                        // TRXDIR: local -> host
+    if (ps2xbridge::s_flush) ps2xbridge::s_flush();
+    ps2xbridge::s_transfer(2, reinterpret_cast<const uint8_t *>(pkt), sizeof(pkt));
+    if (ps2xbridge::s_flush) ps2xbridge::s_flush();
+    return ps2xbridge::s_readFifoAsync(dst, (rows * width * bytesPerPixel) / 16u);
+}
+static bool ps2xOwnDlWait(void *ticket);
 void ps2xGsBridgeReadFifoWait(void *ticket)
 {
+    if (ticket && ps2xOwnDlWait(ticket)) return;
     if (ticket && ps2xbridge::s_readFifoWait) ps2xbridge::s_readFifoWait(ticket);
 }
 // Game options from the menu (e.g. 0 = camera blur); fallback without the bridge
@@ -588,17 +702,40 @@ void ps2xGsBridgeMenuMode(bool on)
 }
 int ps2xGsBridgeOption(int id, int fallback)
 {
+    // Test runs (8 Dec, settings changed in the middle of an online match): TS2_OPT_TEST="<tick>:<id>=<value>,..." answers
+    // option <id> with <value> from that tick on, as if the player had changed it in the overlay menu (bridge ids: 3 mouse
+    // sensitivity, 4 mouse invert, 5 permanent aim mode, 32 modern pad, 33 pad speed, 34 auto aim, 38 field of view, 45 steady crosshair).
+    struct OptTest { uint64_t t; int id, v; };
+    static const std::vector<OptTest> s_optTest = [] {
+        std::vector<OptTest> r; const char *e = std::getenv("TS2_OPT_TEST");
+        for (const char *q = e; q && *q;) { unsigned long long t = 0; int i = 0, v = 0; if (std::sscanf(q, "%llu:%d=%d", &t, &i, &v) == 3) r.push_back({t, i, v}); q = std::strchr(q, ','); if (q) ++q; }
+        return r; }();
+    if (!s_optTest.empty())
+    {
+        const uint64_t jetzt = g_ps2xInputTick.load(std::memory_order_relaxed); const OptTest *treffer = nullptr;
+        for (const auto &o : s_optTest) if (o.id == id && jetzt >= o.t && (!treffer || o.t >= treffer->t)) treffer = &o;
+        if (treffer)
+        {
+            static uint64_t s_gemeldet[128] = {};
+            if (id >= 0 && id < 128 && s_gemeldet[id] != treffer->t + 1u) { s_gemeldet[id] = treffer->t + 1u; std::fprintf(stderr, "[opttest] tick %llu: option %d = %d\n", (unsigned long long)jetzt, id, treffer->v); }
+            return treffer->v;
+        }
+    }
     return (ps2xbridge::s_active && ps2xbridge::s_option) ? ps2xbridge::s_option(id, fallback) : fallback;
 }
 // The game itself can switch the frame limiter off for a while (TS2 Online+: the lobby walks the game's menus to set a
 // network match up; behind the loading screen that runs at full speed instead of taking a minute).
 std::atomic<bool> g_ps2xAutoTurbo{false};
+std::atomic<bool> g_ps2xKeinTurbo{false};   // online match or online co-op: the F10 key has no effect
 // F10 in the game window: turbo (frame limiter off)
 bool ps2xGsBridgeTurbo()
 {
     if (g_ps2xAutoTurbo.load(std::memory_order_relaxed)) return true;
     static const bool jumpTurbo = !std::getenv("TS2_JUMP_NOTURBO");
     if (jumpTurbo && ps2xrec::replaying.load(std::memory_order_relaxed)) return true;
+    if (g_ps2xKeinTurbo.load(std::memory_order_relaxed)) return false;
+    static const uint64_t testF10 = [] { const char *e = std::getenv("TS2_TEST_F10"); return e ? std::strtoull(e, nullptr, 10) : 0ull; }();   // tests: as if F10 were pressed at that tick
+    if (testF10 && g_ps2xInputTick.load(std::memory_order_relaxed) >= testF10) return true;
     return ps2xbridge::s_active && ps2xbridge::s_turbo && ps2xbridge::s_turbo() != 0;
 }
 // Spielmenue offen -> EE pausiert am VBlank
@@ -698,8 +835,196 @@ GS::GS()
     reset();
 }
 
+// Own GPU renderer (PS2X_GS_GPU=1): GS downloads (VIF1 FIFO reads, TS2 lamp test) come from our own GS instead of PCSX2
+static GS *g_ps2xOwnGs = nullptr;
+bool ps2xOwnGsDownloads()
+{
+    static const bool on = [] { const char *g = std::getenv("PS2X_GS_GPU"); return g && *g == '1'; }();
+    return on && g_ps2xOwnGs;
+}
+uint32_t ps2xOwnGsReadDownload(uint8_t *dst, uint32_t bytes)
+{
+    return g_ps2xOwnGs ? g_ps2xOwnGs->consumeLocalToHostBytes(dst, bytes) : 0u;
+}
+// Own GPU renderer, GS thread (like PCSX2's MTGS): with the bridge the game thread only forwards each GIF packet to
+// PCSX2 and scans it for SIGNAL/FINISH/LABEL; the full parse into our renderer (vertices, registers, transfers) runs
+// here on a thread of its own, in submission order. PS2X_GS_FULLPARSE=1 keeps the old synchronous full parse.
+static thread_local bool t_ps2xAsyncParse = false;
+// 22 Dec 2026 (player logs showed fps but not WHY a machine was slow): always-on health counters, one line every 10 s in the
+// log ("[health] ..."): how busy the packet parser is, how long the game stood still for read-backs, pictures held back.
+// A few atomics per packet batch / read-back, no cost worth measuring. TS2_HEALTH=0 = no lines.
+namespace ps2xhealth
+{
+    std::atomic<uint64_t> parseUs{0}, packets{0}, dlUs{0}, dlWorstUs{0}, dlN{0}, held{0}, shown{0};
+}
+namespace ps2xparse
+{
+    // Packets are collected in one buffer and handed over in batches: TS2 sends ~57,000 small GIF packets a second,
+    // and a wake-up per packet cost more than parsing them (10 Dec: 0.031 cores, half of it queue overhead).
+    std::mutex mx; std::condition_variable cv, idleCv;
+    std::vector<uint8_t> buf; std::vector<uint32_t> sizes;
+    bool busy = false, started = false, waiting = false, urgent = false;
+    uint64_t enqSeq = 0, doneSeq = 0;   // 21 Dec 2026: packets handed in / parsed (the present thread waits for a whole frame)
+    void worker()
+    {
+#ifndef _WIN32
+        pthread_setname_np(pthread_self(), "ts2gs-parse"); ts2ProfThread("ts2gs-parse");
+#endif
+        t_ps2xAsyncParse = true;
+#ifdef PS2X_HAVE_GPU_GS
+        GSGpuBackend::markStageThread();   // primitives are collected without a lock per primitive (gs_gpu_backend.h Submit)
+#endif
+        std::vector<uint8_t> data; std::vector<uint32_t> lens; uint64_t batchSeq = 0;
+        for (;;)
+        {
+            {
+                std::unique_lock<std::mutex> l(mx);
+                if (sizes.empty() || (!urgent && sizes.size() < 64u && buf.size() < 32768u))
+                {   // a batch, or what is there after 2 ms (or at once when a read-back waits for it)
+                    waiting = true;
+                    cv.wait_for(l, std::chrono::milliseconds(2), [] { return urgent || sizes.size() >= 64u || buf.size() >= 32768u; });
+                    waiting = false;
+                }
+                if (sizes.empty()) { urgent = false; continue; }
+                data.swap(buf); lens.swap(sizes); busy = true; urgent = false; batchSeq = enqSeq;
+            }
+            static const bool stats = std::getenv("TS2_GS_STATS") != nullptr;
+            const auto p0 = std::chrono::steady_clock::now();
+            size_t off = 0;
+            for (uint32_t n : lens) { if (g_ps2xOwnGs) g_ps2xOwnGs->processGIFPacket(data.data() + off, n); off += n; }
+            {   // TEST ONLY (21 Dec 2026): TS2_GS_PARSE_SLOW_US=<us per 100 packets> makes the parser as slow as on a weak laptop CPU
+                static const long slow = [] { const char *e = std::getenv("TS2_GS_PARSE_SLOW_US"); return e ? std::atol(e) : 0L; }();
+                if (slow > 0) std::this_thread::sleep_for(std::chrono::microseconds(slow * long(lens.size()) / 100));
+            }
+#ifdef PS2X_HAVE_GPU_GS
+            GSGpuBackend::flushStageThread();   // before this batch counts as done (drain, read-backs, present)
+#endif
+            {
+                const uint64_t us = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - p0).count());
+                ps2xhealth::parseUs.fetch_add(us, std::memory_order_relaxed); ps2xhealth::packets.fetch_add(lens.size(), std::memory_order_relaxed);
+            }
+            if (stats)
+            {   // parse cost per second: packets, bytes, time inside processGIFPacket
+                static double ms = 0; static uint64_t np = 0, bytes = 0, batches = 0; static auto since = std::chrono::steady_clock::now();
+                const auto p1 = std::chrono::steady_clock::now();
+                ms += std::chrono::duration<double, std::milli>(p1 - p0).count(); np += lens.size(); bytes += off; ++batches;
+                if (p1 - since > std::chrono::seconds(5))
+                {
+                    const double sec = std::chrono::duration<double>(p1 - since).count();
+                    std::fprintf(stderr, "[ts2gs] parse: %.0f packets/s in %.0f batches/s, %.2f MB/s, %.1f ms/s inside the parser\n", np / sec, batches / sec, bytes / sec / 1048576.0, ms / sec);
+                    ms = 0; np = 0; bytes = 0; batches = 0; since = p1;
+                }
+            }
+            data.clear(); lens.clear();
+            {
+                std::lock_guard<std::mutex> l(mx);
+                busy = false; doneSeq = batchSeq;
+                idleCv.notify_all();   // (also wakes the present thread waiting for its frame, see ps2xOwnParseWaitUpTo)
+            }
+        }
+    }
+}
+// 22 Dec 2026: the game side tells the own renderer whether a frontend screen (menu) is up (ts2gs_core.h dtcAn)
+void ps2xOwnMenuHint(bool on)
+{
+#ifdef PS2X_HAVE_GPU_GS
+    ts2gs::GpuGs::menuHint().store(on, std::memory_order_relaxed);
+#else
+    (void)on;
+#endif
+}
+bool ps2xOwnAsyncParse()
+{
+    static const bool on = [] { const char *g = std::getenv("PS2X_GS_GPU"); const char *f = std::getenv("PS2X_GS_FULLPARSE");
+                                return g && *g == '1' && !(f && *f == '1'); }();
+    return on;
+}
+void ps2xOwnParseEnqueue(const uint8_t *data, uint32_t size)
+{
+    std::lock_guard<std::mutex> l(ps2xparse::mx);
+    ++ps2xparse::enqSeq;
+    if (!ps2xparse::started) { ps2xparse::started = true; std::thread(ps2xparse::worker).detach(); }
+    ps2xparse::buf.insert(ps2xparse::buf.end(), data, data + size);
+    ps2xparse::sizes.push_back(size);
+    if (ps2xparse::waiting && (ps2xparse::sizes.size() >= 64u || ps2xparse::buf.size() >= 32768u)) ps2xparse::cv.notify_one();
+}
+// 21 Dec 2026 (GTX 1050 laptop, menu: half-drawn pictures flickering, only the hexagon background in most frames, w018 screen
+// shots): the present thread showed whatever the target held every 16.7 ms, also while the parser was still behind with
+// the frame's packets (menu: 27 MB/s of GIF packets, the parser 80 % busy on a laptop CPU). Now it waits up to <ms> for the
+// parser to reach everything handed in so far; if it does not get there, that tick shows nothing new (the last complete
+// picture stays). Fast machines are unchanged (the parser is already there). TS2_GS_PRESENT_WAIT=0 = old behaviour.
+bool ps2xOwnParseWaitUpTo(int ms)
+{
+    std::unique_lock<std::mutex> l(ps2xparse::mx);
+    const uint64_t target = ps2xparse::enqSeq;
+    if (ps2xparse::doneSeq >= target) return true;
+    ps2xparse::urgent = true; ps2xparse::cv.notify_one();
+    return ps2xparse::idleCv.wait_for(l, std::chrono::milliseconds(ms), [target] { return ps2xparse::doneSeq >= target; });
+}
+void ps2xOwnParseDrain()
+{
+    std::unique_lock<std::mutex> l(ps2xparse::mx);
+    if (!ps2xparse::sizes.empty()) { ps2xparse::urgent = true; ps2xparse::cv.notify_one(); }
+    ps2xparse::idleCv.wait(l, [] { return ps2xparse::sizes.empty() && !ps2xparse::busy; });
+}
+// asynchronous download tickets of the own renderer (waited for in ps2xGsBridgeReadFifoWait like the bridge's)
+struct Ps2xOwnDlTicket { uint8_t *dst; uint32_t bytes; };
+static std::mutex g_ps2xOwnDlMx;
+static std::vector<Ps2xOwnDlTicket *> g_ps2xOwnDlTickets;
+void *ps2xOwnGsDownloadTicket(uint8_t *dst, uint32_t bytes)
+{
+    auto *t = new Ps2xOwnDlTicket{dst, bytes};
+    std::lock_guard<std::mutex> l(g_ps2xOwnDlMx);
+    g_ps2xOwnDlTickets.push_back(t);
+    return t;
+}
+static bool ps2xOwnDlWait(void *ticket)
+{
+    Ps2xOwnDlTicket *t = nullptr;
+    {
+        std::lock_guard<std::mutex> l(g_ps2xOwnDlMx);
+        auto it = std::find(g_ps2xOwnDlTickets.begin(), g_ps2xOwnDlTickets.end(), static_cast<Ps2xOwnDlTicket *>(ticket));
+        if (it == g_ps2xOwnDlTickets.end()) return false;
+        t = *it; g_ps2xOwnDlTickets.erase(it);
+    }
+    static const bool stats = std::getenv("TS2_GS_STATS") != nullptr;
+    const auto w0 = std::chrono::steady_clock::now();
+#ifdef PS2X_HAVE_GPU_GS
+    static const bool noWait = GSGpuBackend::dlNoWait();
+#else
+    static const bool noWait = false;
+#endif
+    // the transfer start (TRXDIR) must be parsed before its bytes are read (TS2_GS_DL_NOWAIT: the newest finished one is taken)
+    if (ps2xOwnAsyncParse() && !noWait) ps2xOwnParseDrain();
+    const auto w1 = std::chrono::steady_clock::now();
+    const uint32_t got = ps2xOwnGsReadDownload(t->dst, t->bytes);
+    {
+        const uint64_t us = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - w0).count());
+        ps2xhealth::dlUs.fetch_add(us, std::memory_order_relaxed); ps2xhealth::dlN.fetch_add(1, std::memory_order_relaxed);
+        uint64_t w = ps2xhealth::dlWorstUs.load(std::memory_order_relaxed); while (us > w && !ps2xhealth::dlWorstUs.compare_exchange_weak(w, us, std::memory_order_relaxed)) {}
+    }
+    if (stats)
+    {   // how long the game thread stands still per second for GS downloads (parser catching up, GPU finishing)
+        static double drainMs = 0, readMs = 0, worst = 0; static uint32_t n = 0; static auto since = w0;
+        const auto w2 = std::chrono::steady_clock::now();
+        const double d = std::chrono::duration<double, std::milli>(w1 - w0).count(), r = std::chrono::duration<double, std::milli>(w2 - w1).count();
+        drainMs += d; readMs += r; worst = std::max(worst, d + r); ++n;
+        if (w2 - since > std::chrono::seconds(1))
+        {
+            std::fprintf(stderr, "[ts2gs] download wait: %u/s, parser %.1f ms/s, gpu+read %.1f ms/s, worst %.2f ms\n", n, drainMs, readMs, worst);
+            drainMs = readMs = worst = 0; n = 0; since = w2;
+        }
+    }
+    if (got < t->bytes) std::memset(t->dst + got, 0, t->bytes - got);
+    static int n = 0;
+    if (n++ < 3) std::fprintf(stderr, "[ts2gs] GS download from own renderer (async): %u of %u bytes\n", got, t->bytes);
+    delete t;
+    return true;
+}
+
 void GS::init(uint8_t *vram, uint32_t vramSize, GSRegisters *privRegs)
 {
+    if (!g_ps2xOwnGs) g_ps2xOwnGs = this;
     m_localMemoryStorage = vram;
     m_localMemorySize = vramSize;
     m_privRegs = privRegs;
@@ -707,11 +1032,144 @@ void GS::init(uint8_t *vram, uint32_t vramSize, GSRegisters *privRegs)
         m_backend = makeGsBackend();
     m_backend->Initialize(vram, vramSize);
     reset();
+    // PS2X_GS_GPU=1 with the PCSX2 bridge window: present our own picture at 60 Hz and hand it to the bridge, which
+    // shows it instead of PCSX2's (ps2xgs_external_frame)
+    if (const char *g = std::getenv("PS2X_GS_GPU"); g && *g == '1' && m_privRegs)
+    {
+        static bool s_shown = false;
+        if (!s_shown)
+        {
+            s_shown = true;
+            std::fprintf(stderr, "[ts2gs] own picture thread started (shown once the bridge runs)\n");
+            // in-between frames (TS2_GS_HZ): the GPU backend paces its own pictures into the bridge
+#ifdef PS2X_HAVE_GPU_GS
+            GSGpuBackend::sink().store([](const uint8_t *px, int w, int h, int stride) {
+                if (ps2xbridge::s_active && ps2xbridge::s_extFrame)
+                {
+                    ps2xbridge::s_extFrame(px, w, h, stride); GSGpuBackend::healthShown().fetch_add(1, std::memory_order_relaxed);
+                    // 19 Dec 2026 (user: flicker, stuttering mouse): TS2_GS_STATS counts what goes to the window here too: pictures
+                    // identical to the previous one (a frame shown twice = judder) and gaps between hand-overs over 20 / 34 ms
+                    static const bool pst = std::getenv("TS2_GS_STATS") != nullptr;
+                    if (pst && px && w > 0 && h > 0)
+                    {
+                        using clk = std::chrono::steady_clock;
+                        static uint64_t lastH = 0, shown = 0, same = 0, g20 = 0, g34 = 0; static clk::time_point since = clk::now(), prev = clk::now();
+                        uint64_t hsh = 1469598103934665603ull;
+                        for (int yy = 0; yy < h; yy += std::max(1, h / 48))
+                        { const uint32_t *row = reinterpret_cast<const uint32_t *>(px + size_t(yy) * size_t(stride)); for (int xx = 0; xx < w; xx += std::max(1, w / 64)) hsh = (hsh ^ row[xx]) * 1099511628211ull; }
+                        const clk::time_point t = clk::now(); const double g = std::chrono::duration<double, std::milli>(t - prev).count(); prev = t;
+                        ++shown; if (hsh == lastH) ++same; lastH = hsh; if (g > 20.0) ++g20; if (g > 34.0) ++g34;
+                        if (t - since >= std::chrono::seconds(1))
+                        { std::fprintf(stderr, "[present] shown %llu, identical to the previous %llu, late wake-ups %llu (gaps >34 ms %llu)\n", (unsigned long long)shown, (unsigned long long)same, (unsigned long long)g20, (unsigned long long)g34); shown = same = g20 = g34 = 0; since = t; }
+                    }
+                }
+            });
+#endif
+            std::thread([this] {
+                
+#ifndef _WIN32
+        pthread_setname_np(pthread_self(), "ts2gs-present");
+#endif
+
+                std::vector<uint8_t> px;
+                auto next = std::chrono::steady_clock::now();
+                for (;;)
+                {
+                    next += std::chrono::microseconds(16667);
+                    // 23 Dec 2026 (code check): after a long stop (Windows: the clock goes on while the PC sleeps; a stalled driver) this
+                    // thread worked off every missed 1/60 s without a pause, an hour of standby = 216,000 pictures at full load
+                    if (const auto jetzt = std::chrono::steady_clock::now(); jetzt - next > std::chrono::milliseconds(250)) next = jetzt;
+                    std::this_thread::sleep_until(next);
+                    if (!ps2xbridge::s_active || !ps2xbridge::s_extFrame) continue;   // bridge not started (yet) or too old
+                    {   // [health] line every 10 s (see ps2xhealth)
+                        static const bool an = [] { const char *e = std::getenv("TS2_HEALTH"); return !(e && *e == '0'); }();
+                        static auto hSince = std::chrono::steady_clock::now(); const auto hNow = std::chrono::steady_clock::now();
+                        if (an && hNow - hSince >= std::chrono::seconds(10))
+                        {
+                            const double sec = std::chrono::duration<double>(hNow - hSince).count(); hSince = hNow;
+                            const uint64_t pu = ps2xhealth::parseUs.exchange(0), pk = ps2xhealth::packets.exchange(0), du = ps2xhealth::dlUs.exchange(0),
+                                           dw = ps2xhealth::dlWorstUs.exchange(0), dn = ps2xhealth::dlN.exchange(0), hd = ps2xhealth::held.exchange(0), sh = ps2xhealth::shown.exchange(0);
+                            bool menu = false;
+#ifdef PS2X_HAVE_GPU_GS
+                            menu = ts2gs::GpuGs::menuHint().load(std::memory_order_relaxed);
+                            const uint64_t sh2 = GSGpuBackend::healthShown().exchange(0);
+                            const int hzSt = GSGpuBackend::hzState().load();
+                            ts2gs::GpuGs::scaleGuard(double(sh + sh2) / sec, double(du) / 1e3 / sec);   // 22 Dec 2026: resolution guard (ts2gs_core.h)
+#else
+                            const uint64_t sh2 = 0; const int hzSt = 0;
+#endif
+                            std::fprintf(stderr, "[health] %.0f s: %.1f pictures/s to the window | parser %.0f %% busy, %.0fk packets/s | read-backs %.0f/s, game waited %.0f ms/s for them (worst %.0f ms) | pictures held back %.1f/s | %s%s\n",
+                                         sec, double(sh + sh2) / sec, double(pu) / 1e4 / sec, double(pk) / 1e3 / sec, double(dn) / sec, double(du) / 1e3 / sec, double(dw) / 1e3, double(hd) / sec, menu ? "menu" : "level", hzSt == 2 ? " | in-between frames PAUSED (card too slow for them here)" : hzSt == 1 ? " | in-between frames on" : "");
+                        }
+                    }
+                    {   // only whole frames (see ps2xOwnParseWaitUpTo)
+                        static const bool warten = [] { const char *e = std::getenv("TS2_GS_PRESENT_WAIT"); return !(e && *e == '0') && ps2xOwnAsyncParse(); }();
+                        if (warten && !ps2xOwnParseWaitUpTo(12))
+                        {
+                            static const bool pst = std::getenv("TS2_GS_STATS") != nullptr;
+                            static uint64_t held = 0; static auto since = std::chrono::steady_clock::now();
+                            ++held; ps2xhealth::held.fetch_add(1, std::memory_order_relaxed); const auto t = std::chrono::steady_clock::now();
+                            if (pst && t - since >= std::chrono::seconds(1)) { std::fprintf(stderr, "[present] held back (parser behind) %llu\n", (unsigned long long)held); held = 0; since = t; }
+                            continue;
+                        }
+                    }
+                    latchHostPresentationFrame();   // (also tells the in-between frames which buffers are shown)
+#ifdef PS2X_HAVE_GPU_GS
+                    if (GSGpuBackend::interpShowing()) continue;
+#endif
+                    uint32_t w = 0, h = 0;
+                    if (copyLatchedHostPresentationFrame(px, w, h, nullptr, nullptr, nullptr) && w && h)
+                    {
+                        ps2xbridge::s_extFrame(px.data(), static_cast<int>(w), static_cast<int>(h), static_cast<int>(w * 4u));
+                        ps2xhealth::shown.fetch_add(1, std::memory_order_relaxed);
+                        // 19 Dec 2026 (user: micro hitches, stuttering mouse): TS2_GS_STATS also counts what reaches the window: pictures
+                        // identical to the one before (a game frame shown twice = judder) and late wake-ups of this 60 Hz thread
+                        static const bool pst = std::getenv("TS2_GS_STATS") != nullptr;
+                        if (pst)
+                        {
+                            static uint64_t lastH = 0, shown = 0, same = 0, late = 0; static auto since = std::chrono::steady_clock::now();
+                            uint64_t hsh = 1469598103934665603ull; const size_t step = std::max<size_t>(px.size() / 4096u, 4u) & ~size_t(3);
+                            for (size_t k = 0; k + 4u <= px.size(); k += step) { uint32_t v; std::memcpy(&v, px.data() + k, 4); hsh = (hsh ^ v) * 1099511628211ull; }
+                            ++shown; if (hsh == lastH) ++same; lastH = hsh;
+                            const auto t = std::chrono::steady_clock::now();
+                            if (t - next > std::chrono::milliseconds(2)) ++late;
+                            if (t - since >= std::chrono::seconds(1))
+                            { std::fprintf(stderr, "[present] shown %llu, identical to the previous %llu, late wake-ups %llu\n", (unsigned long long)shown, (unsigned long long)same, (unsigned long long)late); shown = same = late = 0; since = t; }
+                        }
+                    }
+                }
+            }).detach();
+        }
+    }
+    // TS2_GSREC (own renderer recording): headless test runs have no window loop that presents, so present once per
+    // vsync from a thread of its own while recording
+    if (const char *r = std::getenv("TS2_GSREC"); r && *r)
+    {
+        static bool s_started = false;
+        if (!s_started && m_privRegs)
+        {
+            s_started = true;
+            std::fprintf(stderr, "[gsrec] present thread started\n");
+            std::thread([this] {
+                // privRegs->vsyncTick does not move in headless runs (j3876), so present at 60 Hz wall clock
+                uint64_t n = 0;
+                auto next = std::chrono::steady_clock::now();
+                for (;;)
+                {
+                    next += std::chrono::microseconds(16667);
+                    std::this_thread::sleep_until(next);
+                    GSRecordingBackend::requestMarker(buildPresentationRequestUnlocked());   // no GS locks (racy read of display registers is fine for this)
+                    if ((++n % 600u) == 0u) std::fprintf(stderr, "[gsrec] thread markers %llu\n", (unsigned long long)n);
+                }
+            }).detach();
+        }
+    }
 }
 
 void GS::reset()
 {
     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+    ps2xrun::dirty = true;   // (draw-state runs: every register changes here)
     std::memset(m_ctx, 0, sizeof(m_ctx));
     m_prim = {};
     m_primRegister = {};
@@ -1304,12 +1762,71 @@ bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
 
 void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
 {
-    std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+    ps2xrun::dirty = true;   // draw-state runs: the first primitive of every packet checks the state itself (a net under the register rule)
     if (!data || sizeBytes < 16 || !m_backend)
         return;
-    if (ps2xbridge::init())
+    // Own renderer alone (PS2X_GS_GPU=1 + PS2X_GS_OWN_ONLY=1): the calling thread (game / VU1) only queues the packet
+    // for the parse thread and looks for SIGNAL/FINISH/LABEL. Without taking the GS state lock: the parse thread holds
+    // it for whole packets, and the game and VU1 threads waited for it (10 Dec: +0.03 cores on the VU1 thread).
+    static const bool s_ownOnlyFast = [] { const char *e = std::getenv("PS2X_GS_OWN_ONLY"); return e && *e == '1' && ps2xOwnAsyncParse(); }();
+    if (s_ownOnlyFast && !t_ps2xAsyncParse && ps2xbridge::init())
     {
+        ps2xOwnParseEnqueue(data, sizeBytes);
         if (g_ps2xBridgeStripTag)
+            return; // pure image data (VIF1 DIRECT-IMAGE), no registers
+        uint32_t off = 0u;
+        while (off + 16u <= sizeBytes)
+        {
+            const uint64_t tagLo = loadLE64(data + off);
+            const uint64_t tagHi = loadLE64(data + off + 8);
+            off += 16u;
+            const uint32_t nloop = static_cast<uint32_t>(tagLo & 0x7FFFu);
+            const uint32_t flg = static_cast<uint32_t>((tagLo >> 58) & 0x3u);
+            uint32_t nreg = static_cast<uint32_t>((tagLo >> 60) & 0xFu);
+            if (nreg == 0u)
+                nreg = 16u;
+            if (flg == GIF_FMT_PACKED)
+            {
+                bool hasAd = false;
+                for (uint32_t r = 0; r < nreg; ++r)
+                    if (((tagHi >> (r * 4u)) & 0xFu) == 0xEu)
+                        hasAd = true;
+                if (hasAd)
+                {
+                    uint32_t o = off;
+                    for (uint32_t loop = 0; loop < nloop; ++loop)
+                        for (uint32_t r = 0; r < nreg; ++r, o += 16u)
+                        {
+                            if (o + 16u > sizeBytes)
+                                return;
+                            if (((tagHi >> (r * 4u)) & 0xFu) != 0xEu)
+                                continue;
+                            const uint8_t addr = static_cast<uint8_t>(loadLE64(data + o + 8) & 0xFFu);
+                            if (addr == GS_REG_SIGNAL || addr == GS_REG_FINISH || addr == GS_REG_LABEL)
+                            {
+                                std::lock_guard<std::recursive_mutex> lock(m_stateMutex);   // (rare: event registers only)
+                                writeRegisterUnlocked(addr, loadLE64(data + o));
+                            }
+                        }
+                }
+                off += nloop * nreg * 16u;
+            }
+            else if (flg == GIF_FMT_REGLIST)
+                off += ((nloop * nreg + 1u) & ~1u) * 8u;
+            else
+                off += nloop * 16u;
+        }
+        return;
+    }
+    std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+    if (!t_ps2xAsyncParse && ps2xbridge::init())
+    {
+        if (ps2xOwnAsyncParse()) ps2xOwnParseEnqueue(data, sizeBytes);
+        // PS2X_GS_OWN_ONLY=1 (with PS2X_GS_GPU=1): PCSX2's GS gets no drawing at all, our renderer is the only one;
+        // the bridge stays for the window, input, sound and menus
+        static const bool s_ownOnly = [] { const char *e = std::getenv("PS2X_GS_OWN_ONLY"); return e && *e == '1' && ps2xOwnAsyncParse(); }();
+        if (s_ownOnly) {}
+        else if (g_ps2xBridgeStripTag)
         {
             if (sizeBytes > 16u)
                 ps2xbridge::s_transfer(g_ps2xCurrentGifPath, data + 16, (sizeBytes - 16u) & ~15u);
@@ -1653,7 +2170,7 @@ void GS::writeRegisterPacked(uint8_t regDesc, uint64_t lo, uint64_t hi)
         GSVertex &vtx = m_vtxQueue[m_vtxCount % kMaxVerts];
         vtx.x = static_cast<float>(x) / 16.0f;
         vtx.y = static_cast<float>(y) / 16.0f;
-        vtx.z = static_cast<float>(z);
+        vtx.z = static_cast<double>(z);   // 16 Dec: double (a float rounds 0xFFFFFFFF to 0xFFFFFF00 class values: uplink map lines failed ZTST GEQUAL)
         vtx.r = m_curR;
         vtx.g = m_curG;
         vtx.b = m_curB;
@@ -1690,7 +2207,7 @@ void GS::writeRegisterPacked(uint8_t regDesc, uint64_t lo, uint64_t hi)
         GSVertex &vtx = m_vtxQueue[m_vtxCount % kMaxVerts];
         vtx.x = static_cast<float>(x) / 16.0f;
         vtx.y = static_cast<float>(y) / 16.0f;
-        vtx.z = static_cast<float>(z);
+        vtx.z = static_cast<double>(z);   // 16 Dec: double (a float rounds 0xFFFFFFFF to 0xFFFFFF00 class values: uplink map lines failed ZTST GEQUAL)
         vtx.r = m_curR;
         vtx.g = m_curG;
         vtx.b = m_curB;
@@ -1724,7 +2241,7 @@ void GS::writeRegisterPacked(uint8_t regDesc, uint64_t lo, uint64_t hi)
         GSVertex &vtx = m_vtxQueue[m_vtxCount % kMaxVerts];
         vtx.x = static_cast<float>(lo & 0xFFFF) / 16.0f;
         vtx.y = static_cast<float>((lo >> 32) & 0xFFFF) / 16.0f;
-        vtx.z = static_cast<float>((hi >> 4) & 0xFFFFFF);
+        vtx.z = static_cast<double>((hi >> 4) & 0xFFFFFF);
         vtx.r = m_curR;
         vtx.g = m_curG;
         vtx.b = m_curB;
@@ -1755,7 +2272,7 @@ void GS::writeRegisterPacked(uint8_t regDesc, uint64_t lo, uint64_t hi)
         GSVertex &vtx = m_vtxQueue[m_vtxCount % kMaxVerts];
         vtx.x = static_cast<float>(lo & 0xFFFF) / 16.0f;
         vtx.y = static_cast<float>((lo >> 32) & 0xFFFF) / 16.0f;
-        vtx.z = static_cast<float>(hi & 0xFFFFFFFF);
+        vtx.z = static_cast<double>(hi & 0xFFFFFFFF);   // 16 Dec: double, see above
         vtx.r = m_curR;
         vtx.g = m_curG;
         vtx.b = m_curB;
@@ -1816,6 +2333,10 @@ void GS::writeRegister(uint8_t regAddr, uint64_t value)
 
 void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
 {
+    // draw-state runs (see ps2xrun above): only the vertex registers leave the draw state alone
+    if (!(regAddr == GS_REG_RGBAQ || regAddr == GS_REG_ST || regAddr == GS_REG_UV || regAddr == GS_REG_XYZF2 || regAddr == GS_REG_XYZ2 ||
+          regAddr == GS_REG_XYZF3 || regAddr == GS_REG_XYZ3 || regAddr == GS_REG_FOG))
+        ps2xrun::dirty = true;
     const bool interestingReg =
         regAddr == GS_REG_PRIM ||
         regAddr == GS_REG_RGBAQ ||
@@ -2026,6 +2547,11 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
     case GS_REG_XYOFFSET_2:
     {
         int ci = (regAddr == GS_REG_XYOFFSET_2) ? 1 : 0;
+        {   // 16 Dec (research, radar): TS2GS_XYOLOG=n logs XYOFFSET writes whose value differs from the last one of that context
+            static int left = [] { const char *e = std::getenv("TS2GS_XYOLOG"); return e ? std::atoi(e) : 0; }();
+            static uint64_t last[2] = {~0ull, ~0ull};
+            if (left > 0 && value != last[ci]) { --left; last[ci] = value; std::fprintf(stderr, "[xyo] ctx %d ofx %.2f ofy %.2f\n", ci, double(value & 0xFFFF) / 16.0, double((value >> 32) & 0xFFFF) / 16.0); }
+        }
         m_ctx[ci].xyoffset.ofx = static_cast<uint16_t>(value & 0xFFFF);
         m_ctx[ci].xyoffset.ofy = static_cast<uint16_t>((value >> 32) & 0xFFFF);
         break;
@@ -2082,6 +2608,14 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
     case GS_REG_FRAME_2:
     {
         int ci = (regAddr == GS_REG_FRAME_2) ? 1 : 0;
+        {   // 16 Dec (research, radar): TS2GS_FRAMELOG=n logs FRAME writes to the radar texture page (fbp 336 = 0x2A00) and the next ones
+            static int left = [] { const char *e = std::getenv("TS2GS_FRAMELOG"); return e ? std::atoi(e) : 0; }();
+            static int after = 0;
+            const uint32_t nf = uint32_t(value & 0x1FF);
+            if (left > 0 && (nf == 336u || after > 0)) { --left; after = nf == 336u ? 6 : after - 1;
+                std::fprintf(stderr, "[frame] ctx %d fbp %u fbw %u psm %u fbmsk %08x | prmodecont %d prim ctxt %u type %u\n", ci, nf, unsigned((value >> 16) & 0x3F), unsigned((value >> 24) & 0x3F),
+                             unsigned(value >> 32), int(m_prmodecont), unsigned(m_prim.ctxt), unsigned(m_prim.type)); }
+        }
         m_ctx[ci].frame.fbp = static_cast<uint32_t>(value & 0x1FF);
         m_ctx[ci].frame.fbw = static_cast<uint32_t>((value >> 16) & 0x3F);
         m_ctx[ci].frame.psm = static_cast<uint8_t>((value >> 24) & 0x3F);
@@ -2212,7 +2746,7 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
     }
     case GS_REG_SIGNAL:
     {
-        if (m_privRegs)
+        if (m_privRegs && !t_ps2xAsyncParse)   // own GS thread: the game thread's packet scan already applied it
         {
             uint32_t id = static_cast<uint32_t>(value & 0xFFFFFFFF);
             uint32_t mask = static_cast<uint32_t>(value >> 32);
@@ -2233,7 +2767,7 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
             m_backend->Flush();
             m_backend->Sync(GSSyncReason::Finish);
         }
-        if (m_privRegs)
+        if (m_privRegs && !t_ps2xAsyncParse)
         {
             ps2xCsrStage(m_privRegs->csr, 0x2);
             ps2xWakeForGsEvent();
@@ -2242,7 +2776,7 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
     }
     case GS_REG_LABEL:
     {
-        if (m_privRegs)
+        if (m_privRegs && !t_ps2xAsyncParse)   // own GS thread: the game thread's packet scan already applied it
         {
             uint32_t id = static_cast<uint32_t>(value & 0xFFFFFFFF);
             uint32_t mask = static_cast<uint32_t>(value >> 32);
@@ -2330,9 +2864,53 @@ void GS::vertexKick(bool drawing)
     // With the PCSX2 GS our rasterizer does not draw: do not even build and copy the draw job
     if (drawing && m_backend && !g_ps2xOwnRasterOff.load(std::memory_order_relaxed))
     {
-        GSPrimitiveBatch batch = buildDrawBatch(needed);
-        updatePreferredDisplaySourceForDraw(batch);
-        m_backend->Submit(batch);
+        // AA1 (GS antialiasing): the alpha used for blending and the alpha test is the pixel coverage, not the vertex
+        // alpha. Fully covered = 0x80 (what PCSX2 draws for the inside of lines and triangles); AA1 lines never write Z.
+        // TS2's Temporal Uplink map is drawn as AA1 lines with vertex alpha 0 and was invisible (10 Dec).
+        // TS2_GS_AA1=0 = old behaviour.
+        static const bool aa1 = [] { const char *e = std::getenv("TS2_GS_AA1"); return !(e && *e == '0'); }();
+        if (ps2xrun::on() && ps2xrun::backendOk)
+        {   // draw-state runs (see ps2xrun at makeGsBackend)
+            GSPrimitiveBatch &rb = ps2xrun::last;
+            bool same;
+            if (ps2xrun::dirty || ps2xrun::owner != this)
+            {   // a register write since the last batch: build the state as before, then see whether it really changed
+                // (games write the same values again and again)
+                GSPrimitiveBatch batch = buildDrawBatch(needed);
+                if (aa1 && batch.state.prim.aa1 && batch.state.prim.type != GS_PRIM_SPRITE && batch.state.prim.type != GS_PRIM_POINT)
+                {
+                    for (auto &v : batch.vertices) v.a = 0x80u;
+                    if (batch.state.prim.type == GS_PRIM_LINE || batch.state.prim.type == GS_PRIM_LINESTRIP) batch.state.context.zbuf.zmask = true;
+                }
+                same = ps2xrun::owner == this && std::memcmp(&batch.state, &rb.state, sizeof batch.state) == 0;
+                rb = batch; ps2xrun::owner = this; ps2xrun::dirty = false;
+            }
+            else
+            {   // no register write that touches the draw state: the state of `rb` stands, only the vertices are new
+                const int n = std::min(needed, 3);
+                for (int i = 0; i < n; ++i) rb.vertices[static_cast<size_t>(i)] = m_vtxQueue[i];
+                for (int i = n; i < 3; ++i) rb.vertices[static_cast<size_t>(i)] = GSVertex{};
+                rb.vertexCount = static_cast<uint8_t>(n);
+                if (aa1 && rb.state.prim.aa1 && rb.state.prim.type != GS_PRIM_SPRITE && rb.state.prim.type != GS_PRIM_POINT)
+                    for (auto &v : rb.vertices) v.a = 0x80u;
+                same = true;
+            }
+            updatePreferredDisplaySourceForDraw(rb);
+            if (same) rb.vertexCount |= 0x80u;
+            m_backend->Submit(rb);
+            rb.vertexCount &= 0x7Fu;
+        }
+        else
+        {
+            GSPrimitiveBatch batch = buildDrawBatch(needed);
+            if (aa1 && batch.state.prim.aa1 && batch.state.prim.type != GS_PRIM_SPRITE && batch.state.prim.type != GS_PRIM_POINT)
+            {
+                for (auto &v : batch.vertices) v.a = 0x80u;
+                if (batch.state.prim.type == GS_PRIM_LINE || batch.state.prim.type == GS_PRIM_LINESTRIP) batch.state.context.zbuf.zmask = true;
+            }
+            updatePreferredDisplaySourceForDraw(batch);
+            m_backend->Submit(batch);
+        }
         recordDrawDebugEventUnlocked(needed);
     }
 
@@ -2454,6 +3032,27 @@ GSPrimitiveBatch GS::buildDrawBatch(int vertexCount) const
     const uint8_t mmag = static_cast<uint8_t>((tex1 >> 5u) & 0x1u);
     const uint8_t mmin = static_cast<uint8_t>((tex1 >> 6u) & 0x7u);
     batch.state.linearFilter = mmag != 0u || mmin == 1u || (mmin & 0x4u) != 0u;
+    {   // TS2GS_TEX1LOG=1 (research, 13 Dec, texture detail at high resolution): what the game asks for in TEX1 (mipmap
+        // levels MXL, LOD mode LCM, K, L, MMIN) and how big TEX0 is, counted over textured draws, printed every 20000
+        static const bool t1log = [] { const char *e = std::getenv("TS2GS_TEX1LOG"); return e && *e == '1'; }();
+        if (t1log && batch.state.prim.tme)
+        {
+            static uint64_t n = 0, mxl[8] = {}, lcm1 = 0, mminCnt[8] = {}, sz[11] = {};
+            static int64_t kSum = 0; static uint64_t kN = 0; static uint32_t lMax = 0;
+            const uint32_t m = static_cast<uint32_t>((tex1 >> 2u) & 7u);
+            ++mxl[m]; if (tex1 & 1u) ++lcm1; ++mminCnt[mmin & 7u];
+            const int32_t k = static_cast<int32_t>(static_cast<uint32_t>((tex1 >> 32u) & 0xFFFu) << 20) >> 20;   // signed 12 bit (1:7:4)
+            if (m > 0u) { kSum += k; ++kN; lMax = std::max<uint32_t>(lMax, static_cast<uint32_t>((tex1 >> 19u) & 3u)); }
+            ++sz[std::min<uint32_t>(batch.state.context.tex0.tw, 10u)];
+            if ((++n % 20000u) == 0u)
+                std::fprintf(stderr, "[tex1] draws %llu | MXL 0:%llu 1:%llu 2:%llu 3:%llu 4+:%llu | LCM fixed %llu | MMIN 0:%llu 1:%llu 2:%llu 3:%llu 4:%llu 5:%llu | K avg %.2f L max %u | TW 2^5:%llu 2^6:%llu 2^7:%llu 2^8:%llu 2^9:%llu\n",
+                             (unsigned long long)n, (unsigned long long)mxl[0], (unsigned long long)mxl[1], (unsigned long long)mxl[2], (unsigned long long)mxl[3],
+                             (unsigned long long)(mxl[4] + mxl[5] + mxl[6] + mxl[7]), (unsigned long long)lcm1,
+                             (unsigned long long)mminCnt[0], (unsigned long long)mminCnt[1], (unsigned long long)mminCnt[2], (unsigned long long)mminCnt[3], (unsigned long long)mminCnt[4], (unsigned long long)mminCnt[5],
+                             kN ? double(kSum) / 16.0 / double(kN) : 0.0, lMax,
+                             (unsigned long long)sz[5], (unsigned long long)sz[6], (unsigned long long)sz[7], (unsigned long long)sz[8], (unsigned long long)sz[9]);
+        }
+    }
     return batch;
 }
 

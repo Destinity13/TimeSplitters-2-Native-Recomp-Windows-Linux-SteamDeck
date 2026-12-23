@@ -370,6 +370,12 @@ namespace ps2_stubs
             }
 
             fillPadStatus(outData, state, portState);
+            {   // PS2X_PADLOG=1: every 300th read per port/slot, which player and what the game got (co-op input debugging)
+                static const bool pl = [] { const char *e = std::getenv("PS2X_PADLOG"); return e && *e == '1'; }();
+                static unsigned zaehler[8] = {};
+                if (pl && (++zaehler[(port & 3) * 2 + (slot & 1)] % 300u) == 1u)
+                    std::fprintf(stderr, "[padlog] port %d slot %d player %d override %d buttons %04x l %02x %02x r %02x %02x mode %d\n", port, slot, player, useOverride ? 1 : 0, state.buttons, state.lx, state.ly, state.rx, state.ry, portState.analogMode ? 1 : 0);
+            }
 
             {
                 std::lock_guard<std::mutex> lock(g_padStateMutex);
@@ -798,7 +804,9 @@ namespace ps2_stubs
                     else if (g_actAlign[port][i] == 1) gross = std::max<int>(gross, d[i]);
                 }
             }
-            if (port == 0u)
+            // 23 Dec 2026 (code check): slot 0 only. With 3 or 4 players on one PC (multitap) players 2 to 4 sit on port 0, slot 1 to 3;
+            // their rumble shook the gamepad of player 1.
+            if (port == 0u && getRegU32(ctx, 5) == 0u)
             {
                 static int altK = -1, altG = -1;
                 if (klein != altK || gross != altG)

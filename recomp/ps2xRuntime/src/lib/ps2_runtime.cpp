@@ -1,6 +1,10 @@
+#include "runtime/ts2_prof.h"
+#ifndef _WIN32
+#include <pthread.h>
+#endif
 #include <map>
 #include "ps2x/iop/spu_bridge.h"
-#include <immintrin.h>
+#include "runtime/ps2x_simd.h"
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
@@ -37,12 +41,64 @@
 #include <unordered_map>
 #include <sstream>
 #include "ps2_callring.h"
+
+// 16 Dec 2026 (user: "new techniques, not only PS2 ones"): the program's code on 2 MB pages. The game binary is ~80 MB of
+// code (recompiled game + runtime); with 4 KB pages the CPU spends time on instruction TLB misses. Same technique as
+// Chromium, Node, Postgres and Facebook's "hot text on huge pages" (Intel iodlr): at start-up, before any thread runs, the
+// 2 MB-aligned part of the code segment is copied into anonymous memory backed by huge pages and moved over the original
+// with mremap (atomic; the bytes are identical, so the running code goes on unchanged). If anything fails, nothing
+// changes. PS2X_HUGETEXT=0 = off (profiling with TS2_PROF needs it off: the code then no longer belongs to the file).
+#if defined(__linux__) && defined(__x86_64__)
+#include <sys/mman.h>
+#include <link.h>
+#ifndef MADV_COLLAPSE
+#define MADV_COLLAPSE 25
+#endif
+namespace
+{
+    struct Ps2xHugeText
+    {
+        Ps2xHugeText()
+        {
+            if (const char *e = std::getenv("PS2X_HUGETEXT"); e && *e == '0') return;
+            uintptr_t r[2] = {0, 0};
+            dl_iterate_phdr([](dl_phdr_info *info, size_t, void *d) -> int {
+                uintptr_t *out = static_cast<uintptr_t *>(d);
+                for (int i = 0; i < info->dlpi_phnum; ++i)
+                {
+                    const auto &ph = info->dlpi_phdr[i];
+                    if (ph.p_type == PT_LOAD && (ph.p_flags & PF_X)) { out[0] = info->dlpi_addr + ph.p_vaddr; out[1] = out[0] + ph.p_memsz; break; }
+                }
+                return 1;   // only the first object: the executable itself
+            }, r);
+            const uintptr_t H = uintptr_t(2) << 20;
+            const uintptr_t a = (r[0] + H - 1) & ~(H - 1), b = r[1] & ~(H - 1);
+            if (!r[0] || b <= a || b - a < 4 * H) return;
+            const size_t n = b - a;
+            void *tmp = mmap(nullptr, n + H, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (tmp == MAP_FAILED) return;
+            const uintptr_t t = (reinterpret_cast<uintptr_t>(tmp) + H - 1) & ~(H - 1);
+            madvise(reinterpret_cast<void *>(t), n, MADV_HUGEPAGE);
+            std::memcpy(reinterpret_cast<void *>(t), reinterpret_cast<const void *>(a), n);
+            madvise(reinterpret_cast<void *>(t), n, MADV_COLLAPSE);   // Linux 6.1+; older kernels: khugepaged / fault-time THP
+            if (mprotect(reinterpret_cast<void *>(t), n, PROT_READ | PROT_EXEC) != 0) { munmap(tmp, n + H); return; }
+            if (mremap(reinterpret_cast<void *>(t), n, n, MREMAP_MAYMOVE | MREMAP_FIXED, reinterpret_cast<void *>(a)) == MAP_FAILED)
+            { munmap(tmp, n + H); return; }
+            const uintptr_t s0 = reinterpret_cast<uintptr_t>(tmp), s1 = s0 + n + H;
+            if (t > s0) munmap(tmp, t - s0);
+            if (s1 > t + n) munmap(reinterpret_cast<void *>(t + n), s1 - (t + n));
+            std::fprintf(stderr, "[ps2x] code on 2 MB pages: %zu MB of %zu MB\n", n >> 20, size_t((r[1] - r[0]) >> 20));
+        }
+    } s_ps2xHugeText;
+}
+#endif
 PS2CallRingEntry g_ps2xCallRing[4096];
 std::atomic<uint32_t> g_ps2xCallRingPos{0};
 uint32_t ps2xEeLoopCycles() noexcept;
 uint32_t ps2xEeCallCycles() noexcept;
 
 extern std::atomic<bool> g_ps2xSkipDraws;
+extern std::atomic<bool> g_ps2xKoopVu1Aus;   // ps2_memory.cpp: a hidden co-op player's part of the picture
 bool ps2xGsBridgeActive(); // gs_frontend.cpp (globaler Namensraum)
 void ps2xGsBridgeFlush();  // gs_frontend.cpp (globaler Namensraum)
 namespace
@@ -55,6 +111,17 @@ namespace
             return e && *e && std::atoi(e) != 0 && !ps2xGsBridgeActive(); // "0" means off; never with the PCSX2 GS
         }();
         return enabled && g_ps2xSkipDraws.load(std::memory_order_relaxed);
+    }
+    // Online story co-op (p49, see g_ps2xKoopVu1Aus): the VU1 programs that make vertices are not started for players this PC does not show.
+    // The micro program of TimeSplitters 2 (USA and PAL are the same bytes) has 19 entries: 0x0000 to 0x35C0 always make vertices, 0x3CB8 to
+    // 0x3EE8 only prepare VU1 memory, 0x3FD0 sends a finished GS packet (registers, the scissor marks of ps2xKoopMarkenFix, sprites). Counted
+    // over 15 million programs in two levels (j5397). Only the first group is left out. TS2_KOOP_VU1DROP=0 = run everything.
+    inline bool ps2xSkipVu1Koop(uint32_t startPC)
+    {
+        static const bool an = [] { const char *e = std::getenv("TS2_KOOP_VU1DROP"); return !(e && *e == '0'); }();
+        static bool weggelassen = false;   // for MSCNT: it goes on with the program before it (TS2 never uses it)
+        if (startPC != ~0u) weggelassen = an && startPC < 0x3CB8u && g_ps2xKoopVu1Aus.load(std::memory_order_relaxed);
+        return weggelassen;
     }
 }
 
@@ -610,6 +677,31 @@ namespace ps2x_mtvu
     std::atomic<uint32_t> g_stopBits{0}; // D/T stop of the last program
     static std::atomic<uint64_t> g_waits{0}, g_jobCount{0}, g_waitUs{0}, g_busyUs{0}, g_cpuUs{0};
     static bool statAn() { static const bool on = [] { const char *e = std::getenv("PS2X_MTVU_STAT"); return e && *e == '1'; }(); return on; }   // 1.4.3
+    // PS2X_MTVU_SPIN=<us>: spin this long before sleeping on the condition variable, on both sides of the handover
+    // (like PCSX2's MTVU WorkSema::WaitForWorkWithSpin / WaitForEmptyWithSpin). On ARM phones waking a sleeping thread
+    // through the futex costs tens of microseconds, and TS2 hands over thousands of VU1 jobs per frame. 0 = off (PC default).
+    static std::atomic<bool> g_haveJobs{false};
+    static int spinUs() { static const int us = [] { const char *e = std::getenv("PS2X_MTVU_SPIN"); return (e && *e) ? std::max(0, std::atoi(e)) : 0; }(); return us; }
+    static inline void cpuRelax()
+    {
+#if defined(__aarch64__)
+        __asm__ __volatile__("yield");
+#elif defined(__x86_64__) || defined(_M_X64)
+        _mm_pause();
+#endif
+    }
+    template <class F> static bool spinUntil(F done)
+    {
+        const int us = spinUs();
+        if (us <= 0) return done();
+        const auto t0 = std::chrono::steady_clock::now();
+        for (uint32_t i = 0;; ++i)
+        {
+            if (done()) return true;
+            cpuRelax();
+            if ((i & 255u) == 255u && std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(us)) return false;
+        }
+    }
 
     bool enabled()
     {
@@ -619,6 +711,9 @@ namespace ps2x_mtvu
     void waitIdle()
     {
         if (!g_ps2xVu1Pending.load(std::memory_order_acquire) || g_ps2xOnVu1Worker)
+            return;
+        // the worker clears the pending flag (release, under the lock) exactly when it is idle; only this EE thread sets it
+        if (spinUs() > 0 && !statAn() && spinUntil([] { return !g_ps2xVu1Pending.load(std::memory_order_acquire); }))
             return;
         if (!statAn())
         {
@@ -644,12 +739,17 @@ namespace ps2x_mtvu
     void workerMain()
     {
         g_ps2xOnVu1Worker = true;
+#ifndef _WIN32
+        pthread_setname_np(pthread_self(), "ts2-vu1");   // 16 Dec: own name (it inherited "GameThread"), for CPU studies
+#endif
+        ts2ProfThread("ts2-vu1");
         // VU rounding (towards zero) + no denormals (FTZ/DAZ) like the PS2 VU and like without MTVU on the EE thread.
         // Without FTZ/DAZ the VU1 thread computed differently from the EE path -> SotC: picture turns white, hair/reins explode.
         _mm_setcsr(_mm_getcsr() | 0x6000u | 0x8040u);
         for (;;)
         {
             std::function<void()> job;
+            if (spinUs() > 0) spinUntil([] { return g_haveJobs.load(std::memory_order_acquire); });
             {
                 std::unique_lock<std::mutex> lk(g_mutex);
                 g_cvWork.wait(lk, [] { return !g_jobs.empty() || g_quit; });
@@ -657,6 +757,7 @@ namespace ps2x_mtvu
                     return;
                 job = std::move(g_jobs.front());
                 g_jobs.pop_front();
+                if (g_jobs.empty()) g_haveJobs.store(false, std::memory_order_relaxed);
                 g_running = true;
             }
             if (statAn())
@@ -700,6 +801,7 @@ namespace ps2x_mtvu
             std::lock_guard<std::mutex> lk(g_mutex);
             g_fbrst.store(fbrst, std::memory_order_relaxed);
             g_jobs.push_back(std::move(fn));
+            g_haveJobs.store(true, std::memory_order_release);
             g_ps2xVu1Pending.store(true, std::memory_order_release);
         }
         g_cvWork.notify_one();
@@ -757,6 +859,7 @@ bool ps2xMtvuDefer(std::function<void()> fn)
     {
         std::lock_guard<std::mutex> lk(g_mutex);
         g_jobs.push_back(std::move(fn));
+            g_haveJobs.store(true, std::memory_order_release);
         g_ps2xVu1Pending.store(true, std::memory_order_release);
     }
     g_cvWork.notify_one();
@@ -777,6 +880,7 @@ bool ps2xMtvuPipeVsync(std::function<void()> fn)
                              g_vsDone.fetch_add(1, std::memory_order_release);
                              { std::lock_guard<std::mutex> l2(g_mutex); }
                              g_cvIdle.notify_all(); });
+        g_haveJobs.store(true, std::memory_order_release);
         g_ps2xVu1Pending.store(true, std::memory_order_release);
     }
     g_cvWork.notify_one();
@@ -945,7 +1049,7 @@ bool PS2Runtime::syncCoreSubsystems()
                                  {
                                      // Test speed-up: in the fast lead-in (nothing is drawn)
                                      // the VU1 does not need to compute – its output only goes to the graphics chip.
-                                     if (ps2xSkipVu1WhileNoDraw())
+                                     if (ps2xSkipVu1WhileNoDraw() || ps2xSkipVu1Koop(startPC))
                                          return;
                                      R5900Context *cpuContext = g_ps2xOnVu1Worker ? nullptr : (m_eeScheduler ? m_eeScheduler->currentContext() : nullptr);
                                      if (!cpuContext && !g_ps2xOnVu1Worker)
@@ -967,7 +1071,7 @@ bool PS2Runtime::syncCoreSubsystems()
                                          ps2x_mtvu::g_stopBits.store(stopBits); });
     m_memory.setVu1MscntCallback([this](uint32_t top, uint32_t itop)
                                  {
-                                     if (ps2xSkipVu1WhileNoDraw())
+                                     if (ps2xSkipVu1WhileNoDraw() || ps2xSkipVu1Koop(~0u))
                                          return;
                                      R5900Context *cpuContext = g_ps2xOnVu1Worker ? nullptr : (m_eeScheduler ? m_eeScheduler->currentContext() : nullptr);
                                      if (!cpuContext && !g_ps2xOnVu1Worker)
@@ -996,6 +1100,12 @@ bool PS2Runtime::syncCoreSubsystems()
     return true;
 }
 
+#if defined(__ANDROID__)
+// Android (4 Dec): raylib runs on its native activity there, no GLFW; the surface is always there once the activity started
+// With the PCSX2 bridge (libps2xgs.so) the bridge draws on the activity window; then raylib must not put its EGL surface on it
+static bool ps2xOpenGlVerfuegbar() { const char *gs = std::getenv("PS2X_PCSX2_GS"); return !(gs && *gs); }
+void ps2xAndroidPumpe(int ms);
+#else
 extern "C"
 {
     int glfwInit(void);
@@ -1016,6 +1126,7 @@ static bool ps2xOpenGlVerfuegbar()
     glfwTerminate();
     return w != nullptr;
 }
+#endif
 
 bool PS2Runtime::initialize(const char *title)
 {
@@ -1776,7 +1887,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
     // Every inter-function transfer is also a deterministic EE safe point.
     // Backward edges inside generated functions use eeCheckpointDue(), while
     // this charge bounds straight-line call chains that have no local loop.
-    if (m_eeScheduler && m_eeScheduler->checkpointDue(ps2xEeCallCycles()))
+    if (m_eeScheduler && eeCallCheckpointDue())
     {
         ++g_dispatchUnwindCount; // ctx->pc now names a not-yet-executed target; callers must unwind
         return false;
@@ -2710,10 +2821,20 @@ uint32_t ps2xEeCallCycles() noexcept
     return v;
 }
 
-bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
+bool PS2Runtime::ckSlow(uint32_t cycles) noexcept
 {
-    if (cycles == 32u) cycles = ps2xEeLoopCycles();   // default from the generated code
-    const bool due = m_eeScheduler->checkpointDue(cycles);
+    // 19 Dec 2026 (bisect j5038: first build with micro stutter = pc1233, this fast path; Siberia slow frames 0.1 % -> 5.9 %%):
+    // events (timers, interrupts, thread switches) arrived up to a batch late, the game missed its VBlank. Off by default.
+    static const bool fast = [] { const char *e = std::getenv("PS2X_CK_FAST"); return e && *e == '1'; }();
+    m_ckLoopCycles = ps2xEeLoopCycles(); m_ckCallCycles = ps2xEeCallCycles();
+    const uint64_t c = m_ckPend + cycles; m_ckPend = 0;
+    const bool due = m_eeScheduler->checkpointDue(static_cast<uint32_t>(std::min<uint64_t>(c, 0xFFFFFFFFull)));
+    m_ckLeft = (!due && fast) ? m_eeScheduler->fastBudget() : 0u;
+    return due;
+}
+bool PS2Runtime::eeCheckpointDueSlow(uint32_t cycles) noexcept
+{
+    const bool due = ckSlow(cycles);
     if (due)
         ++g_dispatchUnwindCount; // generated code returns with ctx->pc at a loop head: an unwind, not a return
     return due;
@@ -2873,7 +2994,7 @@ void PS2Runtime::run()
 
     std::thread gameThread([&]()
                            {
-        ThreadNaming::SetCurrentThreadName("GameThread");
+        ThreadNaming::SetCurrentThreadName("GameThread"); ts2ProfThread("GameThread");
         // EE FPU rounding as in PCSX2 (EmuConfig.Cpu.FPUFPCR -> MXCSR of the EE thread):
         // The EE FPU rounds towards zero in hardware; PCSX2 forces eeRoundMode=3 (chop) for SotC.
         // PS2X_EE_ROUND=chop sets MXCSR.RC=11 for the game thread, "chop_daz" additionally FTZ+DAZ.
@@ -2923,7 +3044,11 @@ void PS2Runtime::run()
             return ps2xGsBridgeActive() && !(show && *show == '1'); }();
         if (ohneHostFenster || nurGsFenster)
         {
+#if defined(__ANDROID__)
+            ps2xAndroidPumpe(16);   // activity events (window, gamepad) instead of the raylib loop
+#else
             std::this_thread::sleep_for(std::chrono::milliseconds(16));
+#endif
             continue;
         }
         PS2_IF_AGRESSIVE_LOGS({

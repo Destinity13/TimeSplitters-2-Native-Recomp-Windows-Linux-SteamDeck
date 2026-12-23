@@ -29,22 +29,9 @@ struct Launcher {
 
 // ---------------------------------------------------------------- Pfade
 
-// Running as AppImage (Steam Deck): AppRun sets PYTHONHOME, PYTHONPATH, LD_LIBRARY_PATH, PATH, GTK_* and more to point
-// into the AppImage. Children (setup with the system python, the game, the server) must not inherit that: the setup
-// failed with "Failed to import encodings module". Entries pointing into $APPDIR are removed, the rest is kept.
-fn appimage_env(c: &mut Command) {
-    let Some(appdir) = std::env::var_os("APPDIR").map(|v| v.to_string_lossy().to_string()).filter(|v| !v.is_empty()) else { return };
-    for k in ["PYTHONHOME", "PYTHONPATH", "PYTHONDONTWRITEBYTECODE", "PERLLIB", "QT_PLUGIN_PATH", "GTK_THEME", "APPDIR", "APPIMAGE", "ARGV0", "OWD"] {
-        c.env_remove(k);
-    }
-    for (k, v) in std::env::vars() {
-        if !v.contains(&appdir) { continue; }
-        let rest: Vec<&str> = v.split(':').filter(|e| !e.is_empty() && !e.starts_with(&appdir)).collect();
-        if rest.is_empty() || !v.contains(':') { c.env_remove(&k); } else { c.env(&k, rest.join(":")); }
-    }
-}
-
-// the launcher's own file: inside an AppImage current_exe() points into the temporary mount, the real file is $APPIMAGE
+// 21 Dec 2026 (issue #64, Steam Deck, 1.6.x launcher): taken over again from the launcher of 6 Dec (lost in the 1.6 build).
+// Started straight from the AppImage, current_exe() points into the AppImage's temporary read-only mount: the package
+// folder was not found ("v?", "Disc: missing", update "Read-only file system", setup exit 127). The real file is $APPIMAGE.
 fn self_exe() -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
     if let Some(a) = std::env::var_os("APPIMAGE") {
@@ -52,6 +39,21 @@ fn self_exe() -> Option<PathBuf> {
         if p.is_file() { return p.canonicalize().ok().or(Some(p)); }
     }
     std::env::current_exe().ok().and_then(|p| p.canonicalize().ok())
+}
+
+// Started from the AppImage, the game and the setup must not inherit its library paths and settings (bundled OpenSSL 3.0
+// next to the system's libssl: "OPENSSL_3.3.0 not found"). Every child process gets the AppImage entries removed.
+fn appimage_env(c: &mut Command) {
+    let Some(appdir) = std::env::var_os("APPDIR").map(|v| v.to_string_lossy().to_string()).filter(|v| !v.is_empty()) else { return };
+    for k in ["PYTHONHOME", "PYTHONPATH", "PYTHONDONTWRITEBYTECODE", "PERLLIB", "QT_PLUGIN_PATH", "GTK_THEME", "GTK_PATH", "GTK_EXE_PREFIX", "GTK_DATA_PREFIX", "GDK_PIXBUF_MODULEDIR", "GDK_PIXBUF_MODULE_FILE", "GIO_MODULE_DIR", "GSETTINGS_SCHEMA_DIR", "LD_PRELOAD", "APPDIR", "APPIMAGE", "ARGV0", "OWD"] {
+        c.env_remove(k);
+    }
+    for (k, v) in std::env::vars() {
+        if !v.contains(&appdir) { continue; }
+        let rest: Vec<&str> = v.split(':').filter(|e| !e.is_empty() && !e.starts_with(&appdir)).collect();
+        if rest.is_empty() || !v.contains(':') { c.env_remove(&k); } else { c.env(&k, rest.join(":")); }
+    }
+    if std::env::var("PATH").map(|p| p.split(':').all(|e| e.starts_with(&appdir))).unwrap_or(false) { c.env("PATH", "/usr/local/bin:/usr/bin:/bin"); }
 }
 
 fn find_root() -> PathBuf {
@@ -101,11 +103,14 @@ const KEYMAP: &[(&str, &str)] = &[
     ("aufloesung", "resolution"), ("bildformat", "aspect"), ("cas_staerke", "cas_strength"), ("farbe", "color_adjust"),
     ("helligkeit", "brightness"), ("kontrast", "contrast"), ("saettigung", "saturation"), ("texturfilter", "texture_filter"),
     ("anisotrop", "anisotropic"), ("vollbild", "fullscreen"), ("fps_anzeige", "show_fps"), ("vibration_staerke", "vibration_strength"),
-    ("startmenue", "start_menu"), ("bildrate", "refresh_rate"), ("lautstaerke", "volume"), ("kamera_unschaerfe", "camera_blur"), ("treffer_toenung", "hit_tint"), ("lebensbogen", "health_arc"), ("weiche_schnitte", "soft_cuts"),
+    ("startmenue", "start_menu"), ("bildrate", "refresh_rate"), ("lautstaerke", "volume"), ("kamera_unschaerfe", "camera_blur"),
     ("nachzieheffekt", "motion_trail"), ("maus_zielen", "mouse_aim"), ("maus_empfindlichkeit", "mouse_sensitivity"),
     ("maus_invertiert", "mouse_invert"), ("maus_zielmodus_dauer", "aim_mode_hold"), ("sprache", "language"),
     ("eingabeanzeige", "show_input"), ("zoom_empfindlichkeit", "zoom_sensitivity"), ("belegung_version", "bindings_version"),
-    ("effekte", "effects"), ("alles_frei", "unlock_all"), ("leicht_plus", "extended_easy"), ("menue_taste", "menu_key"), ("fruehere_stimmen", "earlier_voices"), ("mapmaker_gegner", "mapmaker_spawns"), ("pad_modern", "modern_gamepad_aim"), ("pad_tempo", "gamepad_aim_speed"), ("auto_ziel", "auto_aim"), ("ruhiges_fadenkreuz", "steady_crosshair"), ("fadenkreuz_immer", "crosshair_always"), ("leben_unendlich", "infinite_health"), ("ruestung_unendlich", "infinite_armor"), ("munition_unendlich", "infinite_ammo"), ("fadenkreuz", "crosshair"), ("zielfernrohr", "scope"), ("online_plus_effekte", "impact_effects"), ("schaden_stoss", "damage_kick"), ("treffermarker", "hit_markers"), ("treffer_klang", "hit_sound"), ("blickwinkel_max", "pitch_limit"), ("texturpakete", "texture_packs"), ("online_passwort", "online_password"), ("online_favoriten", "online_favorites"),
+    ("klassische_grafik", "classic_graphics"), ("kantenglaettung", "anti_aliasing"), ("fenster_hz", "display_rate"), ("zwischenbilder", "frame_generation"), ("grafik_api", "renderer_api"), ("eigene_aufloesung", "render_scale"),
+    ("effekte", "effects"), ("alles_frei", "unlock_all"), ("pad_modern", "modern_gamepad_aim"), ("pad_tempo", "gamepad_aim_speed"), ("fadenkreuz", "crosshair"), ("zielfernrohr", "scope"), ("online_plus_effekte", "impact_effects"), ("schaden_stoss", "damage_kick"), ("treffermarker", "hit_markers"), ("treffer_klang", "hit_sound"), ("blickwinkel_max", "pitch_limit"), ("texturpakete", "texture_packs"), ("online_passwort", "online_password"), ("online_favoriten", "online_favorites"),
+    ("treffer_toenung", "hit_tint"), ("lebensbogen", "health_arc"), ("weiche_schnitte", "soft_cuts"), ("leicht_plus", "extended_easy"), ("menue_taste", "menu_key"), ("fruehere_stimmen", "earlier_voices"), ("mapmaker_gegner", "mapmaker_spawns"), ("auto_ziel", "auto_aim"), ("ruhiges_fadenkreuz", "steady_crosshair"), ("fadenkreuz_immer", "crosshair_always"), ("leben_unendlich", "infinite_health"), ("ruestung_unendlich", "infinite_armor"), ("munition_unendlich", "infinite_ammo"),   // ported from the old launcher (12 Dec)
+    ("texturqualitaet", "texture_quality"),   // 13 Dec: own renderer texture quality
 ];
 const FXMAP: &[(&str, &str)] = &[("aus", "off"), ("klar", "clear"), ("filmisch", "cinematic")];
 
@@ -138,6 +143,26 @@ fn ini_read_path(root: &Path) -> PathBuf {
     if p.is_file() { p } else { cfg_dir().join("einstellungen.ini") }
 }
 
+
+// 17 Dec 2026 (Discord #help "program not found"): "powershell" was looked up through PATH; on PCs where PATH misses the
+// Windows PowerShell folder, starting the game failed with "program not found" although the setup (bundled Python) worked.
+// Now the full path under %SystemRoot% first, then PowerShell 7 (pwsh), then the plain name as before.
+fn powershell_cmd() -> Command {
+    if cfg!(windows) {
+        let root = std::env::var_os("SystemRoot").or_else(|| std::env::var_os("windir")).map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("C:\\Windows"));
+        let full = root.join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe");
+        if full.is_file() {
+            return Command::new(full);
+        }
+        for p in [std::env::var_os("ProgramFiles").map(|d| std::path::PathBuf::from(d).join("PowerShell").join("7").join("pwsh.exe"))].into_iter().flatten() {
+            if p.is_file() {
+                return Command::new(p);
+            }
+        }
+    }
+    Command::new("powershell")
+}
+
 fn hide_console(_c: &mut Command) {
     #[cfg(windows)]
     {
@@ -159,31 +184,23 @@ struct Status {
     ready: bool,
     build: String,
     launcher: String,
-    stale: bool,
     region: String,
-    android: bool,
+    stale: bool,
 }
 
-// files the game binary is linked from; when one of them is newer than the binary (an update replaced it) the game has
-// to be linked again before it is started
-fn is_link_input(p: &str) -> bool {
-    let p = p.replace('\\', "/");
-    ["app/src/", "app/prebuilt/", "app/recomp/", "app/third_party/", "app/ts2_override.cpp"].iter().any(|x| p.starts_with(x))
+// region of the set-up disc ("USA" or "PAL"), written by the setup to build/region.txt; empty before the first setup.
+// 22 Dec 2026 (review): taken over again from the launcher of 1.5.5. The 1.6 redesign had lost it, so the launcher never
+// knew a PAL disc and the "Game language" choice (English, French, German, Spanish, Italian) was never shown.
+fn disc_region(root: &Path) -> String {
+    std::fs::read_to_string(root.join("build").join("region.txt")).ok()
+        .and_then(|s| s.lines().next().map(|l| l.trim().to_string()))
+        .filter(|r| r == "USA" || r == "PAL").unwrap_or_default()
 }
-fn newest_mtime(dir: &Path, depth: u32) -> Option<std::time::SystemTime> {
-    let md = std::fs::metadata(dir).ok()?;
-    if md.is_file() { return md.modified().ok(); }
-    if depth == 0 { return None; }
-    std::fs::read_dir(dir).ok()?.flatten().filter_map(|e| newest_mtime(&e.path(), depth - 1)).max()
-}
-fn build_stale(root: &Path) -> bool {
-    let Some(n) = current_build(root) else { return false };
-    let bin = root.join("build").join("ts2").join(exe_name(&format!("ps2EntryRunner_{n}")));
-    let Ok(built) = std::fs::metadata(&bin).and_then(|m| m.modified()) else { return false };
-    let src = [root.join("src"), root.join("prebuilt").join("lib"), root.join("ts2_override.cpp")].iter().filter_map(|d| newest_mtime(d, 3)).max();
-    // two minutes of slack: files written by the setup itself right before the link step
-    src.map(|t| t > built + Duration::from_secs(120)).unwrap_or(false)
-}
+
+// 22 Dec 2026 (review): an update that needs the game linked again leaves this marker until the setup has finished. When
+// the launcher is closed in between, the old game binary would start with the new files (1.5.5 guarded this by file
+// times; the marker cannot be fooled by a copied folder).
+fn relink_marker(root: &Path) -> PathBuf { root.join("build").join("relink_needed.txt") }
 
 fn platform() -> String {
     if cfg!(windows) {
@@ -221,13 +238,6 @@ fn current_build(root: &Path) -> Option<String> {
     bin.is_file().then_some(n)
 }
 
-// region of the set-up disc ("USA" or "PAL"), written by the setup to build/region.txt; empty before the first setup
-fn disc_region(root: &Path) -> String {
-    std::fs::read_to_string(root.join("build").join("region.txt")).ok()
-        .and_then(|s| s.lines().next().map(|l| l.trim().to_string()))
-        .filter(|r| r == "USA" || r == "PAL").unwrap_or_default()
-}
-
 #[tauri::command]
 fn status(st: State<Launcher>) -> Status {
     let b = current_build(&st.root);
@@ -237,9 +247,8 @@ fn status(st: State<Launcher>) -> Status {
         ready: b.is_some(),
         build: b.unwrap_or_default(),
         launcher: env!("CARGO_PKG_VERSION").into(),
-        stale: build_stale(&st.root),
         region: disc_region(&st.root),
-        android: st.root.join("prebuilt_android").join("vorlage.apk").is_file(),
+        stale: relink_marker(&st.root).is_file(),
     }
 }
 
@@ -247,15 +256,15 @@ fn status(st: State<Launcher>) -> Status {
 
 // Schlüssel, die der Launcher schreiben darf (gleiche Namen wie im Spielmenü, Bridge.cpp Cfg::load/save)
 const KEYS: &[&str] = &[
-    "aufloesung", "bildformat", "bildformat_v2", "alles_frei", "pad_modern", "pad_tempo", "auto_ziel", "ruhiges_fadenkreuz", "leben_unendlich", "ruestung_unendlich", "munition_unendlich", "fxaa", "cas", "cas_staerke", "dithering", "tv_shader", "farbe", "helligkeit", "kontrast",
+    "aufloesung", "bildformat", "bildformat_v2", "alles_frei", "pad_modern", "pad_tempo", "fxaa", "cas", "cas_staerke", "dithering", "tv_shader", "farbe", "helligkeit", "kontrast",
     "saettigung", "texturfilter", "anisotrop", "vollbild", "fps_anzeige", "vibration", "vibration_staerke", "vsync",
-    "lautstaerke", "kamera_unschaerfe", "treffer_toenung", "lebensbogen", "weiche_schnitte", "nachzieheffekt", "startmenue", "effekte", "trilinear", "hd_text", "maus_zielen",
+    "lautstaerke", "kamera_unschaerfe", "nachzieheffekt", "startmenue", "effekte", "trilinear", "hd_text", "maus_zielen",
     "maus_empfindlichkeit", "maus_invertiert", "maus_zielmodus_dauer", "sprache", "eingabeanzeige", "zoom_empfindlichkeit", "fadenkreuz", "blickwinkel_max",
     "zielfernrohr", "online_plus_effekte", "schaden_stoss", "treffermarker", "treffer_klang",
-    "texturpakete", "online_server", "online_name", "online_passwort", "online_favoriten",
-    // Crystal Cut (same keys as the game menu and the port): restored content, extended easy, voices, MapMaker spawns
-    "more_arcade_maps", "planet_x_arcade", "chicago_spawns", "more_characters", "restored_names", "more_modes", "thief_teams", "virus_until_all",
-    "skating", "gothic_tileset", "deagle_texture", "story_enemies", "mapmaker_story_coop", "leicht_plus", "fruehere_stimmen", "mapmaker_gegner", "menue_taste", "mapmaker_big_budget",
+    "klassische_grafik", "kantenglaettung", "fenster_hz", "zwischenbilder", "fsr", "grafik_api", "eigene_aufloesung",
+    "texturpakete", "online_server", "online_name", "online_anonym", "online_passwort", "online_favoriten",
+    // ported from the old launcher (12 Dec): settings the redesign had dropped
+    "texturqualitaet", "ziel_aufloesung", "fsr_leistung", "fadenkreuz_immer", "muendungsfeuer", "explosionen", "auto_ziel", "ruhiges_fadenkreuz", "leben_unendlich", "ruestung_unendlich", "munition_unendlich", "treffer_toenung", "lebensbogen", "weiche_schnitte", "more_arcade_maps", "planet_x_arcade", "chicago_spawns", "more_characters", "restored_names", "more_modes", "thief_teams", "virus_until_all", "skating", "gothic_tileset", "deagle_texture", "story_enemies", "mapmaker_story_coop", "leicht_plus", "fruehere_stimmen", "mapmaker_gegner", "menue_taste", "mapmaker_big_budget",
 ];
 
 #[derive(Serialize, serde::Deserialize, Clone)]
@@ -269,8 +278,7 @@ struct StartOpts {
     editions: String,
     #[serde(default = "ed_default")]
     edition: String,
-    // game language for the PAL disc (en, fr, de, es, it); the USA disc is English only. Kept in launcher.conf,
-    // the in-game menu rewrites the settings file with its own keys only.
+    // PAL: language of the game itself (ported from the old launcher, 12 Dec)
     #[serde(default = "gl_default")]
     game_lang: String,
 }
@@ -321,7 +329,7 @@ fn read_start(root: &Path) -> StartOpts {
 }
 
 // Profiles: complete copies of the settings file in <settings dir>/profiles/<name>.ini, the same folder the game menu
-// (Crystal Cut tab) uses, so a profile saved in one place shows up in the other.
+// (Crystal Cut tab) uses, so a profile saved in one place shows up in the other. (Ported from the old launcher, 12 Dec.)
 fn profile_dir() -> PathBuf { let d = cfg_dir().join("profiles"); let _ = std::fs::create_dir_all(&d); d }
 fn profile_name(n: &str) -> Result<String, String> {
     let o: String = n.chars().filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_' || *c == ' ').take(40).collect();
@@ -352,28 +360,34 @@ fn profile_delete(name: String) -> Result<(), String> {
     std::fs::remove_file(profile_dir().join(format!("{n}.ini"))).map_err(|e| e.to_string())
 }
 
+// 23 Dec 2026 (code check): the game's own menu saves the settings file from its key list; the launcher's "target resolution"
+// and "FSR performance" are not in it and were lost there, so "Auto" turned into a fixed step after the first change in the
+// game. The launcher keeps the two in a file of its own, with the render scale and FSR step they stood for: they are taken
+// back as long as nobody chose another step in the game since. (The game reads the same file for its resolution guard.)
+const TARGET_KEYS: [&str; 4] = ["ziel_aufloesung", "fsr_leistung", "eigene_aufloesung", "fsr"];
+// Same for the other launcher settings the game menu does not know: they come back whenever the file has lost them.
+const KEPT_KEYS: [&str; 2] = ["texturqualitaet", "online_anonym"];
+fn target_file() -> PathBuf { cfg_dir().join("launcher_target.txt") }
+fn target_restore(ini: &mut BTreeMap<String, String>, kept: &BTreeMap<String, String>) {
+    for k in KEPT_KEYS { if let (false, Some(v)) = (ini.contains_key(k), kept.get(k)) { ini.insert(k.into(), v.clone()); } }
+    if ini.contains_key("ziel_aufloesung") { return; }
+    let same = |k: &str| {
+        let z = |m: &BTreeMap<String, String>| m.get(k).and_then(|v| v.trim().parse::<i32>().ok()).unwrap_or(0);
+        z(ini) == z(kept)
+    };
+    if !same("eigene_aufloesung") || !same("fsr") { return; }
+    for k in ["ziel_aufloesung", "fsr_leistung"] { if let Some(v) = kept.get(k) { ini.insert(k.into(), v.clone()); } }
+}
+fn target_text(ini: &BTreeMap<String, String>) -> Option<String> {
+    if !ini.contains_key("ziel_aufloesung") && !KEPT_KEYS.iter().any(|k| ini.contains_key(*k)) { return None; }
+    Some(TARGET_KEYS.iter().chain(KEPT_KEYS.iter()).filter_map(|k| ini.get(*k).map(|v| format!("{k}={}\n", v.replace(['\r', '\n'], " ")))).collect())
+}
+
 #[tauri::command]
 fn settings_load(st: State<Launcher>) -> Settings {
-    // Issue #41 (1.4.4): older launchers wrote toggles as "true"/"false"; the game reads numbers and took "true" as off
-    // (modern aiming showed as on here but stayed off in the game). Such lines are turned into 1/0 in the file itself.
-    let p = ini_read_path(&st.root);
-    if let Ok(old) = std::fs::read_to_string(&p) {
-        let mut changed = false;
-        let fixed: String = old
-            .lines()
-            .map(|l| match l.split_once('=') {
-                Some((k, v)) if !l.starts_with('#') && (v.trim() == "true" || v.trim() == "false") => {
-                    changed = true;
-                    format!("{}={}\n", k, if v.trim() == "true" { "1" } else { "0" })
-                }
-                _ => format!("{l}\n"),
-            })
-            .collect();
-        if changed {
-            let _ = write_atomic(&p, &fixed);
-        }
-    }
-    Settings { ini: read_kv(&p), start: read_start(&st.root) }
+    let mut ini = read_kv(&ini_read_path(&st.root));
+    target_restore(&mut ini, &read_kv(&target_file()));
+    Settings { ini, start: read_start(&st.root) }
 }
 
 fn write_atomic(p: &Path, text: &str) -> Result<(), String> {
@@ -384,11 +398,12 @@ fn write_atomic(p: &Path, text: &str) -> Result<(), String> {
 
 #[tauri::command]
 fn settings_save(st: State<Launcher>, ini: BTreeMap<String, String>, start: StartOpts) -> Result<(), String> {
+    let target = target_text(&ini);
     // Nur bekannte Schlüssel, einzeilig; alles andere in der Datei (Tastenbelegung, Kommentare) bleibt unverändert
     let mut todo: BTreeMap<String, String> = ini
         .into_iter()
         .filter(|(k, _)| KEYS.contains(&k.as_str()))
-        .map(|(k, v)| (k, v.replace(['\r', '\n'], " ").chars().take(200).collect()))
+        .map(|(k, v)| { let n = if k == "online_favoriten" { 2000 } else { 200 }; (k, v.replace(['\r', '\n'], " ").chars().take(n).collect()) })   // (23 Dec: the server favourites are a list, 200 characters cut it after about ten entries)
         .collect();
     // the game menu moves old 16:9 defaults to "fits any screen" once; a choice saved here counts as made
     todo.insert("bildformat_v2".into(), "1".into());
@@ -423,6 +438,7 @@ fn settings_save(st: State<Launcher>, ini: BTreeMap<String, String>, start: Star
         out.push_str(&format!("{fk}={fv}\n"));
     }
     write_atomic(&p, &out)?;
+    if let Some(z) = target { let _ = write_atomic(&target_file(), &z); }
 
     let b = |x: bool| if x { "1" } else { "0" };
     write_atomic(
@@ -451,7 +467,7 @@ async fn pick_iso(app: AppHandle) -> Option<String> {
     let f = app
         .dialog()
         .file()
-        .set_title("TimeSplitters 2 – USA (SLUS-20314) or Europe (SLES-50877)")
+        .set_title("TimeSplitters 2 (USA) – SLUS-20314")
         .add_filter("PS2 disc image (*.iso)", &["iso", "ISO"])
         .blocking_pick_file()?;
     f.into_path().ok().map(|p| p.to_string_lossy().to_string())
@@ -470,6 +486,7 @@ fn setup_start(app: AppHandle, st: State<Launcher>, iso: String) -> Result<(), S
         if *s {
             return Err("setup already running".into());
         }
+        if UPDATING.load(std::sync::atomic::Ordering::SeqCst) { return Err("update is running".into()); }
         *s = true;
     }
     let root = st.root.clone();
@@ -479,22 +496,8 @@ fn setup_start(app: AppHandle, st: State<Launcher>, iso: String) -> Result<(), S
         let emit = |kind: &'static str, value: String| {
             let _ = app.emit("setup", Ev { kind, value });
         };
-        // an incomplete package (wrong download, partial or permission-less extraction) gave a silent failure before
-        let noetig: Vec<PathBuf> = if cfg!(windows) {
-            vec![root.join("toolchain").join("python").join("python.exe"), root.join("tools").join("release").join("first_setup.py"), root.join("toolchain").join("zig").join("zig.exe")]
-        } else {
-            vec![root.join("tools").join("release").join("first_setup.sh"), root.join("toolchain").join("zig").join("zig")]
-        };
-        if let Some(f) = noetig.iter().find(|f| !f.is_file()) {
-            let rel = f.strip_prefix(&root).map(|p| p.display().to_string()).unwrap_or_else(|_| f.display().to_string());
-            emit("line", format!("ERROR missing: app/{rel}"));
-            emit("error", "The package is incomplete. Download TS2-Recomp-<version>-<system> from the Releases page again (not \"Source code\") and extract it completely into a new folder.".into());
-            *app.state::<Launcher>().setup.lock().unwrap() = false;
-            return;
-        }
         let mut c = if cfg!(windows) {
             let mut c = Command::new(root.join("toolchain").join("python").join("python.exe"));
-            appimage_env(&mut c);
             c.arg(root.join("tools").join("release").join("first_setup.py"));
             c
         } else {
@@ -536,6 +539,7 @@ fn setup_start(app: AppHandle, st: State<Launcher>, iso: String) -> Result<(), S
             Err(e) => err = e.to_string(),
         }
         if ok {
+            let _ = std::fs::remove_file(relink_marker(&root));
             emit("done", String::new());
         } else {
             emit("error", format!("{err} (app/build/setup.log)"));
@@ -545,70 +549,6 @@ fn setup_start(app: AppHandle, st: State<Launcher>, iso: String) -> Result<(), S
     Ok(())
 }
 
-// Android APK kit: builds a personal APK for the player's own phone from the game set up on this PC
-// (app/tools/release/android_apk.py: game code for arm64 Android with the package's Zig, packed and signed with a key
-// made once per user). Same line protocol as the setup; "APK <path>" names the result.
-#[tauri::command]
-fn android_apk(app: AppHandle, st: State<Launcher>) -> Result<(), String> {
-    {
-        let mut s = st.setup.lock().unwrap();
-        if *s {
-            return Err("setup already running".into());
-        }
-        *s = true;
-    }
-    let root = st.root.clone();
-    std::thread::spawn(move || {
-        let emit = |kind: &'static str, value: String| {
-            let _ = app.emit("apk", Ev { kind, value });
-        };
-        let mut c = if cfg!(windows) {
-            Command::new(root.join("toolchain").join("python").join("python.exe"))
-        } else {
-            Command::new("python3")
-        };
-        appimage_env(&mut c);
-        c.arg(root.join("tools").join("release").join("android_apk.py")).arg(&root);
-        c.current_dir(&root).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-        hide_console(&mut c);
-        let (mut ok, mut err, mut apk) = (false, String::new(), String::new());
-        match c.spawn() {
-            Ok(mut ch) => {
-                if let Some(out) = ch.stdout.take() {
-                    for line in BufReader::new(out).lines().map_while(Result::ok) {
-                        let l = line.trim_end();
-                        if let Some(v) = l.strip_prefix("PROGRESS ") {
-                            emit("pct", v.trim().into());
-                        } else if let Some(v) = l.strip_prefix("STEP ") {
-                            emit("step", v.into());
-                        } else if let Some(v) = l.strip_prefix("ERROR ") {
-                            err = v.into();
-                            emit("line", l.into());
-                        } else if let Some(v) = l.strip_prefix("APK ") {
-                            apk = v.into();
-                        } else if l == "DONE" {
-                            ok = true;
-                        } else if !l.is_empty() {
-                            emit("line", l.into());
-                        }
-                    }
-                }
-                let code = ch.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
-                if !ok && err.is_empty() {
-                    err = format!("exit code {code}");
-                }
-            }
-            Err(e) => err = e.to_string(),
-        }
-        if ok {
-            emit("done", apk);
-        } else {
-            emit("error", err);
-        }
-        *app.state::<Launcher>().setup.lock().unwrap() = false;
-    });
-    Ok(())
-}
 
 // ---------------------------------------------------------------- Automatische Updates
 // Each release carries per platform update-<plat>.json (version, flags, every updatable file with SHA-256) and
@@ -632,22 +572,25 @@ struct UpdManifest {
     files: Vec<UpdFile>,
 }
 #[derive(Serialize, Default)]
-struct UpdInfo { available: bool, version: String, critical: bool, rebuild: bool, changed: usize, bytes: u64, download: u64, delta: bool, notes: String, error: String }
+struct UpdInfo { available: bool, version: String, critical: bool, rebuild: bool, changed: usize, bytes: u64, notes: String, error: String }
 
 struct UpdState { manifest: Option<UpdManifest>, zip_url: String, delta_url: String, changed: Vec<UpdFile> }
+// 22 Dec 2026 (review): true while an update is being downloaded and installed; Play and Setup wait for it
+static UPDATING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static UPD: Mutex<UpdState> = Mutex::new(UpdState { manifest: None, zip_url: String::new(), delta_url: String::new(), changed: Vec::new() });
 
 fn upd_plat() -> &'static str { if cfg!(windows) { "windows" } else { "linux" } }
 
 fn http_get(url: &str, limit: u64) -> Result<Vec<u8>, String> { http_get_cb(url, limit, &|_, _| {}) }
 
-// same as http_get, reports (bytes so far, total bytes or 0) while downloading
+// 22 Dec 2026 (review): taken over again from the launcher of 1.5.5 (lost in the 1.6 redesign). The redesign had one overall
+// limit of 120 s for the whole download: the update package is 144 MB (Windows) / 220 MB (Linux), so every line slower than
+// about 10 / 15 Mbit/s ended in "timed out" and the update never installed.
+// No overall time limit: the connection may take 20 s, every single read 60 s - a dead line still ends the download.
 fn http_get_cb(url: &str, limit: u64, cb: &dyn Fn(u64, u64)) -> Result<Vec<u8>, String> {
     let ok = url.starts_with(&format!("https://api.github.com/repos/{REPO_NAME}/"))
         || url.starts_with(&format!("https://github.com/{REPO_NAME}/releases/download/"));
     if !ok { return Err("url not allowed".into()); }
-    // no overall time limit: a full update package is ~115 MB and a slow line needs longer than two minutes.
-    // The connection may take 20 s, every single read 60 s - a dead line still ends the download.
     let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(20)).timeout_read(Duration::from_secs(60)).build();
     let r = agent.get(url)
         .set("User-Agent", concat!("TS2-Launcher/", env!("CARGO_PKG_VERSION")))
@@ -659,15 +602,17 @@ fn http_get_cb(url: &str, limit: u64, cb: &dyn Fn(u64, u64)) -> Result<Vec<u8>, 
     use std::io::Read;
     let mut rd = r.into_reader().take(limit);
     let mut buf = vec![0u8; 256 * 1024];
-    let mut last = std::time::Instant::now();
+    let mut last = Instant::now();
     cb(0, total);
     loop {
         let n = rd.read(&mut buf).map_err(|e| e.to_string())?;
         if n == 0 { break; }
         v.extend_from_slice(&buf[..n]);
-        if last.elapsed() >= Duration::from_millis(250) { cb(v.len() as u64, total); last = std::time::Instant::now(); }
+        if last.elapsed() >= Duration::from_millis(250) { cb(v.len() as u64, total); last = Instant::now(); }
     }
     cb(v.len() as u64, total);
+    // a connection that ends early must not look like a finished download
+    if total > 0 && (v.len() as u64) < total.min(limit) { return Err(format!("download incomplete ({} of {} bytes)", v.len(), total)); }
     Ok(v)
 }
 
@@ -680,8 +625,22 @@ fn sha256_hex(data: &[u8]) -> String {
 // "1.1.0" > "1.1.0-dev7" > "1.1.0-dev6" > "1.0.1"
 fn ver_key(v: &str) -> (Vec<u64>, u64) {
     let v = v.trim().trim_start_matches('v');
-    let (basis, vor) = match v.split_once('-') { Some((b, r)) => (b, r.trim_start_matches("dev").trim_start_matches("rc").parse::<u64>().unwrap_or(0)), None => (v, u64::MAX) };
-    (basis.split('.').map(|x| x.parse().unwrap_or(0)).collect(), vor)
+    // pre-release part: "rc24", "dev3", "beta2" or "beta2c" (18 Dec 2026: beta letters count, so beta2d is newer than beta2c)
+    let vor_wert = |r: &str| -> u64 {
+        let r = r.trim_start_matches("dev").trim_start_matches("rc").trim_start_matches("beta");
+        let ziffern: String = r.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let buchstabe = r[ziffern.len()..].chars().next().filter(|c| c.is_ascii_lowercase()).map(|c| c as u64 - 'a' as u64 + 1).unwrap_or(0);
+        ziffern.parse::<u64>().unwrap_or(0) * 100 + buchstabe
+    };
+    let (basis, vor) = match v.split_once('-') { Some((b, r)) => (b, vor_wert(r)), None => (v, u64::MAX) };
+    // 22 Dec 2026 (review): "1.6.6a" counted as 1.6.0 (the part "6a" is no number), so a letter release would never have
+    // been offered as an update. Each part is its number times 100 plus the letter (a = 1): 1.6.6 < 1.6.6a < 1.6.6b < 1.6.7.
+    let teil = |x: &str| -> u64 {
+        let ziffern: String = x.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let buchstabe = x[ziffern.len()..].chars().next().filter(|c| c.is_ascii_lowercase()).map(|c| c as u64 - 'a' as u64 + 1).unwrap_or(0);
+        ziffern.parse::<u64>().unwrap_or(0) * 100 + buchstabe
+    };
+    (basis.split('.').map(teil).collect(), vor)
 }
 fn ver_newer(a: &str, b: &str) -> bool {
     let ((x, xv), (y, yv)) = (ver_key(a), ver_key(b));
@@ -706,30 +665,66 @@ fn changed_files(pkg: &Path, m: &UpdManifest) -> Vec<UpdFile> {
     }).cloned().collect()
 }
 
+// `TS2-Launcher --update-from <update-*.json> <update-*.zip>` (tests; taken over again from the launcher of 1.5.5): installs an
+// update from local files with the launcher's own code (same file comparison, save backup, verify and install step as the
+// Update button). Result in app/build/launcher_update.txt, exit code 0 = installed.
+fn headless_update(root: &Path, json: &str, zip: &str) -> i32 {
+    let mut log = String::new();
+    let r = (|| -> Result<String, String> {
+        let m: UpdManifest = serde_json::from_slice(&std::fs::read(json).map_err(|e| format!("{json}: {e}"))?).map_err(|e| e.to_string())?;
+        let local = game_version(root);
+        let pkg = pkg_dir(root);
+        let changed = changed_files(&pkg, &m);
+        log.push_str(&format!("local {local} | package {} | newer {} | changed {} of {} | critical {} rebuild {}\n", m.version, ver_newer(&m.version, &local), changed.len(), m.files.len(), m.critical, m.rebuild));
+        let b = backup_saves(root)?;
+        log.push_str(&format!("backup {} entries\n", std::fs::read_dir(&b).map(|r| r.count()).unwrap_or(0)));
+        let data = std::fs::read(zip).map_err(|e| format!("{zip}: {e}"))?;
+        let neu = install_core(&pkg, &m, data, &changed, &|_, _| {})?;
+        let rest = changed_files(&pkg, &m).len();
+        if rest != 0 { return Err(format!("{rest} files still differ after the install")); }
+        Ok(format!("OK version {} | launcher replaced {} | files still different 0", game_version(root), neu))
+    })();
+    let (code, line) = match r { Ok(t) => (0, t), Err(e) => (1, format!("ERROR {e}")) };
+    log.push_str(&line); log.push('\n');
+    let _ = std::fs::create_dir_all(root.join("build"));
+    let _ = std::fs::write(root.join("build").join("launcher_update.txt"), &log);
+    print!("{log}");
+    code
+}
+
 fn pkg_dir(root: &Path) -> PathBuf { root.parent().map(Path::to_path_buf).unwrap_or_else(|| root.to_path_buf()) }
 
 #[tauri::command]
 async fn update_check(st: State<'_, Launcher>) -> Result<UpdInfo, String> {
     let root = st.root.clone();
-    tauri::async_runtime::spawn_blocking(move || upd_check_core(&root)).await.map_err(|e| e.to_string())
-}
-
-fn upd_check_core(root: &Path) -> UpdInfo {
-    {
-        let root = root.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
         let mut info = UpdInfo::default();
-        let rel = match http_get(&format!("https://api.github.com/repos/{REPO_NAME}/releases/latest"), 4_000_000) {
+        // 18 Dec 2026 (user: the next updates come through the beta client by themselves): a beta installation looks at the
+        // newest release with an update package, pre-releases included; a stable one keeps following "latest" only
+        let local0 = game_version(&root);
+        let ist_beta = local0.contains("-beta");
+        let url = if ist_beta { format!("https://api.github.com/repos/{REPO_NAME}/releases?per_page=20") } else { format!("https://api.github.com/repos/{REPO_NAME}/releases/latest") };
+        let rel = match http_get(&url, 8_000_000) {
             Ok(v) => v, Err(e) => { info.error = e; return info; }
         };
         let rel: serde_json::Value = match serde_json::from_slice(&rel) { Ok(v) => v, Err(e) => { info.error = e.to_string(); return info; } };
+        let rel = if ist_beta {
+            let hat_paket = |r: &serde_json::Value| r["assets"].as_array().map(|a| a.iter().any(|x| x["name"].as_str() == Some(&format!("update-{}.json", upd_plat())))).unwrap_or(false);
+            let mut best: Option<serde_json::Value> = None;
+            for r in rel.as_array().cloned().unwrap_or_default() {
+                if r["draft"].as_bool().unwrap_or(false) || !hat_paket(&r) { continue; }
+                let tag = r["tag_name"].as_str().unwrap_or("").to_string();
+                let besser = match &best { None => true, Some(b) => ver_newer(&tag, b["tag_name"].as_str().unwrap_or("")) };
+                if besser { best = Some(r); }
+            }
+            match best { Some(b) => b, None => { info.error = "no update package in the releases".into(); return info; } }
+        } else { rel };
         let (mut man_url, mut zip_url, mut delta_url) = (String::new(), String::new(), String::new());
-        let (mut zip_size, mut delta_size) = (0u64, 0u64);
         if let Some(a) = rel["assets"].as_array() {
             for x in a {
                 let n = x["name"].as_str().unwrap_or("");
                 let u = x["browser_download_url"].as_str().unwrap_or("").to_string();
-                let sz = x["size"].as_u64().unwrap_or(0);
-                if n == format!("update-{}.json", upd_plat()) { man_url = u; } else if n == format!("update-{}.zip", upd_plat()) { zip_url = u; zip_size = sz; } else if n == format!("update-{}-delta.zip", upd_plat()) { delta_url = u; delta_size = sz; }
+                if n == format!("update-{}.json", upd_plat()) { man_url = u; } else if n == format!("update-{}.zip", upd_plat()) { zip_url = u; } else if n == format!("update-{}-delta.zip", upd_plat()) { delta_url = u; }
             }
         }
         if man_url.is_empty() || zip_url.is_empty() { info.error = "no update package in the latest release".into(); return info; }
@@ -738,24 +733,21 @@ fn upd_check_core(root: &Path) -> UpdInfo {
         };
         let local = game_version(&root);
         let pkg = pkg_dir(&root);
-        // compare the files only when the release is newer (hashing the whole package on every start is wasted work)
-        let neuer = ver_newer(&m.version, &local);
-        let changed: Vec<UpdFile> = if neuer { changed_files(&pkg, &m) } else { Vec::new() };
+        let changed = changed_files(&pkg, &m);
         info.version = m.version.clone();
         info.critical = m.critical;
         info.rebuild = m.rebuild;
         info.notes = m.notes.clone();
         info.changed = changed.len();
         info.bytes = changed.iter().map(|f| f.size).sum();
-        info.available = neuer && !changed.is_empty();
+        info.available = ver_newer(&m.version, &local) && !changed.is_empty();
         let mut u = UPD.lock().unwrap();
         // the small delta package is enough when every file this installation needs is in it
         let delta_reicht = !delta_url.is_empty() && changed.iter().all(|f| m.delta.contains(&f.path));
-        info.delta = delta_reicht;
-        info.download = if delta_reicht { delta_size } else { zip_size };
+        if delta_reicht { info.bytes = info.bytes.min(changed.iter().map(|f| f.size).sum()); }
         u.manifest = Some(m); u.zip_url = if delta_reicht { delta_url } else { zip_url }; u.delta_url = String::new(); u.changed = changed;
         info
-    }
+    }).await.map_err(|e| e.to_string())
 }
 
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -797,41 +789,36 @@ struct UpdEv { kind: &'static str, value: String }
 fn update_install(app: AppHandle, st: State<Launcher>) -> Result<(), String> {
     let root = st.root.clone();
     if *st.game.lock().unwrap() { return Err("game is running".into()); }
-    if UPD.lock().unwrap().manifest.is_none() { return Err("no update checked".into()); }
-    std::thread::spawn(move || {
-        let emit = |kind: &'static str, value: String| { let _ = app.emit("update", UpdEv { kind, value }); };
-        match upd_install_run(&root, &emit) { Ok(flags) => emit("done", flags), Err(e) => emit("error", e) }
-    });
-    Ok(())
-}
-
-// the whole update after a check: backup, download (with progress), verify, install. Returns the flags for the UI.
-// Events: step backup|download|verify|install|finish, pct 0-100, dl "done/total", file "i/n path", info text
-fn upd_install_run(root: &Path, emit: &dyn Fn(&'static str, String)) -> Result<String, String> {
+    if *st.setup.lock().unwrap() { return Err("setup is running".into()); }   // 22 Dec 2026 (review): no update into a running setup
+    // 23 Dec 2026 (code check): ts2-server is one of the updated files; Windows cannot replace it while it runs, the update
+    // stopped half-way with a mixed set of files
+    if host_running(st.clone()) { return Err("your own server is running, please stop it first".into()); }
     let (m, zip_url, changed) = {
         let u = UPD.lock().unwrap();
         (u.manifest.clone().ok_or("no update checked")?, u.zip_url.clone(), u.changed.clone())
     };
-    emit("step", "backup".into());
-    emit("pct", "1".into());
-    let dst = backup_saves(root)?;
-    let n = std::fs::read_dir(&dst).map(|r| r.count()).unwrap_or(0);
-    emit("info", format!("backup:{n}"));
-    emit("pct", "4".into());
-    emit("step", "download".into());
-    let name = zip_url.rsplit('/').next().unwrap_or("").to_string();
-    emit("info", format!("package:{name}"));
-    let data = http_get_cb(&zip_url, 2_000_000_000, &|done, total| {
-        emit("dl", format!("{done}/{total}"));
-        if total > 0 { emit("pct", format!("{}", 5 + 55 * done.min(total) / total)); }
-    })?;
-    emit("pct", "60".into());
-    let neu = install_core(&pkg_dir(root), &m, data, &changed, emit)?;
-    emit("step", "finish".into());
-    emit("pct", "100".into());
-    // relink only when files the game is linked from were replaced (a launcher-only update starts right away)
-    let relink = m.critical || (m.rebuild && changed.iter().any(|f| is_link_input(&f.path)));
-    Ok(format!("{}{}", if relink { "rebuild" } else { "" }, if neu { ",restart" } else { "" }))
+    if UPDATING.swap(true, std::sync::atomic::Ordering::SeqCst) { return Err("update already running".into()); }
+    std::thread::spawn(move || {
+        let emit = |kind: &'static str, value: String| { let _ = app.emit("update", UpdEv { kind, value }); };
+        let r = (|| -> Result<bool, String> {
+            emit("step", "backup".into());
+            backup_saves(&root)?;
+            emit("step", "download".into());
+            let data = http_get_cb(&zip_url, 2_000_000_000, &|done, total| {
+                if total > 0 { emit("pct", format!("{}", 5 + 55 * done.min(total) / total)); }
+            })?;
+            emit("pct", "60".into());
+            let neu = install_core(&pkg_dir(&root), &m, data, &changed, &|k, v| emit(k, v))?;
+            if (m.rebuild || m.critical) && current_build(&root).is_some() { let _ = std::fs::write(relink_marker(&root), format!("{}\n", m.version)); }
+            Ok(neu)
+        })();
+        UPDATING.store(false, std::sync::atomic::Ordering::SeqCst);
+        match r {
+            Ok(neu) => emit("done", format!("{}{}", if m.rebuild || m.critical { "rebuild" } else { "" }, if neu { ",restart" } else { "" })),
+            Err(e) => emit("error", e),
+        }
+    });
+    Ok(())
 }
 
 // extract + verify everything into a staging folder first (nothing in place is touched if a single file is wrong),
@@ -840,8 +827,6 @@ fn install_core(pkg: &Path, m: &UpdManifest, data: Vec<u8>, changed: &[UpdFile],
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(data)).map_err(|e| e.to_string())?;
     let stage = pkg.join(".update_staging");
     let _ = std::fs::remove_dir_all(&stage);
-    emit("step", "verify".into());
-    let n = changed.len().max(1);
     for (i, f) in changed.iter().enumerate() {
         if !upd_path_ok(&f.path) { return Err(format!("path not allowed: {}", f.path)); }
         let mut e = z.by_name(&f.path).map_err(|_| format!("missing in package: {}", f.path))?;
@@ -858,15 +843,11 @@ fn install_core(pkg: &Path, m: &UpdManifest, data: Vec<u8>, changed: &[UpdFile],
             let mode = if f.mode != 0 { f.mode } else { e.unix_mode().unwrap_or(0o644) };
             let _ = std::fs::set_permissions(&t, std::fs::Permissions::from_mode(mode & 0o777));
         }
-        emit("file", format!("{}/{}/{}", i + 1, changed.len(), f.path));
-        emit("pct", format!("{}", 60 + 25 * (i + 1) / n));
+        emit("pct", format!("{}", 60 + 30 * (i + 1) / changed.len().max(1)));
     }
-    emit("step", "install".into());
     let exe = self_exe();
     let mut launcher_neu = false;
-    for (i, f) in changed.iter().enumerate() {
-        emit("file", format!("{}/{}/{}", i + 1, changed.len(), f.path));
-        emit("pct", format!("{}", 85 + 14 * (i + 1) / n));
+    for f in changed {
         let src = stage.join(&f.path);
         let dst = pkg.join(&f.path);
         if let Some(d) = dst.parent() { std::fs::create_dir_all(d).map_err(|e| e.to_string())?; }
@@ -876,12 +857,7 @@ fn install_core(pkg: &Path, m: &UpdManifest, data: Vec<u8>, changed: &[UpdFile],
             std::fs::rename(&dst, &old).map_err(|e| e.to_string())?;
             launcher_neu = true;
         }
-        std::fs::rename(&src, &dst).or_else(|_| std::fs::copy(&src, &dst).map(|_| ())).or_else(|_| {
-            // in use (Windows: a loaded DLL cannot be overwritten, but it can be renamed): move the old file aside
-            let old = PathBuf::from(format!("{}.old", dst.display()));
-            let _ = std::fs::remove_file(&old);
-            std::fs::rename(&dst, &old).and_then(|_| std::fs::rename(&src, &dst).or_else(|_| std::fs::copy(&src, &dst).map(|_| ())))
-        }).map_err(|e| format!("{}: {e}", f.path))?;
+        std::fs::rename(&src, &dst).or_else(|_| std::fs::copy(&src, &dst).map(|_| ())).map_err(|e| format!("{}: {e}", f.path))?;
     }
     let _ = std::fs::write(pkg.join("VERSION"), format!("{}\n", m.version));
     let _ = std::fs::remove_dir_all(&stage);
@@ -916,20 +892,21 @@ fn log_tail(p: &Path, n: usize) -> String {
 }
 
 #[tauri::command]
-fn play(app: AppHandle, st: State<Launcher>, lobby: Option<u32>, browser: Option<bool>) -> Result<(), String> {
+fn play(app: AppHandle, st: State<Launcher>) -> Result<(), String> {
     {
         let mut g = st.game.lock().unwrap();
         if *g {
             return Err("game already running".into());
         }
+        if *st.setup.lock().unwrap() { return Err("setup is running".into()); }   // 22 Dec 2026 (review)
+        if UPDATING.load(std::sync::atomic::Ordering::SeqCst) { return Err("update is running".into()); }
         *g = true;
     }
     let root = st.root.clone();
     let start = read_start(&root);
     let b = |x: bool| if x { "1" } else { "0" };
     let mut c = if cfg!(windows) {
-        let mut c = Command::new("powershell");
-        appimage_env(&mut c);
+        let mut c = powershell_cmd();
         c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"])
             .arg(root.join("tools").join("release").join("TS2-Recomp.ps1"))
             .arg("-Play");
@@ -945,11 +922,8 @@ fn play(app: AppHandle, st: State<Launcher>, lobby: Option<u32>, browser: Option
         .env("PS2XGS_FULLSCREEN", b(start.fullscreen))
         .env("TS2_LETTERBOX", b(start.letterbox))
         .env("TS2_EDITION", if start.edition == "onlineplus" && start.editions != "original" { "onlineplus" } else { "original" })
-        .env("TS2_LAUNCHER", "1")
-        // Online: join a game picked in the launcher, or open the in-game server browser right after the profile
-        .env("TS2_LOBBY_JOIN", lobby.map(|l| l.to_string()).unwrap_or_default())
-        .env("TS2_ONLINE_START", if browser.unwrap_or(false) || lobby.is_some() { "1" } else { "" })
         .env("TS2_GAME_LANGUAGE", if gl_ok(&start.game_lang) { start.game_lang.as_str() } else { "en" })
+        .env("TS2_LAUNCHER", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -1028,6 +1002,32 @@ fn query_one(addr: &str, nonce: u32) -> SrvInfo {
     let mut q = [0u8; 8];
     q[..4].copy_from_slice(b"T2IN");
     q[4..].copy_from_slice(&nonce.to_le_bytes());
+    // 9 Dec (Discord: pings to Singapore looked far too high): one packet alone often hits a slow first route lookup or a
+    // busy moment; the list now shows the best of up to three round trips (the server answers at once, poll based).
+    let mut best: Option<u32> = None;
+    for versuch in 0..3u32 {
+        let t1 = Instant::now();
+        if sock.send_to(&q, sa).is_err() {
+            break;
+        }
+        let mut b2 = [0u8; 512];
+        let frist = if versuch == 0 { 1500 } else { 600 };
+        let mut ok = false;
+        while t1.elapsed() < Duration::from_millis(frist) {
+            let Ok((n, from)) = sock.recv_from(&mut b2) else { break };
+            if from.port() == sa.port() && n >= 15 && &b2[..4] == b"T2IN" && b2[4..8] == nonce.to_le_bytes() {
+                ok = true;
+                break;
+            }
+        }
+        if !ok {
+            if versuch == 0 { return r; }
+            break;
+        }
+        let ms = t1.elapsed().as_millis() as u32;
+        best = Some(best.map_or(ms, |b| b.min(ms)));
+        std::thread::sleep(Duration::from_millis(40));
+    }
     let t0 = Instant::now();
     if sock.send_to(&q, sa).is_err() {
         return r;
@@ -1047,7 +1047,8 @@ fn query_one(addr: &str, nonce: u32) -> SrvInfo {
         let mut parts = rest.splitn(2, |c| *c == 0);
         r.name = String::from_utf8_lossy(parts.next().unwrap_or_default()).chars().take(64).collect();
         r.motd = String::from_utf8_lossy(parts.next().unwrap_or_default()).trim_end_matches('\0').chars().take(160).collect();
-        r.ping = t0.elapsed().as_millis() as u32;
+        let jetzt = t0.elapsed().as_millis() as u32;
+        r.ping = best.map_or(jetzt, |b| b.min(jetzt));
         r.ok = true;
         break;
     }
@@ -1096,58 +1097,6 @@ async fn query_board(addr: String) -> Vec<TopEntry> {
     .unwrap_or_default()
 }
 
-// Issue #44: gateways in the own network show up without typing an address. One broadcast "T2IN"+nonce to
-// 255.255.255.255 on the default port (the gateway answers it like the unicast query, see Bridge.cpp online::lanSuchen).
-fn lan_search(nonce: u32) -> Vec<SrvInfo> {
-    let mut out: Vec<SrvInfo> = Vec::new();
-    let Ok(port) = DEFAULT_PORT.parse::<u16>() else { return out };
-    let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else { return out };
-    if sock.set_broadcast(true).is_err() {
-        return out;
-    }
-    let _ = sock.set_read_timeout(Some(Duration::from_millis(200)));
-    let mut q = [0u8; 8];
-    q[..4].copy_from_slice(b"T2IN");
-    q[4..].copy_from_slice(&nonce.to_le_bytes());
-    let t0 = Instant::now();
-    // 255.255.255.255 is not delivered back to the own PC on Linux: a gateway hosted on this PC is asked at 127.0.0.1
-    let a = sock.send_to(&q, ("255.255.255.255", port)).is_ok();
-    let l = sock.send_to(&q, ("127.0.0.1", port)).is_ok();
-    if !a && !l {
-        return out;
-    }
-    let mut b = [0u8; 512];
-    while t0.elapsed() < Duration::from_millis(900) {
-        let Ok((n, from)) = sock.recv_from(&mut b) else { continue };
-        if n < 15 || &b[..4] != b"T2IN" || b[4..8] != nonce.to_le_bytes() {
-            continue;
-        }
-        let addr = format!("{}:{}", from.ip(), from.port());
-        if out.iter().any(|x| x.addr == addr) {
-            continue;
-        }
-        let u16le = |p: usize| u16::from_le_bytes([b[p], b[p + 1]]);
-        let rest = &b[15..n];
-        let mut parts = rest.splitn(2, |c| *c == 0);
-        let name: String = String::from_utf8_lossy(parts.next().unwrap_or_default()).chars().take(58).collect();
-        out.push(SrvInfo {
-            addr,
-            ok: true,
-            proto: u16le(8),
-            players: u16le(10),
-            max: u16le(12),
-            pw: b[14] != 0,
-            name: format!("{name} (LAN)"),
-            motd: String::from_utf8_lossy(parts.next().unwrap_or_default()).trim_end_matches('\0').chars().take(160).collect(),
-            ping: t0.elapsed().as_millis() as u32,
-        });
-    }
-    // the own gateway answers on 127.0.0.1 and maybe on its LAN address too: keep the LAN address
-    let lan: Vec<(String, String)> = out.iter().filter(|x| !x.addr.starts_with("127.")).map(|x| (x.name.clone(), x.addr.rsplit(':').next().unwrap_or("").to_string())).collect();
-    out.retain(|x| !(x.addr.starts_with("127.") && lan.iter().any(|(n, p)| *n == x.name && p.as_str() == x.addr.rsplit(':').next().unwrap_or(""))));
-    out
-}
-
 #[tauri::command]
 async fn query_servers(addrs: Vec<String>) -> Vec<SrvInfo> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -1159,61 +1108,8 @@ async fn query_servers(addrs: Vec<String>) -> Vec<SrvInfo> {
                 .enumerate()
                 .map(|(i, a)| s.spawn(move || query_one(a, seed ^ (i as u32).wrapping_mul(2654435761))))
                 .collect();
-            let lan = s.spawn(move || lan_search(seed ^ 0x4C41_4E00));
-            let mut res: Vec<SrvInfo> = hs.into_iter().filter_map(|h| h.join().ok()).collect();
-            for l in lan.join().unwrap_or_default() {
-                match res.iter_mut().find(|x| x.addr == l.addr) {
-                    Some(x) if !x.ok => *x = l,
-                    Some(_) => {}
-                    None => res.push(l),
-                }
-            }
-            res
+            hs.into_iter().filter_map(|h| h.join().ok()).collect()
         })
-    })
-    .await
-    .unwrap_or_default()
-}
-
-#[derive(Serialize)]
-struct LobbyInfo {
-    session: u32,
-    host: String,
-    players: u32,
-}
-
-// The games (lobbies) on a gateway: UDP query "T2LB" + nonce, answer "session\thost\tplayers\n" per game
-#[tauri::command]
-async fn query_lobbies(addr: String) -> Vec<LobbyInfo> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut out = Vec::new();
-        let (host, port) = split_addr(&addr);
-        let Ok(port) = port.parse::<u16>() else { return out };
-        let Ok(mut it) = (host.as_str(), port).to_socket_addrs() else { return out };
-        let Some(sa) = it.next() else { return out };
-        let Ok(sock) = UdpSocket::bind(if sa.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" }) else { return out };
-        let _ = sock.set_read_timeout(Some(Duration::from_millis(1200)));
-        let nonce: u32 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(13);
-        let mut q = [0u8; 8];
-        q[..4].copy_from_slice(b"T2LB");
-        q[4..].copy_from_slice(&nonce.to_le_bytes());
-        if sock.send_to(&q, sa).is_err() { return out; }
-        let mut b = [0u8; 2048];
-        let t0 = Instant::now();
-        while t0.elapsed() < Duration::from_millis(1200) {
-            let Ok((n, from)) = sock.recv_from(&mut b) else { break };
-            if from.port() != sa.port() || n < 8 || &b[..4] != b"T2LB" || b[4..8] != nonce.to_le_bytes() { continue; }
-            for l in String::from_utf8_lossy(&b[8..n]).lines().take(64) {
-                let f: Vec<&str> = l.split('\t').collect();
-                if f.len() >= 3 {
-                    if let Ok(session) = f[0].parse::<u32>() {
-                        out.push(LobbyInfo { session, host: f[1].chars().take(20).collect(), players: f[2].parse().unwrap_or(1) });
-                    }
-                }
-            }
-            break;
-        }
-        out
     })
     .await
     .unwrap_or_default()
@@ -1295,21 +1191,30 @@ fn host_running(st: State<Launcher>) -> bool {
 
 // ---------------------------------------------------------------- Ordner, Links, Verknüpfung
 
+// 22 Dec 2026 (review): started from the AppImage, the file manager / browser opened from here inherited the AppImage's
+// library paths (the same trap as the game and the setup, issue #64). On Linux they are opened with the cleaned environment.
+#[cfg(target_os = "linux")]
+fn xdg_open(ziel: &str) -> bool {
+    if std::env::var_os("APPDIR").is_none() { return false; }
+    let mut c = Command::new("xdg-open");
+    appimage_env(&mut c);
+    c.arg(ziel).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok()
+}
+#[cfg(not(target_os = "linux"))]
+fn xdg_open(_ziel: &str) -> bool { false }
+
 #[tauri::command]
 fn open_path(app: AppHandle, st: State<Launcher>, what: String) -> Result<(), String> {
     let p = match what.as_str() {
         "folder" => st.root.parent().map(Path::to_path_buf).unwrap_or_else(|| st.root.clone()),
         "config" => cfg_dir(),
-        "android" => {
-            let a = st.root.join("build").join("android");
-            if a.is_dir() { a } else { st.root.join("build") }
-        }
         "log" => {
             let l = st.root.join("build").join("play.log");
             if l.is_file() { l } else { st.root.join("build") }
         }
         _ => return Err("unknown".into()),
     };
+    if xdg_open(&p.to_string_lossy()) { return Ok(()); }
     app.opener().open_path(p.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
 
@@ -1318,6 +1223,7 @@ fn open_url(app: AppHandle, url: String) -> Result<(), String> {
     if !url.starts_with("https://") {
         return Err("only https".into());
     }
+    if xdg_open(&url) { return Ok(()); }
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
@@ -1331,8 +1237,7 @@ fn make_shortcut(st: State<Launcher>) -> Result<(), String> {
             exe.display().to_string().replace('\'', "''"),
             top.display().to_string().replace('\'', "''")
         );
-        let mut c = Command::new("powershell");
-        appimage_env(&mut c);
+        let mut c = powershell_cmd();
         c.args(["-NoProfile", "-Command", &script]);
         c
     } else {
@@ -1354,109 +1259,34 @@ fn quit_launcher(app: tauri::AppHandle) {
 
 // ----------------------------------------------------------------
 
-// `TS2-Launcher --setup <iso>` (tests): runs the setup exactly the way the Setup button does (same child process, same
-// flags: no console window, stdin and stderr closed, stdout piped) without the window. Lines go to
-// app/build/launcher_setup.txt; exit code 0 = DONE seen. Found necessary by issue #4: the Windows test ran the setup
-// through the script, never through the launcher.
-fn headless_setup(root: &PathBuf, iso: &str) -> i32 {
-    use std::io::Write;
-    let _ = std::fs::create_dir_all(root.join("build"));
-    let mut logf = std::fs::File::create(root.join("build").join("launcher_setup.txt")).ok();
-    let mut c = if cfg!(windows) {
-        let mut c = Command::new(root.join("toolchain").join("python").join("python.exe"));
-        appimage_env(&mut c);
-        c.arg(root.join("tools").join("release").join("first_setup.py"));
-        c
-    } else {
-        let mut c = Command::new("bash");
-        appimage_env(&mut c);
-        c.arg(root.join("tools").join("release").join("first_setup.sh"));
-        c
-    };
-    c.arg(iso).current_dir(root).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-    hide_console(&mut c);
-    let mut ok = false;
-    match c.spawn() {
-        Ok(mut ch) => {
-            if let Some(out) = ch.stdout.take() {
-                for line in BufReader::new(out).lines().map_while(Result::ok) {
-                    if line.trim_end() == "DONE" { ok = true; }
-                    if let Some(f) = logf.as_mut() { let _ = writeln!(f, "{}", line.trim_end()); let _ = f.flush(); }
-                }
-            }
-            let code = ch.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
-            if let Some(f) = logf.as_mut() { let _ = writeln!(f, "exit code {code}"); }
-        }
-        Err(e) => { if let Some(f) = logf.as_mut() { let _ = writeln!(f, "spawn failed: {e}"); } }
-    }
-    if ok { 0 } else { 1 }
-}
-
-// `TS2-Launcher --update-from <update-*.json> <update-*.zip>` (tests): installs an update from local files the way the
-// Update button does (same file comparison, save backup and install step); result in app/build/launcher_update.txt
-fn headless_update(root: &Path, js: &str, zp: &str) -> i32 {
-    let pkg = pkg_dir(root);
-    let r = (|| -> Result<String, String> {
-        let m: UpdManifest = serde_json::from_slice(&std::fs::read(js).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        let changed = changed_files(&pkg, &m);
-        if changed.is_empty() { return Ok(format!("nothing to do ({})", m.version)); }
-        backup_saves(root)?;
-        let neu = install_core(&pkg, &m, std::fs::read(zp).map_err(|e| e.to_string())?, &changed, &|_, _| {})?;
-        Ok(format!("installed {} ({} files){}{}", m.version, changed.len(), if m.rebuild || m.critical { ", rebuild" } else { "" }, if neu { ", launcher replaced" } else { "" }))
-    })();
-    let (code, line) = match r { Ok(t) => (0, t), Err(e) => (1, format!("ERROR {e}")) };
-    let exe = self_exe().map(|p| p.display().to_string()).unwrap_or_default();
-    let txt = format!("{line}\nlauncher file: {exe}\n");
-    print!("{txt}");
-    let _ = std::fs::create_dir_all(root.join("build"));
-    let _ = std::fs::write(root.join("build").join("launcher_update.txt"), txt);
-    code
-}
-
-// `TS2-Launcher --update-online` (tests): the real update path of the Update button (GitHub check, backup, download with
-// progress, verify, install) without the window; every event goes to stdout and app/build/launcher_update_online.txt
-fn headless_update_online(root: &Path) -> i32 {
-    use std::io::Write;
-    let _ = std::fs::create_dir_all(root.join("build"));
-    let logf = std::sync::Mutex::new(std::fs::File::create(root.join("build").join("launcher_update_online.txt")).ok());
-    let last_dl = std::sync::Mutex::new(std::time::Instant::now() - Duration::from_secs(5));
-    let log = |kind: &str, value: &str| {
-        if kind == "dl" || kind == "pct" || kind == "file" {
-            let mut l = last_dl.lock().unwrap();
-            if l.elapsed() < Duration::from_secs(1) { return; }
-            *l = std::time::Instant::now();
-        }
-        let line = format!("{kind} {value}");
-        println!("{line}");
-        if let Some(f) = logf.lock().unwrap().as_mut() { let _ = writeln!(f, "{line}"); }
-    };
-    let info = upd_check_core(root);
-    log("check", &format!("available={} version={} changed={} bytes={} download={} delta={} error={}", info.available, info.version, info.changed, info.bytes, info.download, info.delta, info.error));
-    if !info.available { return if info.error.is_empty() { 0 } else { 1 }; }
-    let r = upd_install_run(root, &|k, v| log(k, &v));
-    match r {
-        Ok(flags) => { log("done", &flags); let after = upd_check_core(root); log("recheck", &format!("available={} version={}", after.available, after.version)); if after.available { 1 } else { 0 } }
-        Err(e) => { log("error", &e); 1 }
-    }
-}
-
 fn main() {
     let root = find_root();
-    {
-        let a: Vec<String> = std::env::args().collect();
-        if a.len() >= 3 && a[1] == "--setup" { std::process::exit(headless_setup(&root, &a[2])); }
-        if a.len() >= 4 && a[1] == "--update-from" { std::process::exit(headless_update(&root, &a[2], &a[3])); }
-        if a.len() >= 2 && a[1] == "--update-online" { std::process::exit(headless_update_online(&root)); }
-        if a.len() >= 2 && a[1] == "--status" { println!("version={} build={:?} stale={}", game_version(&root), current_build(&root), build_stale(&root)); std::process::exit(0); }
-    }
     // leftover of a self-update
     if let Some(e) = self_exe() { let _ = std::fs::remove_file(e.with_extension("old")); }
+    // test hook (release check): print the package folder the launcher found and exit
+    if std::env::args().any(|a| a == "--print-root") {
+        println!("ROOT {}", root.display());
+        println!("VERSION {}", std::fs::read_to_string(root.join("..").join("VERSION")).unwrap_or_else(|_| "?".into()).trim());
+        return;
+    }
+    {
+        let a: Vec<String> = std::env::args().collect();
+        if let Some(i) = a.iter().position(|x| x == "--update-from") {
+            if a.len() > i + 2 { std::process::exit(headless_update(&root, &a[i + 1], &a[i + 2])); }
+            std::process::exit(2);
+        }
+        // test hook: version comparison of this launcher ("--ver-newer A B" prints 1 when A is newer than B)
+        if let Some(i) = a.iter().position(|x| x == "--ver-newer") {
+            if a.len() > i + 2 { println!("{}", if ver_newer(&a[i + 1], &a[i + 2]) { 1 } else { 0 }); }
+            return;
+        }
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(Launcher { root, host: Mutex::new(None), game: Mutex::new(false), setup: Mutex::new(false) })
         .invoke_handler(tauri::generate_handler![
-            status, settings_load, settings_save, pick_iso, setup_start, android_apk, play, query_servers, query_board, query_lobbies, fetch_text,
+            status, settings_load, settings_save, pick_iso, setup_start, play, query_servers, query_board, fetch_text,
             host_start, host_stop, host_running, open_path, open_url, make_shortcut,
             update_check, update_install, last_iso, restart_launcher, quit_launcher,
             profile_list, profile_save, profile_load, profile_delete
@@ -1472,6 +1302,26 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn target_survives_the_game_menu() {
+        use super::*;
+        let m = |v: &[(&str, &str)]| -> BTreeMap<String, String> { v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect() };
+        let kept = m(&[("ziel_aufloesung", "auto"), ("fsr_leistung", "0"), ("eigene_aufloesung", "3"), ("fsr", "0")]);
+        let mut a = m(&[("eigene_aufloesung", "3")]); target_restore(&mut a, &kept);
+        assert_eq!(a.get("ziel_aufloesung").map(String::as_str), Some("auto"));              // the game saved, step unchanged
+        let mut b = m(&[("eigene_aufloesung", "2")]); target_restore(&mut b, &kept);
+        assert!(!b.contains_key("ziel_aufloesung"));                                          // another step chosen in the game
+        let mut c = m(&[("eigene_aufloesung", "3"), ("ziel_aufloesung", "1080")]); target_restore(&mut c, &kept);
+        assert_eq!(c["ziel_aufloesung"], "1080");                                             // the file has its own
+        let mut d = m(&[("eigene_aufloesung", "2")]); target_restore(&mut d, &m(&[])); assert_eq!(d.len(), 1);
+        assert!(target_text(&m(&[("fsr", "0")])).is_none());
+        assert!(target_text(&kept).unwrap().contains("ziel_aufloesung=auto\n"));
+        // settings the game menu does not know: back when the file lost them, never over a value that is there
+        let kept = m(&[("online_anonym", "1"), ("texturqualitaet", "0")]);
+        let mut e = m(&[("eigene_aufloesung", "2"), ("texturqualitaet", "1")]); target_restore(&mut e, &kept);
+        assert_eq!((e["online_anonym"].as_str(), e["texturqualitaet"].as_str(), e.contains_key("ziel_aufloesung")), ("1", "1", false));
+        assert_eq!(target_text(&kept).unwrap(), "texturqualitaet=0\nonline_anonym=1\n");
+    }
     #[test]
     fn update_install_core() {
         use std::io::Write;
@@ -1507,38 +1357,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(d.join("VERSION")).unwrap().trim(), "1.1.0");
         assert!(super::ver_newer("1.1.0", "1.0.1") && super::ver_newer("1.1.0", "1.1.0-dev7") && super::ver_newer("1.1.0-dev7", "1.1.0-dev6") && !super::ver_newer("1.1.0-dev7", "1.1.0") && !super::ver_newer("1.1.0", "1.1.0"));
         let _ = std::fs::remove_dir_all(&d);
-    }
-
-    // End-to-end with real packages: TS2_UPD_PKG = extracted older installation (a copy, it is changed),
-    // TS2_UPD_JSON / TS2_UPD_ZIP = update-<platform>.json/.zip of the new release.
-    #[test]
-    fn update_real_package() {
-        let (Ok(pkg), Ok(js), Ok(zp)) = (std::env::var("TS2_UPD_PKG"), std::env::var("TS2_UPD_JSON"), std::env::var("TS2_UPD_ZIP")) else { println!("skipped (no TS2_UPD_PKG)"); return; };
-        let pkg = std::path::PathBuf::from(pkg);
-        let m: super::UpdManifest = serde_json::from_slice(&std::fs::read(js).unwrap()).unwrap();
-        let local = std::fs::read_to_string(pkg.join("VERSION")).unwrap_or_default();
-        std::fs::create_dir_all(pkg.join("savedata")).unwrap();
-        std::fs::write(pkg.join("savedata/Mcd001.ps2"), b"SAVE").unwrap();
-        std::fs::create_dir_all(pkg.join("app/build")).unwrap();
-        std::fs::write(pkg.join("app/build/marker.txt"), b"BUILD").unwrap();
-        let t0 = std::time::Instant::now();
-        let changed = super::changed_files(&pkg, &m);
-        println!("installed {} -> {}: {} of {} files differ ({} MB), compare took {:.1} s, newer={}", local.trim(), m.version, changed.len(), m.files.len(),
-                 changed.iter().map(|f| f.size).sum::<u64>() / 1_000_000, t0.elapsed().as_secs_f32(), super::ver_newer(&m.version, local.trim()));
-        assert!(!changed.is_empty());
-        let t1 = std::time::Instant::now();
-        super::install_core(&pkg, &m, std::fs::read(zp).unwrap(), &changed, &|_, _| {}).unwrap();
-        println!("install took {:.1} s", t1.elapsed().as_secs_f32());
-        assert!(super::changed_files(&pkg, &m).is_empty(), "files still differ after the update");
-        assert_eq!(std::fs::read_to_string(pkg.join("VERSION")).unwrap().trim(), m.version);
-        assert_eq!(std::fs::read(pkg.join("savedata/Mcd001.ps2")).unwrap(), b"SAVE");
-        assert_eq!(std::fs::read(pkg.join("app/build/marker.txt")).unwrap(), b"BUILD");
-        assert!(!pkg.join(".update_staging").exists());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            for f in &m.files { if f.mode & 0o111 != 0 { assert!(std::fs::metadata(pkg.join(&f.path)).unwrap().permissions().mode() & 0o100 != 0, "not executable: {}", f.path); } }
-        }
     }
 
     #[test]

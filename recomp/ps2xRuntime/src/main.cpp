@@ -11,12 +11,14 @@
 #include <iostream>
 #include <string>
 #include <filesystem>
+#include <fstream>
 #include <exception>
 #include <algorithm>
 #include <cstdlib>
 
 #if defined(__ANDROID__)
 #include <android/log.h>
+#include <sys/system_properties.h>
 #include <unistd.h>
 #include <thread>
 #include <cstdio>
@@ -164,6 +166,7 @@ namespace
     }
 }
 
+int ps2xGsPrepareShaders();   // gs_frontend.cpp
 int main(int argc, char *argv[])
 {
 #if defined(__ANDROID__)
@@ -176,17 +179,34 @@ int main(int argc, char *argv[])
         if (ec) std::cerr << "[android] no game data in " << base << "/disc/inhalt (" << ec.message() << ")" << std::endl;
         // files/env.txt (optional, KEY=VALUE per line): test settings, e.g. TS2_JUMP for a replayed input file. Set before the
         // defaults below, so it overrides them.
-        if (FILE *f = std::fopen((base + "/env.txt").c_str(), "r"))
+        // Read once: the file is renamed to env.txt.benutzt right away, so a test that is cut off (device asleep, connection
+        // lost) can never leave its settings behind for the player's next start (5 Dec, AYN Thor). Lines of any length
+        // (scripted pad input is longer than 512 characters).
+        if (std::ifstream f(base + "/env.txt"); f)
         {
-            char z[512];
-            while (std::fgets(z, sizeof z, f))
+            std::string l;
+            while (std::getline(f, l))
             {
-                std::string l(z); while (!l.empty() && (l.back() == '\n' || l.back() == '\r' || l.back() == ' ')) l.pop_back();
+                while (!l.empty() && (l.back() == '\n' || l.back() == '\r' || l.back() == ' ')) l.pop_back();
                 const size_t eq = l.find('='); if (l.empty() || l[0] == '#' || eq == std::string::npos || eq == 0) continue;
                 setenv(l.substr(0, eq).c_str(), l.substr(eq + 1).c_str(), 1);
                 std::cerr << "[android] env.txt: " << l.substr(0, eq) << std::endl;
             }
-            std::fclose(f);
+            f.close();
+            std::filesystem::rename(base + "/env.txt", base + "/env.txt.benutzt", ec);
+        }
+        if (std::ifstream f(base + "/version.txt"); f)   // package version, written by StartActivity from the APK kit
+        {
+            std::string v; std::getline(f, v);
+            while (!v.empty() && (v.back() == '\r' || v.back() == ' ')) v.pop_back();
+            if (!v.empty()) setenv("TS2_VERSION", v.c_str(), 0);
+        }
+        // Recomp Achievements: the RL_SESSION extra of RecompLauncher's intent, written by StartActivity (one start only)
+        if (std::ifstream f(base + "/rl_session"); f)
+        {
+            std::string sess; std::getline(f, sess); f.close();
+            std::filesystem::remove(base + "/rl_session", ec);
+            if (!sess.empty()) setenv("RL_SESSION", sess.c_str(), 1);
         }
         const std::string iso = base + "/TimeSplitters2.iso";
         if (!std::getenv("TS2_ISO") && std::filesystem::exists(iso, ec)) setenv("TS2_ISO", iso.c_str(), 0);
@@ -208,7 +228,7 @@ int main(int argc, char *argv[])
         // on ARM64 long double is 128-bit software float, j3132 profile: 95 % of the game thread in the VU1 interpreter),
         // MTGS/MTVU, vblank pacing, EE rounding, GS options, 16:9, save paths, menu names.
         const char *standard[][2] = {
-            {"PS2X_MTGS", "1"}, {"PS2X_VU1_FAST", "1"}, {"PS2X_MTVU", "1"}, {"PS2X_VU1_REC", "1"},
+            {"PS2X_MTGS", "1"}, {"PS2X_VU1_FAST", "1"}, {"PS2X_MTVU", "1"}, {"PS2X_MTVU_SPIN", "50"}, {"PS2X_VU1_REC", "1"},
             {"PS2X_VBLANK_AUTO", "1"}, {"PS2X_VBLANK_HZ", "60"}, {"PS2X_EE_ROUND", "chop_daz"},
             {"PS2XGS_GSOPT", "HWDownloadMode=0"}, {"PS2XGS_CRC", "0"}, {"PS2XGS_KREUZ_LOG", "0"}, {"TS2_HOSTSYNC_LOG", "0"},
             {"TS2_WIDESCREEN", "1"}, {"PS2X_PCSX2_WIDESCREEN", "1"},
@@ -220,12 +240,41 @@ int main(int argc, char *argv[])
         setenv("TS2_MCROOT", (base + "/spielstand/mc0").c_str(), 0);
         setenv("SOTC_MEMCARD", (base + "/spielstand/Mcd001.ps2").c_str(), 0);
         setenv("PS2XGS_CFG", (base + "/einstellungen.ini").c_str(), 0);
+        // A fixed PS2XGS_CFG alone marks a windowless test run in the bridge: no sound device (SPU2 "Null"). This is the
+        // real game with its own settings file: PS2XGS_CFG_SPIEL=1 = normal session with sound (5 Dec: no sound on Android).
+        setenv("PS2XGS_CFG_SPIEL", "1", 0);
+        setenv("TS2_LAUNCHER", "1", 0);   // as before on Android: no settings menu at start (it opens from the menu button)
         if (argc < 2)
         {
             static std::string elf = base + "/disc/inhalt/SLUS_203.14";
+            // PAL APK (kit, assets/region.txt = pal): the start screen extracted SLES_508.77. Same as tools/ts2_starten.sh:
+            // PAL save names mapped to the USA ones, game language from the phone's system language (en, fr, es, de, it)
+            if (std::filesystem::exists(base + "/disc/inhalt/SLES_508.77", ec))
+            {
+                elf = base + "/disc/inhalt/SLES_508.77";
+                setenv("PS2X_MC_ALIAS", "BESLES-50877=BASLUS-20314", 0);
+                char loc[PROP_VALUE_MAX] = {};
+                if (__system_property_get("persist.sys.locale", loc) <= 0) __system_property_get("ro.product.locale", loc);
+                const char *sprache = nullptr;
+                if (!std::strncmp(loc, "fr", 2)) sprache = "2";
+                else if (!std::strncmp(loc, "es", 2)) sprache = "3";
+                else if (!std::strncmp(loc, "de", 2)) sprache = "4";
+                else if (!std::strncmp(loc, "it", 2)) sprache = "5";
+                if (sprache) setenv("PS2X_LANGUAGE", sprache, 0);
+            }
             static char *av[] = {argv[0], elf.data(), nullptr};
             argv = av; argc = 2;
         }
+    }
+#endif
+#if !defined(__ANDROID__)
+    // 22 Dec 2026 (user: shaders are prepared at installation or before the start, never while the game runs):
+    // TS2_GS_PREPARE=1 = build the specialised draw shaders that are missing for this driver and these settings, then
+    // exit. No game, no window. Setup and the start scripts run this before the game (gs_frontend.cpp, ts2gs_core.h).
+    if (const char *prep = std::getenv("TS2_GS_PREPARE"); prep && *prep && *prep != '0')
+    {
+        const int rc = ps2xGsPrepareShaders();
+        std::fflush(nullptr); std::_Exit(rc);
     }
 #endif
     setupTerminateLogger();

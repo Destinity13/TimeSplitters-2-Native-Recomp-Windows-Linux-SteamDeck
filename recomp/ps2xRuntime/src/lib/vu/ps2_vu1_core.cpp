@@ -1,6 +1,7 @@
+#include <chrono>
 #include <array>
 #include <set>
-#include <immintrin.h>
+#include "runtime/ps2x_simd.h"
 #include <mutex>
 #include <string>
 #include <memory>
@@ -985,6 +986,7 @@ void VU1Interpreter::commitReadyPipelines()
     m_nextCommit = pendingMin;
 }
 
+std::atomic<uint64_t> g_ps2xVu1GifNs{0}, g_ps2xVu1GifBytes{0}, g_ps2xVu1NatNs{0}, g_ps2xVu1NatRuns{0}, g_ps2xVu1NatDeopt{0};
 // ps2x (TS2): state at the last XGKICK (for diagnosing oversized packets)
 namespace { thread_local struct { uint32_t pc, qw, top, itop; uint16_t vi[16]; } t_lastKick{}; }
 void VU1Interpreter::progressXgkick()
@@ -1147,7 +1149,19 @@ void VU1Interpreter::finishXgkick()
         return;
     }
     if (m_activeMemory)
-        m_activeMemory->submitGifPacket(GifPathId::Path1, m_xgkick.packet.data(), m_xgkick.totalBytes);
+    {
+        // PS2X_VU1_TIMELOG=1: time spent submitting XGKICK packets to the GS (inside the VU1 time)
+        static const bool tl = [] { const char *e = std::getenv("PS2X_VU1_TIMELOG"); return e && *e == '1'; }();
+        if (tl)
+        {
+            const auto t0 = std::chrono::steady_clock::now();
+            m_activeMemory->submitGifPacket(GifPathId::Path1, m_xgkick.packet.data(), m_xgkick.totalBytes);
+            g_ps2xVu1GifNs.fetch_add((uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count(), std::memory_order_relaxed);
+            g_ps2xVu1GifBytes.fetch_add(m_xgkick.totalBytes, std::memory_order_relaxed);
+        }
+        else
+            m_activeMemory->submitGifPacket(GifPathId::Path1, m_xgkick.packet.data(), m_xgkick.totalBytes);
+    }
     else if (m_activeGs)
         m_activeGs->processGIFPacket(m_xgkick.packet.data(), m_xgkick.totalBytes);
     m_xgkick.active = false;
@@ -1235,15 +1249,7 @@ void VU1Interpreter::startXgkick(uint32_t qwordAddress)
     m_xgkick.issueCycle = m_cycle;
 }
 
-void VU1Interpreter::advanceOneCycle()
-{
-    ++m_cycle;
-    m_state.cycles = m_cycle;
-    // LSU commits become visible at the cycle boundary before PATH1 consumes
-    // its next qword from VU memory.
-    commitReadyPipelines();
-    progressXgkick();
-}
+// advanceOneCycle(): inline in ps2_vu1.h (LSU commits become visible at the cycle boundary before PATH1 consumes its next qword)
 
 void VU1Interpreter::advanceTo(uint64_t targetCycle)
 {
@@ -1984,6 +1990,7 @@ extern const VU1Interpreter::CompiledEntry g_vu1CompiledTable[];
 extern const uint32_t g_vu1CompiledStatusIgnore; // status bits the translated programs do not track (unread)
 extern const size_t g_vu1CompiledCount;
 extern const uint8_t *vu1CompiledEntryMap(uint64_t hash);
+extern VU1Interpreter::Native7Fn vu1Native7Match(const uint8_t *code, uint32_t size);
 extern VU1Interpreter::CompiledFn vu1CompiledMatch(const uint8_t *code, uint32_t size, uint64_t whole, const uint8_t **entry);
 [[maybe_unused]] static VU1Interpreter::CompiledFn vu1LookupCompiled(uint64_t hash)
 {
@@ -2053,6 +2060,7 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
         ++g_ps2xVu1ProgCount[startPC & microAddressMask()];
     }
     resetScheduler();
+    m_clean7 = true;
     m_state.pc = startPC & microAddressMask();
     m_state.ebit = false;
     m_state.haltAfterDelaySlot = false;
@@ -2292,11 +2300,69 @@ void VU1Interpreter::resume(uint8_t *vuCode, uint32_t codeSize,
 }
 
 extern thread_local bool g_ps2xOnVu1Worker;
+extern std::atomic<uint64_t> g_ps2xVu1GifNs, g_ps2xVu1NatNs, g_ps2xVu1NatRuns, g_ps2xVu1NatDeopt;
 void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                          uint8_t *vuData, uint32_t dataSize,
                          GS &gs, PS2Memory *memory, uint32_t maxCycles)
 {
     m_activeVuData = vuData;
+    // PS2X_VU1_TIMELOG=1: research only, wall time spent in VU1 run() per second of game time -> stderr
+    static const bool s_timeLog = [] { const char *e = std::getenv("PS2X_VU1_TIMELOG"); return e && *e == '1'; }();
+    struct Vu1TimeGuard
+    {
+        bool on; std::chrono::steady_clock::time_point t0; uint32_t pc0;
+        explicit Vu1TimeGuard(bool o, uint32_t pc) : on(o), pc0(pc) { if (on) t0 = std::chrono::steady_clock::now(); }
+        ~Vu1TimeGuard()
+        {
+            if (!on) return;
+            static std::atomic<uint64_t> busyNs{0}, calls{0};
+            static std::atomic<int64_t> winStart{0};
+            const auto t1 = std::chrono::steady_clock::now();
+            const uint64_t ns = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count();
+            busyNs.fetch_add(ns, std::memory_order_relaxed);
+            calls.fetch_add(1, std::memory_order_relaxed);
+            // 9 Dec (native renderer research): time and calls per program start address
+            static std::atomic<uint64_t> perNs[2048], perCalls[2048];
+            perNs[(pc0 >> 3) & 2047u].fetch_add(ns, std::memory_order_relaxed); perCalls[(pc0 >> 3) & 2047u].fetch_add(1, std::memory_order_relaxed);
+            static std::atomic<int> sek{0};
+            const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(t1.time_since_epoch()).count();
+            int64_t ws = winStart.load(std::memory_order_relaxed);
+            if (ws == 0) { winStart.compare_exchange_strong(ws, now); return; }
+            if (now - ws >= 1000 && winStart.compare_exchange_strong(ws, now))
+            {
+                const uint64_t b = busyNs.exchange(0), c = calls.exchange(0);
+                std::fprintf(stderr, "[vu1time] %lld ms window: %llu calls, VU1 busy %.1f ms (%.1f ms per 60th)\n", (long long)(now - ws),
+                             (unsigned long long)c, b / 1e6, b / 1e6 / ((now - ws) / 1000.0) / 60.0);
+                if (++sek % 10 == 0)
+                {   // every 10 s: programs by time (start pc, calls, ms, us per call)
+                    extern std::atomic<uint64_t> g_ps2xVu1GifNs, g_ps2xVu1GifBytes, g_ps2xVu1NatNs, g_ps2xVu1NatRuns, g_ps2xVu1NatDeopt;
+                    std::fprintf(stderr, "[vu1gif] last 10 s: GS submit %.1f ms, %.1f MB; native VU1 code %.1f ms (without GS submit), %llu programs, %llu deopts\n",
+                                 g_ps2xVu1GifNs.exchange(0) / 1e6, g_ps2xVu1GifBytes.exchange(0) / 1e6, g_ps2xVu1NatNs.exchange(0) / 1e6,
+                                 (unsigned long long)g_ps2xVu1NatRuns.exchange(0), (unsigned long long)g_ps2xVu1NatDeopt.exchange(0));
+                    extern std::atomic<uint64_t> g_ps2xGifFixNs, g_ps2xGifFixBytes, g_ps2xGifXferNs;
+                    std::fprintf(stderr, "[gifpath] last 10 s, all paths: fix passes %.1f ms (%.1f MB), hand-over to GS %.1f ms\n",
+                                 g_ps2xGifFixNs.exchange(0) / 1e6, g_ps2xGifFixBytes.exchange(0) / 1e6, g_ps2xGifXferNs.exchange(0) / 1e6);
+                    {
+                        extern std::atomic<uint64_t> g_ps2xEmptyPackets, g_ps2xPath1Packets; static uint64_t ePrev = 0, pPrev = 0;
+                        const uint64_t eN = g_ps2xEmptyPackets.load(std::memory_order_relaxed), pN = g_ps2xPath1Packets.load(std::memory_order_relaxed);
+                        std::fprintf(stderr, "[gifempty] last 10 s: %llu of %llu VU1 packets were one GIF tag with NLOOP 0 (nothing to write or draw)\n",
+                                     (unsigned long long)(eN - ePrev), (unsigned long long)(pN - pPrev));
+                        ePrev = eN; pPrev = pN;
+                    }
+                    {
+                        extern std::atomic<uint64_t> g_ps2xGifFixPart[11];
+                        static const char *const kName[11] = {"koopsci", "fbtrack", "hud", "texhash", "dunst", "bogen", "flashaus", "reiz", "versatz", "nachzieh", "scope"};
+                        std::fprintf(stderr, "[gifparts] ms per 10 s:");
+                        for (int k = 0; k < 11; ++k) std::fprintf(stderr, " %s %.1f", kName[k], g_ps2xGifFixPart[k].exchange(0) / 1e6);
+                        std::fprintf(stderr, "\n");
+                    }
+                    std::fprintf(stderr, "[vu1prog]");
+                    for (int k = 0; k < 2048; ++k) { const uint64_t n = perNs[k].exchange(0), cc = perCalls[k].exchange(0); if (cc) std::fprintf(stderr, " %04x:%llu/%.1fms/%.2fus", k << 3, (unsigned long long)cc, n / 1e6, n / 1e3 / cc); }
+                    std::fprintf(stderr, "\n");
+                }
+            }
+        }
+    } vu1TimeGuard(s_timeLog && m_unit == Unit::VU1, m_state.pc);
     m_activeVuDataSize = dataSize;
     m_activeGs = &gs;
     m_activeMemory = memory;
@@ -2305,10 +2371,21 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
 
     // Rounding towards zero like the VU. On the MTVU worker it is set permanently -> no libm calls per
     // program (fegetround/fesetround cost ~1.5 % of the VU1 thread). Otherwise as before.
+#if defined(__x86_64__) || defined(_M_X64)
+    // 9 Dec: x86 sets only the SSE rounding bits directly (the VU code is SSE only, no x87): fegetround + 2x fesetround
+    // were three libm calls on each of ~60000 programs per second on the game thread. DAZ/FTZ stay as they are (as before).
+    const unsigned int csrNow = _mm_getcsr();
+    if (s_timeLog) { static bool once = false; if (!once) { once = true; std::fprintf(stderr, "[vu1time] MXCSR at VU1 run: %08x (FTZ %d DAZ %d)\n", csrNow, (csrNow >> 15) & 1, (csrNow >> 6) & 1); } }
+    const bool csrSetzen = (csrNow & 0x6000u) != 0x6000u;
+    if (csrSetzen) _mm_setcsr(csrNow | 0x6000u);
+    constexpr int previousRoundingMode = -1;
+    constexpr bool useVuRounding = false;
+#else
     const unsigned int csrNow = _mm_getcsr();
     const bool alreadyChop = (csrNow & 0x6000u) == 0x6000u && g_ps2xOnVu1Worker;
     const int previousRoundingMode = alreadyChop ? -1 : std::fegetround();
     const bool useVuRounding = alreadyChop ? false : (std::fesetround(FE_TOWARDZERO) == 0);
+#endif
     const uint64_t budgetEnd = m_cycle + maxCycles;
     bool programEnded = false;
     const bool dumpCover = m_unit == Unit::VU1 && ps2x_vu1dump::dir() && memory && vuCode == memory->getVU1Code();
@@ -2338,6 +2415,9 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
             // Recognition through the bytes of the translated pairs (signature), not the whole micro memory:
             // the same module code with different leftovers in memory is still recognised
             m_recFn = vu1CompiledMatch(vuCode, codeSize, recHash, &m_recEntry);
+            // PS2X_VU1_NATIVE=0: stage 7 (native VU1) off
+            static const bool nat7On = [] { const char *e = std::getenv("PS2X_VU1_NATIVE"); return !(e && *e == '0'); }();
+            m_rec7Fn = nat7On ? vu1Native7Match(vuCode, codeSize) : nullptr;
             m_recSkipPc = ~0u;
             if (!m_recFn)
             {
@@ -2348,7 +2428,27 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                     std::fprintf(stderr, "[VU1-Rec] unknown program %016llx (interpreter)\n", (unsigned long long)ps2x_vu1dump::fnv(vuCode, codeSize));
             }
         }
-        if (m_recFn && m_recFn(*this, vuCode, codeSize, vuData, dataSize, gs, memory, budgetEnd, programEnded) == 0)
+        bool nat7Deopt = false;
+        if (m_rec7Fn && m_clean7 && dataSize == 16384u && !m_viBranchBackupValid && !m_state.branchPending && !m_state.ebit &&
+            !m_state.haltAfterDelaySlot)
+        {
+            m_clean7 = false;
+            const auto t7 = s_timeLog ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+            const uint64_t gif0 = s_timeLog ? g_ps2xVu1GifNs.load(std::memory_order_relaxed) : 0;
+            const int r7 = m_rec7Fn(*this, vuData, budgetEnd, programEnded, m_state.pc);
+            if (s_timeLog)
+            {
+                const uint64_t ns = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t7).count();
+                g_ps2xVu1NatNs.fetch_add(ns - (g_ps2xVu1GifNs.load(std::memory_order_relaxed) - gif0), std::memory_order_relaxed);
+                if (r7 == 1) g_ps2xVu1NatDeopt.fetch_add(1, std::memory_order_relaxed);
+                else if (r7 == 0) g_ps2xVu1NatRuns.fetch_add(1, std::memory_order_relaxed);
+            }
+            if (r7 == 0)
+                goto vu1_run_epilogue;
+            nat7Deopt = (r7 == 1); // exact interpreter state rebuilt: the interpreter continues (re-entry checks below)
+        }
+        m_clean7 = false;
+        if (!nat7Deopt && m_recFn && m_recFn(*this, vuCode, codeSize, vuData, dataSize, gs, memory, budgetEnd, programEnded) == 0)
             goto vu1_run_epilogue;
     }
     while (m_cycle < budgetEnd && !m_stopRequested)
@@ -2369,6 +2469,33 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
         }
 
         const DecodedInstructionPair &decoded = *decodedPairPtr(vuCode, codeSize, memory, m_state.pc);
+        // PS2X_VU1_PCHIST=<file>: research only, count executed pairs per VU1 PC in the interpreter (with PS2X_VU1_REC=0)
+        {
+            static const char *const pcHistFile = [] { const char *e = std::getenv("PS2X_VU1_PCHIST"); return (e && *e) ? e : nullptr; }();
+            if (pcHistFile && m_unit == Unit::VU1)
+            {
+                static std::atomic<uint64_t> *s_hist = [] {
+                    auto *h = new std::atomic<uint64_t>[2048];
+                    for (int k = 0; k < 2048; ++k) h[k].store(0);
+                    std::atexit([] {
+                        if (FILE *w = std::fopen(pcHistFile, "w"))
+                        {
+                            for (int k = 0; k < 2048; ++k) { const uint64_t n = s_hist[k].load(); if (n) std::fprintf(w, "%04x %llu\n", k * 8, (unsigned long long)n); }
+                            std::fclose(w);
+                        }
+                    });
+                    return h;
+                }();
+                s_hist[(m_state.pc & 0x3FFFu) >> 3].fetch_add(1, std::memory_order_relaxed);
+                static std::atomic<uint64_t> s_tot{0};
+                if ((s_tot.fetch_add(1, std::memory_order_relaxed) & ((1ull << 24) - 1)) == 0)
+                    if (FILE *w = std::fopen(pcHistFile, "w"))
+                    {
+                        for (int k = 0; k < 2048; ++k) { const uint64_t n = s_hist[k].load(); if (n) std::fprintf(w, "%04x %llu\n", k * 8, (unsigned long long)n); }
+                        std::fclose(w);
+                    }
+            }
+        }
         if (dumpCover)
         {
             if (!coverVec) coverVec = &ps2x_vu1dump::g_cover[ps2x_vu1dump::g_lastHash];
@@ -2580,8 +2707,12 @@ vu1_run_epilogue:
         m_state.haltAfterDelaySlot = false;
         m_pendingHaltD = false;
         m_pendingHaltT = false;
+        m_clean7 = true; // drained: an MSCNT continuation may start in stage 7
     }
     m_state.cycles = m_cycle;
+#if defined(__x86_64__) || defined(_M_X64)
+    if (csrSetzen) _mm_setcsr((_mm_getcsr() & ~0x6000u) | (csrNow & 0x6000u));
+#endif
     if (useVuRounding && previousRoundingMode != -1)
         std::fesetround(previousRoundingMode);
 }

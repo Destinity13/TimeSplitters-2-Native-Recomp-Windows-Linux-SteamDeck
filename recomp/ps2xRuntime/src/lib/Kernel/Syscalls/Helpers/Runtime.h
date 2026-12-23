@@ -146,6 +146,7 @@ inline std::string translatePs2Path(const char *ps2Path)
     }
 }
 
+bool ps2xDeterministisch();   // System.cpp (netplay)
 static bool localtimeSafe(const std::time_t *t, std::tm *out)
 {
 #ifdef _WIN32
@@ -314,7 +315,8 @@ static void ensureOsdConfigInitialized()
     if (g_osd_config_initialized)
         return;
 
-    int tz = clampTimezoneOffset(getTimezoneOffsetMinutes());
+    // 23 Dec 2026 (code check): in netplay every PC reports the same time zone (UTC); the game's own clock conversion adds it
+    int tz = ps2xDeterministisch() ? 0 : clampTimezoneOffset(getTimezoneOffsetMinutes());
     uint32_t spdifMode = 1;   // disabled
     uint32_t screenType = 0;  // 4:3
     uint32_t videoOutput = 0; // RGB

@@ -395,7 +395,26 @@ public:
     EeScheduler &eeScheduler();
     const EeScheduler &eeScheduler() const;
     void postEeEvent(EeEvent event);
-    bool eeCheckpointDue(uint32_t cycles = 32u) noexcept;
+    // 17 Dec 2026 (CPU study: checkpointDue + dispatch ~9 % of the game thread, two calls into other files per guest call
+    // and loop edge): the slow path computes how many EE cycles may pass before anything can be due (next event, end of
+    // the time slice, next timer/IOP batch of at most PS2X_EE_BATCH cycles); until then the generated code only counts
+    // down. The skipped cycles are accounted at the next slow call (at most one batch later, as the timers already are).
+    // PS2X_CK_FAST=0 = every call takes the slow path as before.
+    bool eeCheckpointDue(uint32_t cycles = 32u) noexcept
+    {
+        const uint32_t c = cycles == 32u ? m_ckLoopCycles : cycles;
+        if (m_ckLeft > c) { m_ckLeft -= c; m_ckPend += c; return false; }
+        return eeCheckpointDueSlow(c);
+    }
+    bool eeCallCheckpointDue() noexcept
+    {
+        if (m_ckLeft > m_ckCallCycles) { m_ckLeft -= m_ckCallCycles; m_ckPend += m_ckCallCycles; return false; }
+        return ckSlow(m_ckCallCycles);
+    }
+    bool eeCheckpointDueSlow(uint32_t cycles) noexcept;
+    bool ckSlow(uint32_t cycles) noexcept;
+    uint64_t m_ckLeft = 0, m_ckPend = 0;
+    uint32_t m_ckLoopCycles = 32u, m_ckCallCycles = 8u;
     [[noreturn]] void eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc);
 
     struct EeExitHandlerRegistration

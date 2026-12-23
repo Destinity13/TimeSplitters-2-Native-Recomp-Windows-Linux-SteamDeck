@@ -53,7 +53,7 @@ namespace ps2x::iop::detail
         return address & 0x1FFFFFFFu;
     }
 
-    uint8_t IopMemory::read8(uint32_t address) const
+    uint8_t IopMemory::read8Raw(uint32_t address) const
     {
         const uint32_t phys = physicalAddress(address);
         if (phys < RamSize)
@@ -64,7 +64,7 @@ namespace ps2x::iop::detail
         return static_cast<uint8_t>(value >> ((phys & 3u) * 8u));
     }
 
-    uint16_t IopMemory::read16(uint32_t address) const
+    uint16_t IopMemory::read16Raw(uint32_t address) const
     {
         const uint32_t phys = physicalAddress(address);
         if (phys >= 0x1F900000u && phys < 0x1F900800u && g_spuBridge.read)
@@ -75,14 +75,14 @@ namespace ps2x::iop::detail
             std::memcpy(&value, m_ram.data() + phys, sizeof(value));
             return value;
         }
-        return static_cast<uint16_t>(read8(address) | (static_cast<uint16_t>(read8(address + 1u)) << 8u));
+        return static_cast<uint16_t>(read8Raw(address) | (static_cast<uint16_t>(read8Raw(address + 1u)) << 8u));
     }
 
-    uint32_t IopMemory::read32(uint32_t address) const
+    uint32_t IopMemory::read32Raw(uint32_t address) const
     {
         const uint32_t phys = physicalAddress(address);
         if (phys >= 0x1F900000u && phys < 0x1F900800u && g_spuBridge.read)
-            return static_cast<uint32_t>(read16(address)) | (static_cast<uint32_t>(read16(address + 2u)) << 16u);
+            return static_cast<uint32_t>(read16Raw(address)) | (static_cast<uint32_t>(read16Raw(address + 2u)) << 16u);
         if ((phys & 3u) == 0u && phys + 3u < RamSize)
         {
             uint32_t value;
@@ -98,13 +98,13 @@ namespace ps2x::iop::detail
         if ((phys & 3u) == 0u && isHardwareAddress(phys))
             return readHardware32(phys);
 
-        return static_cast<uint32_t>(read8(address)) |
-               (static_cast<uint32_t>(read8(address + 1u)) << 8u) |
-               (static_cast<uint32_t>(read8(address + 2u)) << 16u) |
-               (static_cast<uint32_t>(read8(address + 3u)) << 24u);
+        return static_cast<uint32_t>(read8Raw(address)) |
+               (static_cast<uint32_t>(read8Raw(address + 1u)) << 8u) |
+               (static_cast<uint32_t>(read8Raw(address + 2u)) << 16u) |
+               (static_cast<uint32_t>(read8Raw(address + 3u)) << 24u);
     }
 
-    void IopMemory::write8(uint32_t address, uint8_t value)
+    void IopMemory::write8Raw(uint32_t address, uint8_t value)
     {
         const uint32_t phys = physicalAddress(address);
         if (phys < RamSize)
@@ -125,7 +125,7 @@ namespace ps2x::iop::detail
         writeHardware32(aligned, current);
     }
 
-    void IopMemory::write16(uint32_t address, uint16_t value)
+    void IopMemory::write16Raw(uint32_t address, uint16_t value)
     {
         const uint32_t phys = physicalAddress(address);
         if (phys >= 0x1F900000u && phys < 0x1F900800u && g_spuBridge.write)
@@ -139,17 +139,17 @@ namespace ps2x::iop::detail
             markOwned(phys, sizeof(value));
             return;
         }
-        write8(address, static_cast<uint8_t>(value));
-        write8(address + 1u, static_cast<uint8_t>(value >> 8u));
+        write8Raw(address, static_cast<uint8_t>(value));
+        write8Raw(address + 1u, static_cast<uint8_t>(value >> 8u));
     }
 
-    void IopMemory::write32(uint32_t address, uint32_t value)
+    void IopMemory::write32Raw(uint32_t address, uint32_t value)
     {
         const uint32_t phys = physicalAddress(address);
         if (phys >= 0x1F900000u && phys < 0x1F900800u && g_spuBridge.write)
         {
-            write16(address, static_cast<uint16_t>(value));
-            write16(address + 2u, static_cast<uint16_t>(value >> 16u));
+            write16Raw(address, static_cast<uint16_t>(value));
+            write16Raw(address + 2u, static_cast<uint16_t>(value >> 16u));
             return;
         }
         if ((phys & 3u) == 0u && phys + 3u < RamSize)
@@ -168,11 +168,57 @@ namespace ps2x::iop::detail
             writeHardware32(phys, value);
             return;
         }
-        write8(address, static_cast<uint8_t>(value));
-        write8(address + 1u, static_cast<uint8_t>(value >> 8u));
-        write8(address + 2u, static_cast<uint8_t>(value >> 16u));
-        write8(address + 3u, static_cast<uint8_t>(value >> 24u));
+        write8Raw(address, static_cast<uint8_t>(value));
+        write8Raw(address + 1u, static_cast<uint8_t>(value >> 8u));
+        write8Raw(address + 2u, static_cast<uint8_t>(value >> 16u));
+        write8Raw(address + 3u, static_cast<uint8_t>(value >> 24u));
     }
+
+    // 9 Dec: memory access log for the native IOP check (PS2X_IOP_NATIVE_DIFF): record, undo, replay
+    bool IopMemory::logRamLike(uint32_t address) noexcept
+    {
+        const uint32_t phys = physicalAddress(address);
+        return phys < RamSize || (phys >= ScratchBase && phys < ScratchBase + ScratchSize);
+    }
+    uint32_t IopMemory::rawRead(uint32_t a, uint8_t sz) const { return sz == 1 ? read8Raw(a) : sz == 2 ? read16Raw(a) : read32Raw(a); }
+    void IopMemory::rawWrite(uint32_t a, uint8_t sz, uint32_t v) { if (sz == 1) write8Raw(a, (uint8_t)v); else if (sz == 2) write16Raw(a, (uint16_t)v); else write32Raw(a, v); }
+    uint32_t IopMemory::logRead(uint32_t a, uint8_t sz) const
+    {
+        IopMemLog &l = *m_log;
+        if (l.replay)
+        {
+            if (l.pos >= l.e.size()) { l.mismatch = true; return rawRead(a, sz); }
+            const IopMemLog::E &e = l.e[l.pos++];
+            if (e.w || e.a != a || e.sz != sz) l.mismatch = true;
+            if (!logRamLike(a)) return e.v;
+            const uint32_t v = rawRead(a, sz); if (v != e.v) l.mismatch = true; return v;
+        }
+        const uint32_t v = rawRead(a, sz); l.e.push_back({a, sz, false, v, 0u}); return v;
+    }
+    void IopMemory::logWrite(uint32_t a, uint8_t sz, uint32_t v)
+    {
+        IopMemLog &l = *m_log;
+        if (l.replay)
+        {
+            if (l.pos >= l.e.size()) { l.mismatch = true; return; }
+            const IopMemLog::E &e = l.e[l.pos++];
+            if (!e.w || e.a != a || e.sz != sz || e.v != v) l.mismatch = true;
+            if (logRamLike(a)) rawWrite(a, sz, v);
+            return;
+        }
+        const uint32_t old = logRamLike(a) ? rawRead(a, sz) : 0u;
+        l.e.push_back({a, sz, true, v, old}); rawWrite(a, sz, v);
+    }
+    void IopMemory::logUndo(const IopMemLog &l)
+    {
+        for (size_t i = l.e.size(); i-- > 0;) if (l.e[i].w && logRamLike(l.e[i].a)) rawWrite(l.e[i].a, l.e[i].sz, l.e[i].old);
+    }
+    uint8_t IopMemory::read8(uint32_t a) const { return m_log ? (uint8_t)logRead(a, 1) : read8Raw(a); }
+    uint16_t IopMemory::read16(uint32_t a) const { return m_log ? (uint16_t)logRead(a, 2) : read16Raw(a); }
+    uint32_t IopMemory::read32(uint32_t a) const { return m_log ? logRead(a, 4) : read32Raw(a); }
+    void IopMemory::write8(uint32_t a, uint8_t v) { if (m_log) logWrite(a, 1, v); else write8Raw(a, v); }
+    void IopMemory::write16(uint32_t a, uint16_t v) { if (m_log) logWrite(a, 2, v); else write16Raw(a, v); }
+    void IopMemory::write32(uint32_t a, uint32_t v) { if (m_log) logWrite(a, 4, v); else write32Raw(a, v); }
 
     bool IopMemory::readRam(uint32_t address, void *destination, size_t size) const
     {

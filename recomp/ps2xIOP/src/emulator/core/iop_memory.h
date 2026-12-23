@@ -10,6 +10,12 @@
 
 namespace ps2x::iop::detail
 {
+    struct IopMemLog
+    {
+        struct E { uint32_t a; uint8_t sz; bool w; uint32_t v, old; };
+        std::vector<E> e; size_t pos = 0; bool replay = false; bool mismatch = false;
+    };
+
     class IopMemory
     {
     public:
@@ -52,6 +58,9 @@ namespace ps2x::iop::detail
         void write8(uint32_t address, uint8_t value);
         void write16(uint32_t address, uint16_t value);
         void write32(uint32_t address, uint32_t value);
+        // access log for the native IOP check (nullptr = normal)
+        void setLog(IopMemLog *l) const noexcept { m_log = l; }
+        void logUndo(const IopMemLog &l);
 
         [[nodiscard]] bool readRam(uint32_t address, void *destination, size_t size) const;
         [[nodiscard]] bool writeRam(uint32_t address, const void *source, size_t size);
@@ -79,6 +88,18 @@ namespace ps2x::iop::detail
         [[nodiscard]] static uint32_t physicalAddress(uint32_t address) noexcept;
 
     private:
+        [[nodiscard]] uint8_t read8Raw(uint32_t address) const;
+        [[nodiscard]] uint16_t read16Raw(uint32_t address) const;
+        [[nodiscard]] uint32_t read32Raw(uint32_t address) const;
+        void write8Raw(uint32_t address, uint8_t value);
+        void write16Raw(uint32_t address, uint16_t value);
+        void write32Raw(uint32_t address, uint32_t value);
+        static bool logRamLike(uint32_t address) noexcept;
+        uint32_t rawRead(uint32_t a, uint8_t sz) const;
+        void rawWrite(uint32_t a, uint8_t sz, uint32_t v);
+        uint32_t logRead(uint32_t a, uint8_t sz) const;
+        void logWrite(uint32_t a, uint8_t sz, uint32_t v);
+        mutable IopMemLog *m_log = nullptr;
         [[nodiscard]] uint32_t readHardware32(uint32_t address) const;
         void writeHardware32(uint32_t address, uint32_t value);
         void markOwned(uint32_t address, size_t size);

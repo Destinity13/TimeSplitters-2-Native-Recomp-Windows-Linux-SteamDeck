@@ -2,7 +2,7 @@
 
 # Known issues
 
-An honest list, as of 20 December 2026 (release 1.6.0). Found something else? Please report it on [GitHub](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/issues) or in #send-logs on our [Discord](https://discord.gg/2pG9a8HNSh) with a screenshot and `app/build/play.log`.
+An honest list, as of 24 December 2026 (release 1.6.6). Found something else? Please report it on [GitHub](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/issues) or in #send-logs on our [Discord](https://discord.gg/2pG9a8HNSh) with a screenshot and `app/build/play.log`.
 
 ## The new renderer
 
@@ -17,12 +17,13 @@ An honest list, as of 20 December 2026 (release 1.6.0). Found something else? Pl
 
 ## Being looked at
 
-- **Night Shift (Amateur League)** may not count the win, the timer stays at 50 seconds (#63).
-- **Widescreen effects** in Chicago and Notre Dame (whiskey barrels, hydrants, wine barrels, candle flames) were off in 1.5.5 (#59), to be rechecked with the new renderer.
-- **LAN co-op flow** (#60): Co-op Story missing on the second PC, Join Game stuck on CONNECTING LAN, Network Settings crashing.
+- **SBP90** can flicker or vanish for a moment depending on where you look (seen in arcade on Planet X).
+- **Widescreen effects** in Chicago and Notre Dame (liquid from barrels and hydrants, candle flames) are still missing or in the wrong place (#59). Next on the list.
 
 ## Online
 
+- **Arcade online with a bad connection.** With about 5 % packet loss and more the match may not start for everybody. 1 to 2 % is fine. Story co-op is not affected.
+- **Story co-op needs the same version on every PC** (1.6.6), and USA and PAL discs do not share a story lobby.
 - **The official gateway is in Europe.** Players far from Europe see a higher ping. Community servers and your own gateway help: [How to host](../server/README.md).
 
 ## Wishes on the list
@@ -33,6 +34,9 @@ An honest list, as of 20 December 2026 (release 1.6.0). Found something else? Pl
 
 ## Fixed in 1.6
 
+- **Night Shift (Amateur League)** did not count the win on the PAL disc (#63): fixed since 1.6.5. If your copy still stops at 50 seconds, let the launcher set the game up again.
+- **LAN co-op** (#60): the old LAN menu is replaced by the server list, two PCs in one network find each other there.
+- **Direct start of the launcher AppImage** (#64) works again.
 - **Black boxes in the 16:9 sky** (#61, Mexican Mansion and others): they came from the radar rule of the widescreen HUD squeeze, black share of the sky 5.7 % down to 1.3 %.
 
 ## Not a bug

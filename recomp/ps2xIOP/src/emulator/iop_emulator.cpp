@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <cstdlib>
 #include <cstdlib>
 #include <cstring>
 #include "ps2x/iop/spu_bridge.h"
@@ -19,6 +21,8 @@
 #include "imports/iop_timrman.h"
 #include "imports/iop_vblank.h"
 #include "iop_emulator_const.h"
+#include "iop_native.h"
+#include <vector>
 
 #include <algorithm>
 #include <cctype>
@@ -29,6 +33,11 @@
 #include <utility>
 
 extern "C" { volatile uint32_t g_ts2IopPc = 0; }
+
+namespace ps2x::iop::native
+{
+    IopNativeRegistry &registry() { static IopNativeRegistry r; return r; }
+}
 
 namespace ps2x::iop::detail
 {
@@ -414,6 +423,74 @@ namespace ps2x::iop::detail
                 return !cpu.stopped;
             }
 
+            if (!nativeInterpretNext && !cpu.branchPending && !nativeBereiche.empty() && (physPc & 3u) == 0u)
+                if (const native::IopNativeFn fn = nativeSuche(cpu.pc))
+                {
+                    native::IopNativeCtx x{cpu, memory, 128u};
+                    g_spuIopCycle = totalCycles;
+                    g_ts2IopPc = cpu.pc;
+                    static const bool diff = [] { const char *e = std::getenv("PS2X_IOP_NATIVE_DIFF"); return e && *e == '1'; }();
+                    static IopCpuState vor; static IopMemLog mlog;   // only used with PS2X_IOP_NATIVE_DIFF=1 (one IOP thread)
+                    if (diff) { vor = cpu; mlog.e.clear(); mlog.pos = 0; mlog.replay = false; mlog.mismatch = false; memory.setLog(&mlog); }
+                    const uint32_t n = fn(x);
+                    if (diff)
+                    {   // check: undo the native run's RAM writes, run the interpreter the same number of instructions with the
+                        // recorded hardware accesses replayed, compare registers, branch/load state and every memory access
+                        memory.setLog(nullptr);
+                        if (n != 0u)
+                        {
+                            const IopCpuState nat = cpu;
+                            memory.logUndo(mlog);
+                            cpu = vor; mlog.replay = true; mlog.pos = 0; memory.setLog(&mlog);
+                            for (uint32_t i = 0; i < n && !cpu.exception; ++i) cpuCore.executeInstruction(cpu);
+                            memory.setLog(nullptr);
+                            bool gleich = !mlog.mismatch && mlog.pos == mlog.e.size() && !cpu.exception && cpu.pc == nat.pc && cpu.hi == nat.hi && cpu.lo == nat.lo
+                                          && cpu.pendingLoad == nat.pendingLoad && (!cpu.pendingLoad || (cpu.pendingLoadReg == nat.pendingLoadReg && cpu.pendingLoadValue == nat.pendingLoadValue))
+                                          && cpu.branchPending == nat.branchPending && (!cpu.branchPending || cpu.branchTarget == nat.branchTarget);
+                            for (int g = 1; g < 32; ++g) if (cpu.gpr[g] != nat.gpr[g]) gleich = false;
+                            static uint64_t calls = 0, bad = 0; ++calls;
+                            if (!gleich && bad++ < 40)
+                            {
+                                std::fprintf(stderr, "[IOP native DIFF] entry 0x%x n=%u pc %x/%x mem %d (%zu/%zu) exc %d pend %d/%d %x/%x %x/%x br %d/%d", vor.pc, n, nat.pc, cpu.pc, mlog.mismatch ? 1 : 0, mlog.pos, mlog.e.size(), cpu.exception ? 1 : 0,
+                                             nat.pendingLoad ? 1 : 0, cpu.pendingLoad ? 1 : 0, nat.pendingLoadReg, cpu.pendingLoadReg, nat.pendingLoadValue, cpu.pendingLoadValue, nat.branchPending ? 1 : 0, cpu.branchPending ? 1 : 0);
+                                for (int g = 1; g < 32; ++g) if (cpu.gpr[g] != nat.gpr[g]) std::fprintf(stderr, " r%d %x/%x", g, nat.gpr[g], cpu.gpr[g]);
+                                std::fprintf(stderr, "\n");
+                            }
+                            if ((calls & 0xFFFFFu) == 0u) std::fprintf(stderr, "[IOP native DIFF] %llu native runs checked, %llu different\n", (unsigned long long)calls, (unsigned long long)bad);
+                            cpu.exception = false;
+                        }
+                    }
+                    if (n != 0u)
+                    {
+                        totalInstructions += n;
+                        totalCycles += n;
+                        nativeInstr += n; ++nativeCalls;
+                        schedulePendingDma();
+                        nativeInterpretNext = x.interpNext;
+                        return !cpu.stopped;
+                    }
+                }
+            {   // PS2X_IOPSTAT=1: share of IOP instructions run natively, and where the interpreter still runs
+                static const bool st = std::getenv("PS2X_IOPSTAT") != nullptr;
+                if (st)
+                {
+                    static std::map<uint32_t, uint64_t> hist; static uint64_t interp = 0, grund[4] = {0, 0, 0, 0}, naechste = 1u << 24;
+                    ++interp; ++hist[cpu.pc & ~0xFFu];
+                    ++grund[nativeInterpretNext ? 0 : cpu.branchPending ? 1 : (physPc & 3u) ? 2 : 3];
+                    if (totalInstructions >= naechste)
+                    {
+                        naechste = totalInstructions + (1u << 24);
+                        std::vector<std::pair<uint64_t, uint32_t>> v; for (auto &kv : hist) v.emplace_back(kv.second, kv.first);
+                        std::sort(v.rbegin(), v.rend());
+                        std::fprintf(stderr, "[iopstat] instr %llu native %llu (%.1f %%) interpreted %llu (after-native %llu, delay slot %llu, odd %llu, no native entry %llu) top:",
+                                     (unsigned long long)totalInstructions, (unsigned long long)nativeInstr, 100.0 * nativeInstr / std::max<uint64_t>(1, totalInstructions),
+                                     (unsigned long long)interp, (unsigned long long)grund[0], (unsigned long long)grund[1], (unsigned long long)grund[2], (unsigned long long)grund[3]);
+                        for (size_t i = 0; i < v.size() && i < 12; ++i) std::fprintf(stderr, " %06x:%llu", v[i].second, (unsigned long long)v[i].first);
+                        std::fprintf(stderr, "\n");
+                    }
+                }
+            }
+            nativeInterpretNext = false;
             g_spuIopCycle = totalCycles;
             g_ts2IopPc = cpu.pc;   // profiler (PS2X_PROFIL): which IOP code runs when a sample hits the interpreter
             const bool running = cpuCore.executeInstruction(cpu);
@@ -428,6 +505,7 @@ namespace ps2x::iop::detail
             CpuState *previous = activeCpu;
             activeCpu = &cpu;
             const uint64_t start = totalInstructions;
+            uint64_t spuMark = start;
             while (!cpu.stopped && !cpu.yielded && totalInstructions - start < instructionBudget)
             {
                 if (!step(cpu))
@@ -435,8 +513,11 @@ namespace ps2x::iop::detail
                 // Keep the SPU2 running during an ongoing call too (RPC server, callback): libsd actively waits there
                 // for the end of the DMA (sceSdVoiceTransStatus). Without this the end never arrived, the next
                 // sceSdVoiceTrans found the channel busy and the sound bank parts were lost (no gunshot sounds).
-                if (((totalInstructions - start) & 127u) == 0u)
+                if (totalInstructions - spuMark >= 128u)
+                {
+                    spuMark += 128u * ((totalInstructions - spuMark) / 128u);
                     serviceSpu();
+                }
                 if (!servicingDmaInterrupts && !pendingDmaInterrupts.empty())
                     servicePendingDmaInterrupts();
                 if (!servicingGuestCallbacks && !pendingGuestCallbacks.empty())
@@ -623,11 +704,20 @@ namespace ps2x::iop::detail
 
         void runCycles(uint64_t cycles) noexcept
         {
+            static const bool sprung = [] { const char *e = std::getenv("TS2_IOP_SPRUNG"); return !(e && *e == '0'); }();
+            if (sprung && idleValid && runDepth == 0 && totalCycles + cycles <= idleUntil)
+            {
+                totalCycles += cycles;
+                return;
+            }
+            idleValid = false;
+            ++runDepth;
             try
             {
                 const uint64_t target = totalCycles + cycles;
                 while (totalCycles < target)
                 {
+                    idleValid = false;
                     serviceSpu();
                     servicePendingDmaInterrupts();
                     servicePendingGuestCallbacks();
@@ -635,7 +725,7 @@ namespace ps2x::iop::detail
                     IopThread *next = kernel.beginNextReady(totalCycles);
                     if (!next)
                     {
-                        uint64_t nextWake = kernel.nextWakeCycle(target);
+                        uint64_t nextWake = kernel.nextWakeCycle(UINT64_MAX);   // uncapped: the idle jump needs the real next event (min(target, ...) below as before)
                         nextWake = std::min(nextWake, nextDmaDue);
                         if (!pendingGuestCallbacks.empty())
                             nextWake = std::min(nextWake, pendingGuestCallbacks.begin()->first);
@@ -661,6 +751,11 @@ namespace ps2x::iop::detail
                         if (g_spuBridge.async)
                             nextWake = std::min(nextWake, lastSpuAsync + kSpuSliceCycles);
                         totalCycles = std::max(totalCycles + 1u, std::min(target, nextWake));
+                        if (sprung && runDepth == 1 && totalCycles == target && nextWake >= target)
+                        {
+                            idleUntil = nextWake;
+                            idleValid = true;
+                        }
                         continue;
                     }
                     const uint64_t before = totalCycles;
@@ -673,7 +768,9 @@ namespace ps2x::iop::detail
             catch (...)
             {
                 // Runtime scheduling must never throw through EeScheduler::accountCycles().
+                idleValid = false;
             }
+            --runDepth;
         }
 
         ModuleLoadResult loadImage(std::string path, std::span<const uint8_t> image, const void *arguments, uint32_t argumentSize)
@@ -701,6 +798,17 @@ namespace ps2x::iop::detail
             module.size = loaded.size;
             module.entry = loaded.entry;
             module.gp = loaded.gp;
+            // PS2X_IOP_DUMP=<dir> (9 Dec, native IOP translation): the loaded, relocated module image as it sits in IOP RAM
+            // (<name>_<base>.bin) plus one index line "name base size entry gp", input for tools/iop_rec.py
+            if (const char *dd = std::getenv("PS2X_IOP_DUMP"); dd && *dd && module.base + module.size <= kRamSize)
+            {
+                char nm[64]; std::snprintf(nm, sizeof nm, "%s_%06x.bin", module.name.c_str(), module.base);
+                for (char *q = nm; *q; ++q) if (*q == '/' || *q == '\\' || *q == ':' || *q == ';') *q = '_';
+                if (FILE *f = std::fopen((std::string(dd) + "/" + nm).c_str(), "wb")) { std::fwrite(memory.ram().data() + module.base, 1, module.size, f); std::fclose(f); }
+                if (FILE *f = std::fopen((std::string(dd) + "/index.txt").c_str(), "a")) { std::fprintf(f, "%s %06x %x %06x %06x\n", nm, module.base, module.size, module.entry, module.gp); std::fclose(f); }
+            }
+
+            nativeAnmelden(module);
 
             uint32_t args = 0u;
             if (arguments && argumentSize)
@@ -757,6 +865,7 @@ namespace ps2x::iop::detail
                 return false;
             // A removable IRX normally exposes a stop entry through module metadata. We do not guess it; terminate owned execution and release the image cleanly.
             kernel.terminateThreadsInRange(it->second.base, it->second.size);
+            std::erase_if(nativeBereiche, [&](const NativeBereich &b) { return b.base == it->second.base; });
             rpc.removeServersInRange(it->second.base, it->second.size);
             imports.eraseRange(it->second.base, it->second.size);
             modules.erase(it);
@@ -790,6 +899,43 @@ namespace ps2x::iop::detail
         uint32_t moduleCursor = kModuleLoadBase;
         uint64_t totalCycles = 0;
         uint64_t totalInstructions = 0;
+        // Idle jump (10 Dec): once a run found the IOP idle up to idleUntil (no thread ready, next thread wake / DMA /
+        // callback / timer / SPU2 tick not before it) and nothing outside touched the IOP since, the next runs up to
+        // that cycle do exactly what the full round would do: only move the clock. Any call from outside clears it.
+        uint64_t idleUntil = 0;
+        bool idleValid = false;
+        int runDepth = 0;
+        // Native IOP code (iop_native.h): per active module a dense table guest pc -> native function
+        struct NativeBereich { uint32_t base, size; std::vector<native::IopNativeFn> fn; };
+        std::vector<NativeBereich> nativeBereiche;
+        bool nativeInterpretNext = false;
+        uint64_t nativeInstr = 0, nativeCalls = 0;
+        static bool nativeAn() { static const bool an = [] { const char *e = std::getenv("PS2X_IOP_NATIVE"); return !(e && *e == '0'); }(); return an; }
+        void nativeAnmelden(const Module &mo)
+        {
+            const auto &reg = native::registry();
+            if (!nativeAn() || !reg.modules || mo.base + mo.size > kRamSize) return;
+            uint64_t h = 0xcbf29ce484222325ull;
+            const uint8_t *p = memory.ram().data() + mo.base;
+            for (uint32_t i = 0; i < mo.size; ++i) { h ^= p[i]; h *= 0x100000001b3ull; }
+            for (size_t i = 0; i < reg.count; ++i)
+            {
+                const auto &m = reg.modules[i];
+                if (m.base != mo.base || m.size != mo.size || m.hash != h) continue;
+                NativeBereich b{mo.base, mo.size, std::vector<native::IopNativeFn>(mo.size / 4u, nullptr)};
+                for (size_t k = 0; k < m.count; ++k) if (m.entries[k].pc >= mo.base && m.entries[k].pc < mo.base + mo.size) b.fn[(m.entries[k].pc - mo.base) >> 2] = m.entries[k].fn;
+                nativeBereiche.push_back(std::move(b));
+                std::fprintf(stderr, "[IOP] native code active for %s (base 0x%x, %zu entries)\n", mo.name.c_str(), mo.base, m.count);
+                return;
+            }
+            if (reg.count) std::fprintf(stderr, "[IOP] no native code for %s (base 0x%x size 0x%x hash %016llx): interpreted\n", mo.name.c_str(), mo.base, mo.size, (unsigned long long)h);
+        }
+        native::IopNativeFn nativeSuche(uint32_t pc) const
+        {
+            const uint32_t phys = pc & 0x1FFFFFFFu;
+            for (const auto &b : nativeBereiche) if (phys - b.base < b.size) return b.fn[(phys - b.base) >> 2];
+            return nullptr;
+        }
         uint64_t eeCycleCarry = 0;
         // IOP clock locked to the EE (PCSX2: IOP = EE / 8, always). Synchronous IOP work (RPC servers, callbacks,
         // callFunction) also advances totalCycles; with a relative target that time was never paid back and the IOP
@@ -817,21 +963,25 @@ namespace ps2x::iop::detail
 
     void IopEmulator::reset()
     {
+        m_impl->idleValid = false;
         m_impl->reset();
     }
 
     ModuleLoadResult IopEmulator::loadModule(std::string_view path, const void *arguments, uint32_t argumentSize)
     {
+        m_impl->idleValid = false;
         return m_impl->loadModule(path, arguments, argumentSize);
     }
 
     ModuleLoadResult IopEmulator::loadModuleBuffer(uint32_t guestAddress, const void *arguments, uint32_t argumentSize)
     {
+        m_impl->idleValid = false;
         return m_impl->loadModuleBuffer(guestAddress, arguments, argumentSize);
     }
 
     bool IopEmulator::stopModule(int32_t moduleId, int32_t *result)
     {
+        m_impl->idleValid = false;
         return m_impl->stopModule(moduleId, result);
     }
 
@@ -860,6 +1010,7 @@ namespace ps2x::iop::detail
 
     RpcResult IopEmulator::handleRpc(const RpcRequest &request)
     {
+        m_impl->idleValid = false;
         return m_impl->rpc.handleRpc(request, *m_impl);
     }
 
@@ -870,16 +1021,19 @@ namespace ps2x::iop::detail
 
     void IopEmulator::onSifTransfer(const SifTransfer &transfer)
     {
+        m_impl->idleValid = false;
         m_impl->rpc.onSifTransfer(transfer);
     }
 
     uint32_t IopEmulator::allocateMemory(uint32_t size, uint32_t alignment)
     {
+        m_impl->idleValid = false;
         return m_impl->memory.allocate(size, alignment);
     }
 
     bool IopEmulator::freeMemory(uint32_t address)
     {
+        m_impl->idleValid = false;
         return m_impl->memory.freeAllocation(address);
     }
 
@@ -891,12 +1045,14 @@ namespace ps2x::iop::detail
 
     bool IopEmulator::writeMemory(uint32_t address, const void *source, size_t size)
     {
+        m_impl->idleValid = false;
         return isMemoryRange(address, size) &&
                m_impl->memory.writeRam(address, source, size);
     }
 
     bool IopEmulator::zeroMemory(uint32_t address, size_t size)
     {
+        m_impl->idleValid = false;
         return isMemoryRange(address, size) &&
                m_impl->memory.zeroRam(address, size);
     }

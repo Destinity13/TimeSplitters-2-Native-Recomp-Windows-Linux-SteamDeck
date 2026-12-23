@@ -1,4 +1,4 @@
-#include <immintrin.h>
+#include "runtime/ps2x_simd.h"
 #include <mutex>
 #include <string>
 #include <map>

@@ -5,6 +5,7 @@
 #include "System.h"
 
 extern std::atomic<uint32_t> g_ps2xVblankUs;
+extern std::atomic<uint32_t> g_ps2xVblankAutoUs;
 extern std::atomic<uint32_t> g_ps2xHblankHz;
 namespace ps2_syscalls
 {
@@ -19,8 +20,9 @@ namespace ps2_syscalls
             static const bool autoHz = [] { const char *e = std::getenv("PS2X_VBLANK_AUTO"); return e && *e == '1'; }();
             const uint32_t us = (videoMode == 2) ? 16683u : (videoMode == 3) ? 20000u : 0u;
             if (videoMode == 2 || videoMode == 3) g_ps2xHblankHz.store(videoMode == 3 ? 15625u : 15734u); // EE-Timer CLKS=3 (H-Blank)
-            if (autoHz && us && g_ps2xVblankUs.load() != us)
+            if (autoHz && us && g_ps2xVblankAutoUs.load() != us)
             {
+                g_ps2xVblankAutoUs.store(us);   // 19 Dec 2026: the host sync (ts2_override.cpp) may run the VBlank at display / k instead
                 g_ps2xVblankUs.store(us);
                 std::fprintf(stderr, "[ps2x] Videomodus %s -> %u Hz\n", videoMode == 2 ? "NTSC" : "PAL", us == 20000u ? 50u : 60u);
             }

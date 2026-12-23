@@ -1,4 +1,3 @@
-#include <cstdio>
 #include "ps2recomp/elf_parser.h"
 #include "ps2recomp/instructions.h"
 #include "ps2recomp/recompiler_reporter.h"
@@ -1401,31 +1400,6 @@ namespace
         }
     }
 
-    // ps2x (TS2): Ein Funktionsanfang liegt nie im Delay-Slot des vorherigen Befehls. GCC legt Prolog-Speicher
-    // (z. B. "sd ra") gern in Delay-Slots; Datentabellen, die zufällig dorthin zeigen, zerschnitten sonst Funktionen.
-    // Nur bedingte Branches und Calls zählen: nach einem unbedingten Ende (jr/j/b) darf der Delay-Slot zugleich der
-    // erste Befehl der nächsten Funktion sein (Sony-SDK teilt so Befehle, z. B. sceSifInitRpc direkt hinter "jr ra").
-    bool IsBranchOrJumpWord(uint32_t raw)
-    {
-        const uint32_t op = raw >> 26;
-        if (op == 3u) return true;                                               // JAL
-        if (op == 0u) return (raw & 0x3Fu) == 9u;                                 // JALR (JR = Ende, erlaubt)
-        if (op == 1u) { const uint32_t rt = (raw >> 16) & 0x1Fu; return rt <= 3u || (rt >= 0x10u && rt <= 0x13u); } // REGIMM
-        if (op == 4u) return ((raw >> 16) & 0x3FFu) != 0u;                        // BEQ, außer "b" (beq $0,$0)
-        if ((op >= 5u && op <= 7u) || (op >= 0x14u && op <= 0x17u)) return true; // BNE, BLEZ, BGTZ, *L
-        if ((op == 0x10u || op == 0x11u || op == 0x12u) && ((raw >> 21) & 0x1Fu) == 8u) return true; // BC0/BC1/BC2
-        return false;
-    }
-
-    bool IsInBranchDelaySlot(const std::vector<ps2recomp::Section> &sections, uint32_t address)
-    {
-        const ps2recomp::Section *section = FindCodeSectionByAddress(sections, address);
-        if (!section || !section->data || address < section->address + MIPS_INSTRUCTION_SIZE)
-            return false;
-        uint32_t prev = 0;
-        return ReadSectionWord(*section, address - section->address - MIPS_INSTRUCTION_SIZE, prev) && IsBranchOrJumpWord(prev);
-    }
-
     bool IsDedicatedFunctionPointerSection(const std::string &name)
     {
         return name == ".ctors" || name == ".dtors" || name == ".init_array" || name == ".fini_array";
@@ -1457,18 +1431,6 @@ namespace
                 uint32_t target = 0;
                 if (ReadSectionWord(section, offset, target) && (target % MIPS_INSTRUCTION_SIZE) == 0 && FindCodeSectionByAddress(sections, target))
                 {
-                    // ps2x (TS2): Nachbarwort im Code-Bereich, aber nicht 4-Byte-ausgerichtet -> Zahlentabelle (Offsets/Größen)
-                    bool numericTable = false;
-                    for (const int32_t d : {-4, 4})
-                    {
-                        uint32_t nb = 0;
-                        const int64_t no = static_cast<int64_t>(offset) + d;
-                        if (no >= 0 && ReadSectionWord(section, static_cast<uint32_t>(no), nb) &&
-                            (nb % MIPS_INSTRUCTION_SIZE) != 0 && FindCodeSectionByAddress(sections, nb & ~3u))
-                            numericTable = true;
-                    }
-                    if (numericTable || IsInBranchDelaySlot(sections, target))
-                        continue;
                     candidates.push_back({offset, target, LooksLikeCallableEntry(sections, target, true)});
                 }
             }
@@ -1701,11 +1663,6 @@ namespace
             const ps2recomp::Section *sec = FindCodeSectionByAddress(sections, start);
             if (!sec)
             {
-                continue;
-            }
-            if (start != entry && IsInBranchDelaySlot(sections, start))
-            {
-                std::fprintf(stderr, "[ps2x] Funktionsanfang im Delay-Slot verworfen: 0x%08X\n", start);
                 continue;
             }
 

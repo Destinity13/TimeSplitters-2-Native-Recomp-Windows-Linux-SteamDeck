@@ -1,3 +1,4 @@
+#include <memory>
 #ifdef __linux__
 #include <sched.h>
 #endif
@@ -17,6 +18,7 @@
 #endif
 #include <atomic>
 std::atomic<uint64_t> g_eeThrowCount[8];
+int g_ps2xHostRuf = 0;   // see transferIfRequested (11 Dec 2026)
 #include <cstdio>
 #include <thread>
 #include "runtime/ee_scheduler.h"
@@ -33,6 +35,7 @@ uint32_t ps2xEeCallCycles() noexcept;
 
 R5900Context *g_ps2xCurCtx = nullptr;
 std::atomic<uint32_t> g_ps2xVblankUs{0};
+std::atomic<uint32_t> g_ps2xVblankAutoUs{0};   // 19 Dec 2026: the game's own rate from SetGsCrt (PS2X_VBLANK_AUTO), for the host sync
 std::atomic<uint32_t> g_ps2xHblankHz{15734}; // NTSC default, SetGsCrt sets PAL to 15625
 bool ps2xGsBridgeTurbo();   // gs_frontend.cpp (F10 turbo, TS2_JUMP fast-forward)
 
@@ -345,6 +348,24 @@ void EeScheduler::run()
                                                 context.pc,
                                                 PS2Runtime::GuestBranchKind::DirectJump,
                                                 "EE scheduler");
+                if (std::getenv("PS2X_CALLRING"))
+                {   // research (11 Dec): the stack around sp at the bad jump
+                    const uint32_t sp = getRegU32(&context, 29);
+                    for (uint32_t a = (sp - 0x100u) & ~0xFu; a < sp + 0x200u; a += 16u)
+                    {
+                        uint32_t w[4]; std::memcpy(w, m_rdram + (a & 0x1FFFFF0u), 16);
+                        std::fprintf(stderr, "  [stack] %08X: %08X %08X %08X %08X\n", a, w[0], w[1], w[2], w[3]);
+                    }
+                }
+                if (std::getenv("PS2X_CALLRING"))
+                {   // research (11 Dec, match-end hang): the calls of this thread before it jumped to a bad address
+                    const uint32_t end = g_ps2xCallRingPos.load();
+                    for (uint32_t k = (end > 4096u ? end - 4096u : 0u); k < end; ++k)
+                    {
+                        const PS2CallRingEntry &e = g_ps2xCallRing[k & 4095u];
+                        if (e.ctx == &context) std::fprintf(stderr, "  [ring] 0x%08X -> 0x%08X sp=0x%08X\n", e.from, e.to, e.sp);
+                    }
+                }
                 makeDormant(*running);
                 m_currentThreadId = 0;
             }
@@ -431,6 +452,9 @@ void EeScheduler::postEvent(EeEvent event)
     m_eventCv.notify_one();
 }
 
+extern std::atomic<uint32_t> g_ps2xVif1DlPlan, g_ps2xVif1DlSeq;   // PS2X_DL_ZYKLEN, defined further down
+static uint64_t ps2xDlZyklen();
+
 bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
 {
     accountCycles(cycles);
@@ -465,9 +489,33 @@ bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
     return false;
 }
 
+uint64_t EeScheduler::fastBudget() const noexcept
+{
+    if (m_checkpointPending.load(std::memory_order_relaxed) || m_stopRequested.load(std::memory_order_relaxed)) return 0u;
+    static const uint64_t batch = [] { const char *e = std::getenv("PS2X_EE_BATCH"); return e && *e ? std::strtoull(e, nullptr, 10) : 128ull; }();
+    uint64_t b = batch > m_batchCycles ? batch - m_batchCycles : 0u;
+    const uint64_t d = m_nextDeadlineCycle.load(std::memory_order_relaxed);
+    if (d != 0u) b = std::min<uint64_t>(b, d > m_eeCycle ? d - m_eeCycle : 0u);
+    b = std::min<uint64_t>(b, m_sliceEndCycle > m_eeCycle ? m_sliceEndCycle - m_eeCycle : 0u);
+    return b;
+}
+
+static thread_local bool t_ps2xTaktRoh = false;   // idle skip up to a deadline: count unscaled (PS2X_EE_TAKT)
 void EeScheduler::accountCycles(uint32_t cycles) noexcept
 {
-    const uint64_t elapsed = std::max<uint64_t>(1u, cycles);
+    // 18 Dec 2026 (matches drop to every second frame, "drawn 125 of 250", also with PCSX2's GS: the game's frame takes more
+    // EE cycles than one VBlank holds, as on a real PS2): like PCSX2's "EE Cycle Rate" overclock (PCSX2 forum: "the game locks
+    // itself to 30 when things get messy, 130 % helps a lot"), PS2X_EE_TAKT=<percent> counts fewer cycles per block, so more
+    // game work fits into a VBlank. 100 = PS2 timing. The remainder is carried, so the rate is exact over time.
+    static const uint64_t taktProzent = [] { const char *e = std::getenv("PS2X_EE_TAKT"); const long v = e && *e ? std::atol(e) : 100L; return static_cast<uint64_t>(v < 50 ? 50 : (v > 400 ? 400 : v)); }();
+    uint64_t elapsed = std::max<uint64_t>(1u, cycles);
+    if (taktProzent != 100u && !t_ps2xTaktRoh)
+    {
+        static thread_local uint64_t rest = 0;
+        const uint64_t z = elapsed * 100u + rest;
+        elapsed = z / taktProzent; rest = z % taktProzent;
+        if (elapsed == 0u) return;
+    }
     m_eeCycle += elapsed;
     // Catch up EE timers and IOP in batches instead of at every basic block (an IOP scheduler pass per call was expensive).
     // Hoechstens PS2X_EE_BATCH EE-Takte (Standard 128, ~0,4 us PS2-Zeit) Verzug.
@@ -475,6 +523,12 @@ void EeScheduler::accountCycles(uint32_t cycles) noexcept
     m_batchCycles += elapsed;
     if (m_batchCycles < batch)
         return;
+    if (const uint32_t plan = g_ps2xVif1DlPlan.load(std::memory_order_relaxed); plan != 0u && ps2xDlZyklen() != 0u)
+    {
+        g_ps2xVif1DlPlan.store(0u, std::memory_order_relaxed);
+        const uint64_t z = ps2xDlZyklen();
+        scheduleEvent(m_eeCycle + z, std::chrono::steady_clock::now() + eeCyclesToHostDuration(z), EeEvent{EeEventType::Dmac, 0x9000u, plan});
+    }
     const uint64_t step = m_batchCycles;
     m_batchCycles = 0;
     m_pendingEeTimerInterrupts |= m_runtime.memory().advanceEeTimers(step);
@@ -908,6 +962,7 @@ bool EeScheduler::callGuest(void (*fn)(uint8_t *, R5900Context *, PS2Runtime *),
     if (PS2X_SETJMP(jb) != 0)
     {
         m_dispatchJmp = prev;
+        g_ps2xHostRuf = 0;   // a longjmp skipped the hooks' guards
         return false;
     }
     m_dispatchJmp = &jb;
@@ -924,11 +979,21 @@ void EeScheduler::transferToDispatcher()
     throw EeDispatcherTransfer{};
 }
 
+// 11 Dec 2026 (match-end hang): a hook that calls game functions from C++ (menu drawing, lobby items) with a made-up
+// return address must not be preempted inside them: the thread switch unwinds the hook's C++ frames and later resumes
+// the game function, which then returns to the made-up address with the hook's stack (thread 3 died at 0x8 / 0xF900).
+// While g_ps2xHostRuf > 0 a requested switch waits until the hook is done (the next syscall after it switches).
+
 void EeScheduler::transferIfRequested(bool interruptSafe)
 {
     assertExecutor();
     if (interruptSafe || m_insideInterrupt || !m_rescheduleRequested)
     {
+        return;
+    }
+    if (g_ps2xHostRuf > 0)
+    {
+        g_eeThrowCount[5].fetch_add(1, std::memory_order_relaxed);
         return;
     }
     if (m_currentThreadId != 0)
@@ -1380,12 +1445,27 @@ std::atomic<bool> g_ps2xVif1DownloadPending{false};   // GS download in progress
 
 // ps2x (TS2): delayed done notification of a VIF1 GS download (see ps2_memory.cpp)
 std::atomic<void *> g_ps2xVif1DownloadTicket{nullptr};   // asynchronous GS download (ps2_memory.cpp), wait for it here
+std::atomic<void *> g_ps2xVif1DownloadAlt{nullptr};   // PS2X_DL_SPAET: previous download still on its way, waited for before the next
+// PS2X_DL_ZYKLEN=<EE cycles> (9 Dec): a VIF1 GS download reports done after this many EE cycles (like a real transfer,
+// PCSX2 finishes it right away) instead of at the next VBlank edge; 0 = old behaviour (done at the next VBlank edge). ps2_memory.cpp raises the plan flag
+// with a sequence number, accountCycles() turns it into a scheduler event.
+std::atomic<uint32_t> g_ps2xVif1DlPlan{0}, g_ps2xVif1DlSeq{0};
+// Default 300000 cycles (~1 ms, PCSX2 finishes the read at once): Chicago 63/21/48/40/53 slow frames per 10 s -> 0 (j3752).
+static uint64_t ps2xDlZyklen() { static const uint64_t z = [] { const char *e = std::getenv("PS2X_DL_ZYKLEN"); return e && *e ? std::strtoull(e, nullptr, 10) : 300000ull; }(); return z; }
 void ps2xGsBridgeReadFifoWait(void *ticket);
 static void ps2xFinishVif1Download(PS2Runtime &rt, EeScheduler &ee)
 {
     if (!g_ps2xVif1DownloadPending.exchange(false)) return;
     if (void *t = g_ps2xVif1DownloadTicket.exchange(nullptr))
-        ps2xGsBridgeReadFifoWait(t);   // the data must be in EE RAM before the channel reports done
+    {
+        // PS2X_DL_SPAET=1 (test, 9 Dec): do not hold the game thread until the GPU has finished the frame; the channel
+        // reports done now and the copy lands a moment later (TS2: lamp occlusion one frame late). The ticket is waited
+        // for before the next download (ps2_memory.cpp), by then the GPU is long done.
+        static const bool spaet = [] { const char *e = std::getenv("PS2X_DL_SPAET"); return e && *e == '1'; }();
+        extern std::atomic<void *> g_ps2xVif1DownloadAlt;
+        if (spaet) { if (void *alt = g_ps2xVif1DownloadAlt.exchange(t)) ps2xGsBridgeReadFifoWait(alt); }
+        else ps2xGsBridgeReadFifoWait(t);   // the data must be in EE RAM before the channel reports done
+    }
     {
         static const bool s_dl = std::getenv("PS2X_DLLOG") != nullptr;
         static int n = 0;
@@ -1866,6 +1946,12 @@ void EeScheduler::blockCurrent(EeWaitState wait)
 {
     GuestThread *self = currentThread();
     assert(self != nullptr);
+    if (g_ps2xHostRuf > 0)
+    {   // a real wait inside a hook's game call cannot be deferred: report it (the hook's frames are lost)
+        static int n = 0;
+        if (n++ < 10) std::fprintf(stderr, "[EE] thread %d waits inside a hook call (pc=0x%08X ra=0x%08X)\n", self->id, self->context.pc, getRegU32(&self->context, 31));
+        g_ps2xHostRuf = 0;
+    }
     self->wait = std::move(wait);
     self->status = self->suspendCount == 0 ? EeThreadStatus::Waiting : EeThreadStatus::WaitingSuspended;
     m_currentThreadId = 0;
@@ -1961,7 +2047,13 @@ void EeScheduler::processPendingEvents()
             dispatchIrq(false, 9u + timer);
         }
     }
-    std::deque<EeEvent> pending;
+    // 16 Dec: reused per nesting depth (a std::deque allocates even when empty; an event may run guest code that comes back here)
+    static thread_local std::deque<EeEvent> pool[4]; static thread_local int depth = 0;
+    std::unique_ptr<std::deque<EeEvent>> own;
+    if (depth >= 4) own = std::make_unique<std::deque<EeEvent>>();
+    std::deque<EeEvent> &pending = depth < 4 ? pool[depth] : *own;
+    struct Depth { int &d; Depth(int &x) : d(x) { ++d; } ~Depth() { --d; } } depthGuard(depth);
+    pending.clear();
     {
         std::lock_guard lock(m_eventMutex);
         pending.swap(m_events);
@@ -1970,6 +2062,7 @@ void EeScheduler::processPendingEvents()
     {
         processEvent(event);
     }
+    pending.clear();
 
     {
         std::lock_guard lock(m_eventMutex);
@@ -1983,6 +2076,15 @@ void EeScheduler::processPendingEvents()
 
 void EeScheduler::processDueDeadlines()
 {
+    // 16 Dec 2026 (profiler: the game thread took the event lock and read the clock at every checkpoint): nothing is due
+    // before m_nextDeadlineCycle (kept up to date under the lock by every add/erase), so skip lock and clock until then.
+    // PS2X_SCHED_FAST=0 = always look as before
+    static const bool fast = [] { const char *e = std::getenv("PS2X_SCHED_FAST"); return !(e && *e == '0'); }();
+    if (fast)
+    {
+        const uint64_t nd = m_nextDeadlineCycle.load(std::memory_order_acquire);
+        if (nd == 0u || m_eeCycle < nd) return;
+    }
     for (;;)
     {
         std::vector<ScheduledEvent> due;
@@ -2016,7 +2118,19 @@ void EeScheduler::processDueDeadlines()
                 // overshoot by up to a millisecond even with timeBeginPeriod(1); uneven frame spacing = judder while turning).
                 // PS2X_TAKT_SPIN=0 = sleep the whole way as before.
                 static const bool spin = [] { const char *e = std::getenv("PS2X_TAKT_SPIN"); return !(e && *e == '0'); }();
-                const auto schlafBis = spin ? pacingDeadline - std::chrono::milliseconds(1) : pacingDeadline;
+                // 9 Dec: on Linux the timed wait is precise to well under 0.1 ms (hrtimers), so only the last 300 us are spun
+                // (the 1 ms spin was ~6 % of a core every frame, the clock reads in the profile). Windows keeps 1 ms.
+                // PS2X_TAKT_SPIN_US=<us> overrides.
+                static const std::chrono::microseconds spinRest = [] {
+                    const char *e = std::getenv("PS2X_TAKT_SPIN_US");
+                    if (e && *e) return std::chrono::microseconds(std::strtol(e, nullptr, 10));
+#ifdef __linux__
+                    return std::chrono::microseconds(300);
+#else
+                    return std::chrono::microseconds(1000);
+#endif
+                }();
+                const auto schlafBis = spin ? pacingDeadline - spinRest : pacingDeadline;
                 if (now < schlafBis)
                     m_eventCv.wait_until(lock, schlafBis, [this]()
                                          { return !m_events.empty() ||
@@ -2257,6 +2371,8 @@ void EeScheduler::processEvent(const EeEvent &event)
         ps2xFinishVif1Download(m_runtime, *this);
         break;
     case EeEventType::Dmac:
+        if (event.id == 0x9000u && event.value == g_ps2xVif1DlSeq.load(std::memory_order_relaxed))
+            ps2xFinishVif1Download(m_runtime, *this);   // PS2X_DL_ZYKLEN: transfer time is over
         break;
     case EeEventType::Alarm:
     {
@@ -2412,7 +2528,7 @@ void EeScheduler::waitForEvent()
         while (remaining > 0u)
         {
             const uint32_t step = static_cast<uint32_t>(std::min<uint64_t>(remaining, std::numeric_limits<uint32_t>::max()));
-            accountCycles(step);
+            t_ps2xTaktRoh = true; accountCycles(step); t_ps2xTaktRoh = false;
             remaining -= step;
         }
         m_checkpointPending.store(true, std::memory_order_release);

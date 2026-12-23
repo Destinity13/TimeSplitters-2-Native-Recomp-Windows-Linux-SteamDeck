@@ -280,6 +280,7 @@ public:
     void postEvent(EeEvent event);
     [[nodiscard]] bool checkpointDue(uint32_t cycles = kGeneratedCheckpointCycles) noexcept;
     void accountCycles(uint32_t cycles) noexcept;
+    uint64_t fastBudget() const noexcept;   // 17 Dec 2026: EE cycles that may pass before a checkpoint can be due (PS2Runtime fast path)
     [[nodiscard]] bool isExecutingGuest() const noexcept;
 
     // Kernel object API. All calls except postEvent/requestStop execute on the

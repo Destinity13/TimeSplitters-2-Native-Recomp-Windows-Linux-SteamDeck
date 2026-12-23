@@ -71,6 +71,11 @@ public:
     friend struct Compiled;
     using CompiledFn = int (*)(VU1Interpreter &, uint8_t *vuCode, uint32_t codeSize, uint8_t *vuData, uint32_t dataSize,
                                GS &gs, PS2Memory *memory, uint64_t budgetEnd, bool &programEnded);
+    // Stage 7 (tools/vu1nat.py): whole programs with the timing resolved at translation time. 0 = program done,
+    // 1 = continue in the interpreter at m_state.pc (exact state rebuilt), -1 = start pc not translated.
+    struct Compiled7;
+    friend struct Compiled7;
+    using Native7Fn = int (*)(VU1Interpreter &, uint8_t *vuData, uint64_t budgetEnd, bool &programEnded, uint32_t startPc);
     struct CompiledEntry
     {
         uint64_t hash;
@@ -299,6 +304,8 @@ private:
         reportReservedInstruction(true, 0xFFFFFFFFu);
     } // uebersetzte Programme schreiben sofort: spaetester Zyklus, bis zu dem der Interpreter noch Schreibvorgaenge in der Warteschlange haette
     CompiledFn m_recFn = nullptr;
+    Native7Fn m_rec7Fn = nullptr;
+    bool m_clean7 = false; // all pipelines empty, no pending branch/backup: stage 7 may start here
     const uint8_t *m_recEntry = nullptr; // Einstiegskarte des uebersetzten Programms (je Paar 1 Byte)
     uint32_t m_recSkipPc = ~0u;          // dort ist der Wiedereinstieg gerade gescheitert
     void dumpDecoded(const uint8_t *vuCode, uint32_t codeSize, const char *path) const;
@@ -375,7 +382,15 @@ private:
 
     void resetScheduler();
     void commitReadyPipelines();
-    void advanceOneCycle();
+    // 9 Dec: inline with the same early outs as the two calls it makes (one per VU1 instruction pair: the calls were
+    // most of the per-pair overhead of the compiled programs). Same order, same effect.
+    void advanceOneCycle()
+    {
+        ++m_cycle;
+        m_state.cycles = m_cycle;
+        if (m_cycle >= m_nextCommit) commitReadyPipelines();
+        if (m_xgkick.active) progressXgkick();
+    }
     void advanceTo(uint64_t targetCycle);
     void flushPipelines();
     void progressXgkick();

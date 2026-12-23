@@ -1,7 +1,11 @@
+#include <atomic>
 #include <cstdlib>
+#include <cstdio>
 #include "Common.h"
 #include "MemoryCard.h"
 
+std::atomic<uint32_t> g_ps2xMcLesen{0};   // memory card reads of more than 1 KB (Recomp Achievements: save loaded)
+bool ps2xDeterministisch();   // Syscalls/System.cpp (netplay)
 namespace ps2_stubs
 {
     namespace
@@ -284,6 +288,16 @@ namespace ps2_stubs
 
         bool localtimeSafeMc(const std::time_t *value, std::tm *out)
         {
+            // 23 Dec 2026 (code check): in netplay the file times in the game's memory are the same on every PC (a fixed time in UTC)
+            if (ps2xDeterministisch())
+            {
+                const std::time_t fest = 1795000000;
+#ifdef _WIN32
+                return gmtime_s(out, &fest) == 0;
+#else
+                return gmtime_r(&fest, out) != nullptr;
+#endif
+            }
 #ifdef _WIN32
             return localtime_s(out, value) == 0;
 #else
@@ -437,6 +451,7 @@ namespace ps2_stubs
             }
             if (g_mcFiles.size() >= kMcMaxOpenFiles)
             {
+                std::fclose(file);
                 return kMcResultUpLimitHandle;
             }
 
@@ -1078,6 +1093,9 @@ namespace ps2_stubs
         const int32_t fd = static_cast<int32_t>(getRegU32(ctx, 4));
         const uint32_t dstAddr = getRegU32(ctx, 5);
         const int32_t size = static_cast<int32_t>(getRegU32(ctx, 6));
+        if (std::getenv("PS2X_MCLOG")) std::fprintf(stderr, "[mclog] read fd %d dst 0x%08X size %d ra 0x%08X sp 0x%08X\n", fd, dstAddr, size, getRegU32(ctx, 31), getRegU32(ctx, 29));   // research 11 Dec (match-end hang)
+        // Recomp Achievements (game override): a save of more than 1 KB is being read -> rl_ach_save_loaded()
+        if (size > 1024) ::g_ps2xMcLesen.fetch_add(1, std::memory_order_relaxed);
         uint8_t *dst = (size > 0) ? getMemPtr(rdram, dstAddr) : nullptr;
 
         int32_t result = kMcResultNoEntry;
@@ -1300,6 +1318,7 @@ namespace ps2_stubs
         const uint32_t srcAddr = getRegU32(ctx, 5);
         const int32_t size = static_cast<int32_t>(getRegU32(ctx, 6));
         const uint8_t *src = (size > 0) ? getConstMemPtr(rdram, srcAddr) : nullptr;
+        if (std::getenv("PS2X_MCLOG")) std::fprintf(stderr, "[mclog] write fd %d src 0x%08X size %d ra 0x%08X sp 0x%08X\n", fd, srcAddr, size, getRegU32(ctx, 31), getRegU32(ctx, 29));
 
         int32_t result = kMcResultNoEntry;
         {
@@ -1320,13 +1339,13 @@ namespace ps2_stubs
             else
             {
                 const size_t bytesWritten = std::fwrite(src, 1u, static_cast<size_t>(size), it->second.file);
-                result = std::ferror(it->second.file) ? kMcResultDeniedPermit : static_cast<int32_t>(bytesWritten);
-                if (!std::ferror(it->second.file))
+                // 23 Dec 2026, M1: the bytes sit in a buffer first; only the flush shows that the disk took them (a full disk was
+                // reported as "saved" before)
+                const bool written = !std::ferror(it->second.file) && std::fflush(it->second.file) == 0;
+                result = written ? static_cast<int32_t>(bytesWritten) : kMcResultDeniedPermit;
+                if (!written)
                 {
-                    std::fflush(it->second.file);
-                }
-                else
-                {
+                    std::fprintf(stderr, "[MC] a save could not be written to the disk (full or not writable?)\n");
                     std::clearerr(it->second.file);
                 }
             }
