@@ -116,7 +116,7 @@ inline size_t search(const std::vector<Pt> &p, InterpModel &best, uint32_t &rng,
 // and still exact with a single wall in the picture. 36 pairs of frames from 5 recordings: 0.02 to 0.1 pixels off.
 constexpr double kQa = 4.00433e-07, kQb = 9.998e-04, kWaffe = 8323062.0;
 struct Pose { double R[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}, t[3] = {0, 0, 0}, zoom = 1; };   // C -> A; zoom = field of view of A against C
-struct P3 { double x, y, q, X, Y; double u[3], U[3]; };                                   // picture positions (from the centre), 1/w, 3D in C and in A
+struct P3 { double x, y, q, X, Y; double u[3], U[3]; double w = 0, s2 = 1; };                                   // picture positions (from the centre), 1/w, 3D in C and in A
 inline void rot(const double *w, double *R)
 {
     const double th = std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]), s = th < 1e-9 ? 1.0 : std::sin(th) / th, c = th < 1e-9 ? 0.5 : (1.0 - std::cos(th)) / (th * th);
@@ -157,10 +157,10 @@ inline bool feiner(const std::vector<P3> &P, Pose &p, double fx, double fy, doub
     for (const P3 &c : P)
     {
         double X, Y, v[3]; if (!proj(p, c, fx, fy, X, Y, v)) continue;
-        const double ex = X - c.X, ey = Y - c.Y; if (ex * ex + ey * ey > lim * lim) continue;
-        ++n; const double gx = fx * p.zoom, gy = fy * p.zoom, x = v[0] / v[2], y = v[1] / v[2], iz = 1.0 / v[2];
+        const double ex = X - c.X, ey = Y - c.Y; if (ex * ex + ey * ey > lim * lim * c.s2) continue;
+        ++n; const double gew = 1.0 / c.s2; const double gx = fx * p.zoom, gy = fy * p.zoom, x = v[0] / v[2], y = v[1] / v[2], iz = 1.0 / v[2];
         const double a[N] = {-gx * x * y, gx * (1 + x * x), -gx * y, gx * iz, 0, -gx * x * iz, zoomFrei ? X : 0.0}, b[N] = {-gy * (1 + y * y), gy * x * y, gy * x, 0, gy * iz, -gy * y * iz, zoomFrei ? Y : 0.0};
-        for (int r = 0; r < N; ++r) { for (int k = r; k < N; ++k) M[r][k] += a[r] * a[k] + b[r] * b[k]; M[r][N] -= a[r] * ex + b[r] * ey; }
+        for (int r = 0; r < N; ++r) { for (int k = r; k < N; ++k) M[r][k] += gew * (a[r] * a[k] + b[r] * b[k]); M[r][N] -= gew * (a[r] * ex + b[r] * ey); }
     }
     if (n < 4) return false;
     double tr = 0; for (int r = 0; r < N; ++r) tr += M[r][r];
@@ -182,27 +182,52 @@ inline bool feiner(const std::vector<P3> &P, Pose &p, double fx, double fy, doub
 // the lens: half the picture height over tan(30 degrees); the width follows from the picture shape. Learned again when it does not fit
 // (4:3, ultrawide, wider field of view, scope).
 struct Linse { double fx = 256.0 / (0.57735026919 * 16.0 / 9.0), fy = 224.0 / 0.57735026919; double hw = 256, hh = 224; int pause = 0, fein = 0; };
-inline size_t kamera(std::vector<P3> &P, double fx, double fy, Pose &best, uint32_t &rng, int tries, bool zoomFrei)
+inline size_t kamera(std::vector<P3> &P, double fx, double fy, Pose &best, uint32_t &rng, int tries, bool zoomFrei, const std::function<double(const Pose &)> &wahr = {})
 {
     for (P3 &c : P) { c.u[0] = c.x / fx / c.q; c.u[1] = c.y / fy / c.q; c.u[2] = 1.0 / c.q; }
     // (U: the third coordinate of the partner is its own 1/w, kept in U[2] by the caller; X, Y from the picture)
     for (P3 &c : P) { c.U[0] = c.X / fx * c.U[2]; c.U[1] = c.Y / fy * c.U[2]; }
     auto next = [&rng] { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; };
     std::vector<P3> T; const size_t step = std::max<size_t>(1, P.size() / 400u); for (size_t i = 0; i < P.size(); i += step) T.push_back(P[i]);
-    size_t top = 0; const size_t tests = T.size();
+    const Pose zuvor = best; size_t top = 0; double topW = 0, alleW = 0; for (const P3 &c : T) alleW += c.w;
     for (int k = 0; k < tries; ++k)
     {
         Pose p; if (k == 1) p = best; if (k > 1 && !ausDrei(P[next() % P.size()], P[next() % P.size()], P[next() % P.size()], p)) continue;
         if (k > 0) feiner(T, p, fx, fy, 6.0, zoomFrei);
         if (k > 0) feiner(T, p, fx, fy, 2.0, zoomFrei);
-        size_t n = 0; for (const P3 &c : T) n += err2(p, c, fx, fy) < 1.0;
-        if (n > top) { top = n; best = p; }
-        if (top * 100 > tests * 92 || (k >= 1 && top * 100 > tests * 70) || (k >= 15 && top * 100 > tests * 50)) break;
+        // p68: the corners count by the area of the picture they stand for, not one by one: a figure of 75 corners that turns in front of a wall
+        // of three big triangles is not the camera (bot match close to a wall: every second picture shifted by up to 30 lines)
+        double g = 0; size_t n = 0; for (const P3 &c : T) if (const double e = err2(p, c, fx, fy); e < c.s2) { ++n; g += c.w * (1.0 - 0.6 * e / c.s2); }   // the closer the better
+        if (n >= 4 && g > topW) { top = n; topW = g; best = p; }
+        if (topW > 0.92 * alleW || (k >= 1 && topW > 0.70 * alleW) || (k >= 15 && topW > 0.50 * alleW)) break;
     }
     if (top < 4) return 0;
-    for (double lim : {2.0, 1.2, 0.8, 0.6, 0.5}) if (!feiner(P, best, fx, fy, lim, zoomFrei)) break;
-    size_t n = 0; for (const P3 &c : P) n += err2(best, c, fx, fy) < 0.16;
-    return n;
+    // p68: refined with everything within two pixels, slow things in the scene pull at the result as well (a bot that breathes in front of a still
+    // camera). So several starts (the best guess, the motion of the frame before, no motion) go down to half a pixel, and the one that
+    // explains most corners exactly wins.
+    {
+        auto genau = [&](const Pose &p) { double g = 0; for (const P3 &c : T) if (const double e = err2(p, c, fx, fy); e < 0.25 * c.s2) g += c.w * (1.0 - e / (0.25 * c.s2)); return g; };
+        const Pose start[3] = {best, zuvor, Pose{}}; std::vector<std::pair<double, Pose>> alle;
+        for (int k = 0; k < 3; ++k)
+        {
+            Pose p = start[k]; alle.push_back({genau(p), p});
+            for (double lim : {2.0, 1.2, 0.8, 0.6, 0.5}) if (!feiner(T, p, fx, fy, lim, zoomFrei)) break;
+            alle.push_back({genau(p), p});
+            p = start[k]; for (double lim : {0.7, 0.5, 0.4}) if (!feiner(T, p, fx, fy, lim, zoomFrei)) break;
+            alle.push_back({genau(p), p});
+        }
+        double gb = -1; for (const auto &a : alle) if (a.first > gb) { gb = a.first; best = a.second; }
+        // p70 (bot match close to a wall, bullet holes gone in every tenth picture): few pairs, and two motions explain about as many of them. The
+        // corners without a partner decide: how many of them stand in the older frame where this motion says?
+        if (wahr && gb < 0.9 * alleW)
+        {
+            double sb = -1; const Pose *w = nullptr; for (const auto &a : alle) if (a.first > 0.6 * gb) if (const double s = a.first / alleW + wahr(a.second); s > sb) { sb = s; w = &a.second; }
+            if (w) { const Pose q = *w; best = q; }
+        }
+    }
+    for (double lim : {0.6, 0.5, 0.4}) if (!feiner(P, best, fx, fy, lim, zoomFrei)) break;
+    size_t n = 0; double g = 0, all = 0; for (const P3 &c : P) { all += c.w; if (err2(best, c, fx, fy) < 0.16 * c.s2) { ++n; g += c.w; } }
+    return n < 4 || !(all > 0) ? n : std::max<size_t>(4, size_t(g / all * double(P.size()) + 0.5));   // how many of them agree, by area
 }
 // pose and lens together (8 numbers), from a pose and a lens that are roughly right; needs a turning view
 inline void linse(const std::vector<P3> &P, Pose &p, double &fx, double &fy)
@@ -393,9 +418,12 @@ inline InterpPlan planInBetween2(const std::vector<GSPrimitiveBatch> &AP, const 
     }
     plan.bx0 = vx0; plan.by0 = vy0; plan.bx1 = vx1; plan.by1 = vy1;
     // ---- parts: what each of them does. -2 = open, -1 = own corners, 0 = stands still, 1.. = map (index + 1)
-    struct Part { bool bau = false; bool welt = true; int n = 0; std::array<int, 6> hit{}; std::array<int, 6> asked{}; int what = -2; int prims = 0, still = 0, paired = 0; double sx = 0, sy = 0, sz = 0; int mv = 0; bool z = false; };
+    struct Part { bool bau = false; bool fern = false; bool tief = false; bool welt = true; int n = 0; std::array<int, 6> hit{}; std::array<int, 6> asked{}; int what = -2; int prims = 0, still = 0, paired = 0; double sx = 0, sy = 0, sz = 0; int mv = 0; bool z = false; };
     std::vector<Part> part(cor.size());
-    for (size_t i = 0; i < cor.size(); ++i) { Part &p = part[size_t(cor[i].comp)]; ++p.n; if (cor[i].z >= kWaffe) p.welt = false; }
+        // the weapon has all of its corners in the near range. A wall the player stands right at reaches into it with one or two corners (below his
+    // feet, beside him), that does not make it a thing in the hand (p68: it moved by its own corners then and tore off the next wall)
+    for (size_t i = 0; i < cor.size(); ++i) { Part &p = part[size_t(cor[i].comp)]; ++p.n; if (cor[i].z < kWaffe) p.fern = true; }
+    for (Part &p : part) p.welt = p.fern || p.n == 0;
     // stands still: the same primitive at the same place in A
     {
         Tab at(AP.size() + 8);
@@ -404,14 +432,34 @@ inline InterpPlan planInBetween2(const std::vector<GSPrimitiveBatch> &AP, const 
         for (int k : disp)
         {
             const auto &b = CP[size_t(k)]; const bool same = at.find(pkey(b)) != nullptr;
-            if (isTri(b)) { Part &p = part[size_t(cor[size_t(cid[size_t(k)][0])].comp)]; ++p.prims; p.still += same; p.paired += m[size_t(k)] >= 0; p.z = p.z || zTest(b); p.bau = p.bau || (b.state.prim.tme && !b.state.prim.fst); }
+            if (isTri(b)) { Part &p = part[size_t(cor[size_t(cid[size_t(k)][0])].comp)]; ++p.prims; p.still += same; p.paired += m[size_t(k)] >= 0; p.z = p.z || zTest(b); p.bau = p.bau || (b.state.prim.tme && !b.state.prim.fst); p.tief = p.tief || !b.state.context.zbuf.zmask; }
             else if (!same) plan.model[size_t(k)] = -2;   // a sprite that is not at its place: looked at below
         }
     }
     for (auto &p : part) if (p.prims && p.still * 10 >= p.prims * 9) p.what = 0;
     // ---- the maps: first the one most corners agree on (the camera), then those of what is left (sky, second view, rigid things)
     uint32_t rng = 0x2545F491u;
-    std::vector<Pt> pts;
+    std::vector<Pt> pts, fest;   // fest (p68): corners of the world that did not move. They were left out, so with a still camera only moving things told where it went
+    // the area of the picture each corner stands for (a third of each of its triangles, as far as it is in the picture)
+    std::vector<float> flaeche(cor.size(), 0.f);
+    for (int k : disp)
+    {
+        const auto &b = CP[size_t(k)]; if (!isTri(b) || !zTest(b) || !b.state.prim.tme || b.state.prim.fst || std::min({b.vertices[0].z, b.vertices[1].z, b.vertices[2].z}) >= kWaffe) continue;
+        double px[9], py[9]; int n = 3; bool in = true; for (int v = 0; v < 3; ++v) { px[v] = b.vertices[v].x; py[v] = b.vertices[v].y; in = in && px[v] >= vx0 && px[v] <= vx1 && py[v] >= vy0 && py[v] <= vy1; }
+        for (int e = 0; e < 4 && !in && n > 2; ++e)
+        {
+            double qx[9], qy[9]; int q = 0; auto d = [&](double x, double y) { return e == 0 ? x - vx0 : e == 1 ? vx1 - x : e == 2 ? y - vy0 : vy1 - y; };
+            for (int i = 0; i < n && q < 8; ++i)
+            {
+                const int j = (i + 1) % n; const double a = d(px[i], py[i]), c = d(px[j], py[j]);
+                if (a >= 0) { qx[q] = px[i]; qy[q++] = py[i]; }
+                if ((a >= 0) != (c >= 0) && q < 9) { const double t = a / (a - c); qx[q] = px[i] + t * (px[j] - px[i]); qy[q++] = py[i] + t * (py[j] - py[i]); }
+            }
+            n = q; for (int i = 0; i < n; ++i) { px[i] = qx[i]; py[i] = qy[i]; }
+        }
+        double f = 0; for (int i = 0; i < n; ++i) { const int j = (i + 1) % n; f += px[i] * py[j] - px[j] * py[i]; }
+        f = n > 2 ? std::fabs(f) / 6.0 : 0.0; for (int v = 0; v < 3; ++v) flaeche[size_t(cid[size_t(k)][size_t(v)])] += float(f);
+    }
     {
         std::vector<uint8_t> seen(cor.size(), 0);
         for (int k : disp)
@@ -421,7 +469,7 @@ inline InterpPlan planInBetween2(const std::vector<GSPrimitiveBatch> &AP, const 
             for (int v = 0; v < 3; ++v)
             {
                 const int c = cid[size_t(k)][size_t(v)]; if (seen[size_t(c)]) continue; seen[size_t(c)] = 1;
-                if (part[size_t(cor[size_t(c)].comp)].what == 0) continue;
+                if (part[size_t(cor[size_t(c)].comp)].what == 0) { if (const Part &pt = part[size_t(cor[size_t(c)].comp)]; pt.z && pt.bau && b.vertices[v].z < kWaffe) fest.push_back({b.vertices[v].x, b.vertices[v].y, b.vertices[v].z, o.vertices[v].x, o.vertices[v].y, o.vertices[v].z, c}); continue; }
                 pts.push_back({b.vertices[v].x, b.vertices[v].y, b.vertices[v].z, o.vertices[v].x, o.vertices[v].y, o.vertices[v].z, cor[size_t(c)].comp});
             }
         }
@@ -429,7 +477,7 @@ inline InterpPlan planInBetween2(const std::vector<GSPrimitiveBatch> &AP, const 
     // p60 (23 Dec 2026, NeoTokyo, standing in front of a wall): the picture was three big triangles, cut off at the picture edge in another way
     // in every frame, so hardly a whole triangle had a partner. Its single corners do: same texture, same place in it, and that place
     // only once in each frame.
-    auto weltTri = [&](const GSPrimitiveBatch &b) { return isTri(b) && zTest(b) && b.state.prim.tme && !b.state.prim.fst && b.vertices[0].z < kWaffe; };
+    auto weltTri = [&](const GSPrimitiveBatch &b) { return isTri(b) && zTest(b) && b.state.prim.tme && !b.state.prim.fst && std::min({b.vertices[0].z, b.vertices[1].z, b.vertices[2].z}) < kWaffe; };
     {
         size_t da = 0; for (const Pt &q : pts) da += q.z < kWaffe && part[size_t(q.comp)].z;
         if (da < 120)
@@ -459,27 +507,51 @@ inline InterpPlan planInBetween2(const std::vector<GSPrimitiveBatch> &AP, const 
     static Linse L; static Pose vorher; bool exakt = false; std::vector<P3> P;
     const double mx0 = (vx0 + vx1 + 1.0) / 2.0, my0 = (vy0 + vy1 + 1.0) / 2.0, hw = std::max(32.0, (vx1 - vx0 + 1.0) / 2.0), hh = std::max(32.0, (vy1 - vy0 + 1.0) / 2.0);   // middle and half size of the picture (PAL has more lines)
     if (std::fabs(hw - L.hw) > 1.5 || std::fabs(hh - L.hh) > 1.5) { L.fx *= hw / L.hw; L.fy *= hh / L.hh; L.hw = hw; L.hh = hh; vorher = Pose{}; }
-    for (const Pt &q : pts)
-        if (q.z < kWaffe && q.Z < kWaffe && part[size_t(q.comp)].z && part[size_t(q.comp)].bau)
-        { P3 c{}; c.x = q.x - mx0; c.y = q.y - my0; c.q = kQa * q.z + kQb; c.X = q.X - mx0; c.Y = q.Y - my0; c.U[2] = 1.0 / (kQa * q.Z + kQb); if (std::fabs(c.x) < 2000 && std::fabs(c.y) < 2000) P.push_back(c); }
+    std::vector<int> eck; {   // which corner a pair belongs to (for its area)
+        Tab t(cor.size() + 8); for (size_t i = 0; i < cor.size(); ++i) t.at(Tab::mix(bits(float(cor[i].x), float(cor[i].y))) ^ uint64_t(int64_t(cor[i].z))) = int(i);
+        eck.reserve(pts.size()); for (const Pt &q : pts) { const int *i = t.find(Tab::mix(bits(float(q.x), float(q.y))) ^ uint64_t(int64_t(q.z))); eck.push_back(i ? *i : -1); } }
+    const double ganz = std::max(1.0, (vx1 - vx0) * (vy1 - vy0));
+    auto gewicht = [&](int c) { return c >= 0 ? double(flaeche[size_t(c)]) / ganz : 0.0; };
+    for (const Pt &q : fest)
+    { P3 c{}; c.x = q.x - mx0; c.y = q.y - my0; c.q = kQa * q.z + kQb; c.X = q.X - mx0; c.Y = q.Y - my0; c.U[2] = 1.0 / (kQa * q.Z + kQb); c.w = gewicht(q.comp); if (std::fabs(c.x) < 2000 && std::fabs(c.y) < 2000) P.push_back(c); }
+    for (size_t qi = 0; qi < pts.size(); ++qi)
+        if (const Pt &q = pts[qi]; q.z < kWaffe && q.Z < kWaffe && part[size_t(q.comp)].z && part[size_t(q.comp)].bau)
+        { P3 c{}; c.w = gewicht(eck[qi]); c.x = q.x - mx0; c.y = q.y - my0; c.q = kQa * q.z + kQb; c.X = q.X - mx0; c.Y = q.Y - my0; c.U[2] = 1.0 / (kQa * q.Z + kQb); if (std::fabs(c.x) < 2000 && std::fabs(c.y) < 2000) P.push_back(c); }
+    // a corner far outside the picture (a wall right in front of the player) is only as exact as its distance: its error counts by that measure
+    // some thousand corners outdoors say no more than every fourth of them (Siberia: 2.2 ms of the plan's time, 0.7 now)
+    if (P.size() > 1600) { const size_t st = (P.size() + 1199) / 1200; size_t n = 0; for (size_t i = 0; i < P.size(); i += st) P[n++] = P[i]; P.resize(n); }
+    // half by area, half by number: walls cut off right in front of the eyes get new corners in every frame, area alone would trust those too much
+    { double a = 0; for (const P3 &c : P) a += c.w; for (P3 &c : P) c.w = (a > 0 ? 0.5 * c.w / a : 0.0) + 0.5 / double(P.size()); }
+    for (P3 &c : P) { const double m1 = std::max({1.0, std::fabs(c.x) / hw, std::fabs(c.X) / hw, std::fabs(c.y) / hh, std::fabs(c.Y) / hh}); c.s2 = m1 * m1; }
     size_t welt = 0; for (int k : disp) welt += isTri(CP[size_t(k)]) && zTest(CP[size_t(k)]) && CP[size_t(k)].vertices[0].z < kWaffe;
     if (P.size() >= 4)
     {
         // few corners are enough: each of them gives its place in the picture and its distance, and three of them fix the whole motion
         auto gut = [&](size_t n) { return P.size() < 12 ? n >= 4 && n * 100 >= P.size() * 55 : n >= 6 && n * 100 >= P.size() * (P.size() < 60 ? 50u : 40u); };
-        Pose po = vorher; po.zoom = 1; size_t n = kamera(P, L.fx, L.fy, po, rng, 90, false); double fx = L.fx, fy = L.fy;
+        Pose po = vorher; po.zoom = 1;
+        const auto da = [&](const Pose &q, double gx, double gy) {   // the share of the corners of the scene that the older frame has at the place this motion gives them
+            InterpModel mo; if (!alsModell(q, gx, gy, mx0, my0, mo)) return 0.0;
+            const size_t st = std::max<size_t>(1, cor.size() / 500u); int as = 0, hi = 0;
+            for (size_t i = 0; i < cor.size(); i += st)
+            {
+                const Part &t = part[size_t(cor[i].comp)]; if (!t.z || !t.welt || !t.bau) continue;
+                double X, Y, Z; if (!mo.at(cor[i].x, cor[i].y, cor[i].z, 1.0, X, Y, Z) || X < vx0 + 3 || Y < vy0 + 3 || X > vx1 - 3 || Y > vy1 - 3) continue;
+                ++as; hi += present(X, Y, Z, 0.6);
+            }
+            return as < 4 ? 0.0 : double(hi) / as; };
+        size_t n = kamera(P, L.fx, L.fy, po, rng, 90, false, [&](const Pose &q) { return da(q, L.fx, L.fy); }); double fx = L.fx, fy = L.fy;
         const double dreh = std::acos(std::clamp((po.R[0] + po.R[4] + po.R[8] - 1.0) / 2.0, -1.0, 1.0));
         if (n * 100 < P.size() * 75 && P.size() >= 30)
         {   // the field of view is changing (scope): the lens of the older frame is known, the one of the newer follows
             Pose z = po; size_t a = kamera(P, L.fx, L.fy, z, rng, 40, true);
             if (std::fabs(z.zoom - 1.0) > 0.002 && z.zoom > 0.3 && z.zoom < 3.0)
-            { const double gx = L.fx / z.zoom, gy = L.fy / z.zoom; Pose w = z; a = kamera(P, gx, gy, w, rng, 40, true); if (a > n + P.size() / 20) { n = a; po = w; fx = gx; fy = gy; } }
+            { const double gx = L.fx / z.zoom, gy = L.fy / z.zoom; Pose w = z; a = kamera(P, gx, gy, w, rng, 40, true); if (a > n + P.size() / 20 && da(w, gx, gy) >= da(po, fx, fy) - 0.02) { n = a; po = w; fx = gx; fy = gy; } }
         }
         if (!gut(n) && P.size() >= 60 && L.pause-- <= 0)
         {   // another lens: picture shapes and fields of view
             L.pause = 45; const double t30 = 0.57735026919;
             for (double as : {16.0 / 9.0, 4.0 / 3.0, 16.0 / 10.0, 21.0 / 9.0, 43.0 / 18.0, 32.0 / 9.0}) for (double f : {1.0, 0.85, 0.7, 0.55, 1.2, 1.5, 2.0, 3.0, 4.5, 7.0, 10.0})
-            { const double gx = f * hw / (t30 * as), gy = f * hh / t30; Pose z; const size_t a = kamera(P, gx, gy, z, rng, 12, false); if (a > n + P.size() / 20) { n = a; po = z; fx = gx; fy = gy; } }
+            { const double gx = f * hw / (t30 * as), gy = f * hh / t30; Pose z; const size_t a = kamera(P, gx, gy, z, rng, 12, false); if (a > n + P.size() / 20 && da(z, gx, gy) >= da(po, fx, fy) - 0.02) { n = a; po = z; fx = gx; fy = gy; } }
         }
         if (L.fein > 0) --L.fein;
         else if (n >= 40 && n * 100 < P.size() * 85 && dreh > 0.004)
@@ -489,6 +561,11 @@ inline InterpPlan planInBetween2(const std::vector<GSPrimitiveBatch> &AP, const 
             { double gx = fx, gy = fy; Pose z = po; linse(P, z, gx, gy); if (!(gx > 20 && gx < 20000 && gy > 20 && gy < 20000)) break; const size_t a = kamera(P, gx, gy, z, rng, 2, false); if (a > n + P.size() / 50) { n = a; po = z; fx = gx; fy = gy; L.fein = 0; } else break; }
         }
         plan.kam = int(n); plan.kamVon = int(P.size());
+        if (static const bool dg = std::getenv("TS2_IB_DIAG") != nullptr; dg)
+        {
+            auto pr = [&](const Pose &q) { InterpModel mo; if (!alsModell(q, fx, fy, mx0, my0, mo)) return -1.0; int as = 0, hi = 0; for (size_t i = 0; i < cor.size(); ++i) { const Part &t = part[size_t(cor[i].comp)]; if (!t.z || !t.welt || !t.bau) continue; double X, Y, Z; if (!mo.at(cor[i].x, cor[i].y, cor[i].z, 1.0, X, Y, Z) || X < vx0 + 3 || Y < vy0 + 3 || X > vx1 - 3 || Y > vy1 - 3) continue; ++as; hi += present(X, Y, Z, 0.6); } return as ? double(hi) / as : 0.0; };
+            std::fprintf(stderr, "[ibd] pairs %zu fit %zu gut %d | t %.4f %.4f %.4f turn %.4f | corners found: this pose %.2f, before %.2f, none %.2f\n", P.size(), n, int(gut(n)), po.t[0], po.t[1], po.t[2], std::acos(std::clamp((po.R[0] + po.R[4] + po.R[8] - 1.0) / 2.0, -1.0, 1.0)), pr(po), pr(vorher), pr(Pose{}));
+        }
         if (gut(n))
         {
             L.fx = fx; L.fy = fy; L.pause = 0; vorher = po;
@@ -514,6 +591,22 @@ inline InterpPlan planInBetween2(const std::vector<GSPrimitiveBatch> &AP, const 
             }
             if (w[0] < 3 || w[1] * 10 >= w[0] * 6) p.what = 1; else if (w[2] * 10 >= w[0] * 6) p.what = 2;
         }
+        // p68 (bullet holes gone in every second picture, dotted cracks along a wall corner): partners can be wrong. Four holes with the same texture
+        // were paired crosswise, and a wall right in front of the eyes is cut off anew in every frame. The camera is known now, so ask it: does
+        // this part stand in the older frame where the camera says? If so, or if none of its corners is in the picture at all, it is a piece of
+        // the building.
+        std::vector<std::array<int, 3>> da(part.size(), {0, 0, 0});
+        for (size_t i = 0; i < cor.size(); ++i)
+        {
+            const size_t c = size_t(cor[i].comp); const Part &p = part[c]; if (p.what != -2 || !p.prims || !p.z || !p.bau) continue;
+            if (cor[i].x > vx0 && cor[i].x < vx1 && cor[i].y > vy0 && cor[i].y < vy1) ++da[c][2];
+            double X, Y, Z; if (!plan.models[0].at(cor[i].x, cor[i].y, cor[i].z, 1.0, X, Y, Z) || X < vx0 + 1 || Y < vy0 + 1 || X > vx1 - 1 || Y > vy1 - 1) continue;
+            ++da[c][0]; da[c][1] += present(X, Y, Z, 0.6);
+        }
+        for (size_t c = 0; c < part.size(); ++c)
+            if (Part &p = part[c]; p.what == -2 && p.prims && p.welt && p.z && p.bau && ((da[c][0] > 0 && da[c][1] * 10 >= da[c][0] * 6) || (da[c][0] == 0 && da[c][2] == 0))) p.what = 1;
+            // a bullet hole on a wall at arm's length lies in the range of the weapon with all of its corners, but it stands where the camera says (it writes no depth, the weapon does)
+            else if (p.what == -2 && p.prims && !p.welt && p.z && p.bau && !p.tief && da[c][0] >= 3 && da[c][1] * 10 >= da[c][0] * 9) p.what = 1;
     }
     InterpModel norm;
     if (pts.size() >= 24)
@@ -627,36 +720,126 @@ inline InterpPlan planInBetween2(const std::vector<GSPrimitiveBatch> &AP, const 
         double X, Y, Z; const double cx = (vx0 + vx1) / 2, cy = (vy0 + vy1) / 2;
         if (!plan.models[k].at(cx, cy, plan.models[k].oz, 1.0, X, Y, Z) || std::fabs(X - cx) > 0.21 * (vx1 - vx0) || std::fabs(Y - cy) > 0.21 * (vy1 - vy0)) { plan.ok = false; return plan; }
     }
-    // ---- the picture edge: what leaves the picture between A and C is not drawn in C any more, but at the in-between time a strip of it is
-    // still to be seen (Notre Dame, turning: a 12 pixels wide slit of sky at the left edge). It is taken from A.
+    // ---- the picture edge: the game cuts off big and near triangles exactly there. What A shows beside the picture of C is not in C at all, but at the
+    // in-between time a strip of it is still to be seen (Notre Dame, turning: a 12 pixels wide slit of sky at the left edge; p70: a fence that
+    // ended 40 pixels beside the edge, holes around a near wall). It is taken from A: every triangle of the scene is cut to what lies beside
+    // the picture of C, so nothing is drawn twice, and it is drawn right before the first triangle of C with the same texture and drawing mode.
     if (exakt)
     {
-        std::vector<uint8_t> hat(AP.size(), 0); for (int k : disp) if (m[size_t(k)] >= 0) hat[size_t(m[size_t(k)])] = 1;
-        for (int k : disp) if (weltTri(CP[size_t(k)])) { plan.randVor = size_t(k); break; }
-        double I[16]; const InterpModel &q = plan.models[0]; GSScissorReg voll{};
-        if (plan.randVor != ~size_t(0) && q.zurueck(I))
+        double I[16]; const InterpModel &q = plan.models[0]; const double kSaum = 128.0;   // no camera turns farther than that in half a frame (see the jumps above)
+        int erstes = -1; for (int k : disp) if (weltTri(CP[size_t(k)])) { erstes = k; break; }
+        if (erstes >= 0 && q.zurueck(I))
         {
-            voll = CP[plan.randVor].state.context.scissor;
+            GSScissorReg voll = CP[size_t(erstes)].state.context.scissor;
             for (int k : disp) { const auto &c = CP[size_t(k)].state.context.scissor; voll.x0 = std::min(voll.x0, c.x0); voll.y0 = std::min(voll.y0, c.y0); voll.x1 = std::max(voll.x1, c.x1); voll.y1 = std::max(voll.y1, c.y1); }
-            for (size_t i = 0; i < AP.size() && plan.rand.size() < 4000; ++i)
+            const double rx0 = vx0, ry0 = vy0, rx1 = vx1 + 1.0, ry1 = vy1 + 1.0;
+            auto texKey = [](const GSPrimitiveBatch &b) { const auto &t = b.state.context.tex0; uint64_t h = b.state.prim.tme ? 7u : 3u; if (b.state.prim.tme) for (uint64_t v : {uint64_t(t.tbp0), uint64_t(t.tbw), uint64_t(t.psm), uint64_t(t.tw), uint64_t(t.th), uint64_t(t.cbp), uint64_t(t.cpsm), uint64_t(t.csa)}) h = Tab::mix(h ^ (v + 0x9E37u)); return h == ~0ull ? 1 : h; };
+            auto artKey = [&](const GSPrimitiveBatch &b) { const auto &c = b.state.context; uint64_t h = texKey(b); for (uint64_t v : {uint64_t(c.alpha & ~(0xFFull << 32)), uint64_t(c.test), uint64_t(c.zbuf.zmask), uint64_t(b.state.prim.abe), uint64_t(b.state.prim.tme), uint64_t(c.tex0.tfx), uint64_t(c.clamp)}) h = Tab::mix(h ^ (v + 0x51u)); return h == ~0ull ? 1 : h; };
+            // where each kind of C begins, and its corners beside the picture
+            struct Lauf { uint64_t art, tex, ort; int k; bool z; int nA = -1, nT = -1; }; std::vector<Lauf> lauf; struct Ecke { float x, y; int next; }; std::vector<Ecke> re;
+            auto zelle = [](double x, double y) { return Tab::mix((uint64_t(uint32_t(int32_t(std::floor(x / 4.0)))) << 32) ^ uint32_t(int32_t(std::floor(y / 4.0)))) & ~(1ull << 63); };
+            struct CTri { float x[3], y[3]; int lauf, next; }; std::vector<CTri> ct;   // triangles of C that reach beside its picture
+            const GSPrimitiveBatch *lb = nullptr;
+            for (int k : disp)
             {
-                const auto &b = AP[i]; if (hat[i] || b.state.context.frame.fbp != fbpA || !weltTri(b) || b.state.context.zbuf.zmask) continue;
-                const uint64_t al = b.state.context.alpha; if (b.state.prim.abe && ((al & 3u) != 0u || ((al >> 2) & 3u) != 2u || ((al >> 6) & 3u) != 2u)) continue;   // only what covers what is behind it
-                double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, ax0 = 1e9, ax1 = -1e9, ay0 = 1e9, ay1 = -1e9; GSPrimitiveBatch e = b; bool ja = true;
-                for (int v = 0; v < 3 && ja; ++v)
+                const auto &b = CP[size_t(k)]; if (!isTri(b)) continue;
+                if (!lb || std::memcmp(&lb->state.context, &b.state.context, sizeof(GSContext)) != 0 || lb->state.prim.abe != b.state.prim.abe || lb->state.prim.tme != b.state.prim.tme)
                 {
-                    const double u[4] = {(b.vertices[v].x - q.ox) * q.sx, (b.vertices[v].y - q.oy) * q.sx, (double(b.vertices[v].z) - q.oz) * q.sz, 1}; double o[4];
-                    for (int r = 0; r < 4; ++r) o[r] = I[r * 4] * u[0] + I[r * 4 + 1] * u[1] + I[r * 4 + 2] * u[2] + I[r * 4 + 3];
-                    if (!(o[3] > 0.05)) { ja = false; break; }
-                    const double X = o[0] / o[3] / q.sx + q.ox, Y = o[1] / o[3] / q.sx + q.oy, Z = o[2] / o[3] / q.sz + q.oz; if (!(Z >= 0 && Z < kWaffe && std::fabs(X - q.ox) < 4000 && std::fabs(Y - q.oy) < 4000)) { ja = false; break; }
-                    e.vertices[v].x = float(X); e.vertices[v].y = float(Y); e.vertices[v].z = Z;
-                    x0 = std::min(x0, X); x1 = std::max(x1, X); y0 = std::min(y0, Y); y1 = std::max(y1, Y);
-                    ax0 = std::min(ax0, double(b.vertices[v].x)); ax1 = std::max(ax1, double(b.vertices[v].x)); ay0 = std::min(ay0, double(b.vertices[v].y)); ay1 = std::max(ay1, double(b.vertices[v].y));
+                    lb = &b; lauf.push_back({artKey(b), texKey(b), b.state.prim.tme ? Tab::mix(uint64_t(b.state.context.tex0.tbp0) + 1u) : 0, k, zTest(b)});
                 }
-                if (!ja || !(x1 < vx0 + 1 || x0 > vx1 - 1 || y1 < vy0 + 1 || y0 > vy1 - 1) || ax1 < vx0 || ax0 > vx1 || ay1 < vy0 || ay0 > vy1) continue;
-                e.state.context.frame = CP[plan.randVor].state.context.frame; e.state.context.zbuf = CP[plan.randVor].state.context.zbuf; e.state.context.xyoffset = CP[plan.randVor].state.context.xyoffset; e.state.context.scissor = voll;
-                plan.rand.push_back(e);
+                bool raus = false;
+                for (int v = 0; v < 3; ++v)
+                {
+                    const auto &w = b.vertices[v]; if (w.x > rx0 && w.x < rx1 && w.y > ry0 && w.y < ry1) continue;
+                    re.push_back({w.x, w.y, -1}); raus = raus || w.x < rx0 - 1 || w.x > rx1 + 1 || w.y < ry0 - 1 || w.y > ry1 + 1;
+                }
+                if (raus && zTest(b)) ct.push_back({{b.vertices[0].x, b.vertices[1].x, b.vertices[2].x}, {b.vertices[0].y, b.vertices[1].y, b.vertices[2].y}, int(lauf.size()) - 1, -1});
             }
+            Tab art(lauf.size() + 8), tex(lauf.size() + 8), ort(lauf.size() + 8), rg(re.size() + 8);
+            for (size_t i = 0; i < re.size(); ++i) { int &h = rg.at(zelle(re[i].x, re[i].y)); re[i].next = h; h = int(i); }
+            for (size_t i = 0; i < lauf.size(); ++i)
+            { Lauf &l = lauf[i]; if (l.ort) ort.at(l.ort) = 1; if (!l.z) continue; int &x = art.at(l.art); l.nA = x; x = int(i); int &y = tex.at(l.tex); l.nT = y; y = int(i); }
+            Tab artT(lauf.size() + 8); for (size_t i = 0; i < ct.size(); ++i) { int &h = artT.at(lauf[size_t(ct[i].lauf)].art); ct[i].next = h; h = int(i); }
+            // is there a triangle of the same kind of C at this place beside its picture? Then the game did not cut that one off
+            auto deckt = [&](int h, double x, double y) {
+                for (int i = h; i >= 0; i = ct[size_t(i)].next)
+                {
+                    const CTri &t = ct[size_t(i)]; double e[3]; for (int v = 0; v < 3; ++v) { const int n = (v + 1) % 3; e[v] = (double(t.x[n]) - t.x[v]) * (y - t.y[v]) - (double(t.y[n]) - t.y[v]) * (x - t.x[v]); }
+                    if ((e[0] >= 0 && e[1] >= 0 && e[2] >= 0) || (e[0] <= 0 && e[1] <= 0 && e[2] <= 0)) return true;
+                }
+                return false; };
+            // of several places with the same kind of drawing the one at about the same time in the picture (what can be seen through comes after what lies behind it)
+            auto wo = [&](const int *h, bool a, double t) { int best = -1; double d = 1e9; for (int i = h ? *h : -1; i >= 0; i = a ? lauf[size_t(i)].nA : lauf[size_t(i)].nT) if (const double e = std::fabs(double(lauf[size_t(i)].k) / double(CP.size()) - t); e < d) { d = e; best = lauf[size_t(i)].k; } return best; };
+            auto inC = [&](double x, double y) {
+                for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) if (const int *h = rg.find(zelle(x + 4.0 * dx, y + 4.0 * dy))) for (int i = *h; i >= 0; i = re[size_t(i)].next) if (std::fabs(re[size_t(i)].x - x) < 1.5 && std::fabs(re[size_t(i)].y - y) < 1.5) return true;
+                return false; };
+            struct EP { double o[4], a[12]; };   // place in C (homogeneous) and s t q r g b a u v fog x y (in A) of a corner; all of it runs in a straight line over the triangle
+            std::vector<std::pair<uint32_t, GSPrimitiveBatch>> neu; std::vector<EP> poly, tmp;
+            const GSPrimitiveBatch *la = nullptr; int vor = -1, artC = -1;
+            for (size_t i = 0; i < AP.size() && neu.size() < 6000; ++i)
+            {
+                const auto &b = AP[i]; if (b.state.context.frame.fbp != fbpA || !isTri(b) || !zTest(b) || std::min({b.vertices[0].z, b.vertices[1].z, b.vertices[2].z}) >= kWaffe) continue;
+                if (b.state.prim.tme && ((b.state.context.tex0.tbp0 >> 5) == fbpA || (b.state.context.tex0.tbp0 >> 5) == dispFbp) && (b.state.context.tex0.tbp0 & 31u) == 0u) continue;   // shows the picture itself
+                EP e[3]; bool drin = true, alle = true; double hx0 = 1e9, hx1 = -1e9, hy0 = 1e9, hy1 = -1e9; bool nah = false;
+                for (int v = 0; v < 3; ++v)
+                {
+                    const auto &w = b.vertices[v]; const double u[4] = {(w.x - q.ox) * q.sx, (w.y - q.oy) * q.sx, (double(w.z) - q.oz) * q.sz, 1}; double *o = e[v].o;
+                    for (int r = 0; r < 4; ++r) o[r] = I[r * 4] * u[0] + I[r * 4 + 1] * u[1] + I[r * 4 + 2] * u[2] + I[r * 4 + 3];
+                    if (!(o[3] > 0.05)) { nah = true; drin = false; alle = false; continue; }
+                    const double X = o[0] / o[3] / q.sx + q.ox, Y = o[1] / o[3] / q.sx + q.oy; hx0 = std::min(hx0, X); hx1 = std::max(hx1, X); hy0 = std::min(hy0, Y); hy1 = std::max(hy1, Y);
+                    const bool aussen = X < rx0 - 0.3 || X > rx1 + 0.3 || Y < ry0 - 0.3 || Y > ry1 + 0.3;
+                    if (aussen) { drin = false; if (alle && !inC(X, Y)) alle = false; }
+                }
+                if (drin || alle) continue;   // all of it is in the picture of C, or C has the whole triangle itself
+                if (!nah && (hx1 < rx0 - kSaum || hx0 > rx1 + kSaum || hy1 < ry0 - kSaum || hy0 > ry1 + kSaum)) continue;
+                if (!la || std::memcmp(&la->state.context, &b.state.context, sizeof(GSContext)) != 0 || la->state.prim.abe != b.state.prim.abe || la->state.prim.tme != b.state.prim.tme)
+                {   // where in C? the same kind; else the same texture; else at the start, if nothing else took the place of its texture in the memory
+                    la = &b; const double t = double(i) / double(AP.size()); const uint64_t ak = artKey(b); vor = wo(art.find(ak), true, t); { const int *h = artT.find(ak); artC = h ? *h : -1; }
+                    if (vor < 0 && !b.state.context.zbuf.zmask) vor = wo(tex.find(texKey(b)), false, t);
+                    if (vor < 0 && !b.state.context.zbuf.zmask && b.state.prim.tme && !ort.find(Tab::mix(uint64_t(b.state.context.tex0.tbp0) + 1u))) vor = erstes;
+                }
+                if (vor < 0) continue;
+                for (int v = 0; v < 3; ++v) { const auto &w = b.vertices[v]; const double n[12] = {w.s, w.t, w.q, double(w.r), double(w.g), double(w.b), double(w.a), double(w.u), double(w.v), double(w.fog), w.x, w.y}; std::memcpy(e[v].a, n, sizeof n); }
+                const double ue = b.state.context.zbuf.zmask ? 0.0 : 0.5;   // a solid piece reaches a little into the picture (no crack), a layer of light does not (no bright line)
+                const double box[4][4] = {{rx0 - kSaum, rx0 + ue, ry0 - kSaum, ry1 + kSaum}, {rx1 - ue, rx1 + kSaum, ry0 - kSaum, ry1 + kSaum}, {rx0, rx1, ry0 - kSaum, ry0 + ue}, {rx0, rx1, ry1 - ue, ry1 + kSaum}};
+                for (const auto &c : box)
+                {
+                    if (!nah && (hx1 <= c[0] || hx0 >= c[1] || hy1 <= c[2] || hy0 >= c[3])) continue;
+                    poly.assign(e, e + 3);
+                    // (what lies beside the picture of A as well is never seen in between)
+                    const double pa[4][3] = {{1, 0, -(rx0 - 1)}, {-1, 0, rx1 + 1}, {0, 1, -(ry0 - 1)}, {0, -1, ry1 + 1}};
+                    const double pl[5][4] = {{0, 0, 1, -0.05}, {1, 0, -(c[0] - q.ox) * q.sx, 0}, {-1, 0, (c[1] - q.ox) * q.sx, 0}, {0, 1, -(c[2] - q.oy) * q.sx, 0}, {0, -1, (c[3] - q.oy) * q.sx, 0}};
+                    for (int ei = 0; ei < 9; ++ei)
+                    {
+                        auto d = [&](const EP &p) { if (ei >= 5) { const auto &h = pa[ei - 5]; return h[0] * p.a[10] + h[1] * p.a[11] + h[2]; } const auto &h = pl[ei]; return h[0] * p.o[0] + h[1] * p.o[1] + h[2] * p.o[3] + h[3]; };
+                        tmp.clear();
+                        for (size_t j = 0; j < poly.size(); ++j)
+                        {
+                            const EP &p = poly[j], &r = poly[(j + 1) % poly.size()]; const double dp = d(p), dr = d(r);
+                            if (dp >= 0) tmp.push_back(p);
+                            if ((dp >= 0) != (dr >= 0)) { const double f = dp / (dp - dr); EP n; for (int z = 0; z < 4; ++z) n.o[z] = p.o[z] + f * (r.o[z] - p.o[z]); for (int z = 0; z < 12; ++z) n.a[z] = p.a[z] + f * (r.a[z] - p.a[z]); tmp.push_back(n); }
+                        }
+                        poly.swap(tmp); if (poly.size() < 3) break;
+                    }
+                    if (poly.size() < 3) continue;
+                    if (artC >= 0)
+                    {
+                        double mx = 0, my = 0; std::vector<std::array<double, 2>> ec; for (const EP &p : poly) { const double x = p.o[0] / p.o[3] / q.sx + q.ox, y = p.o[1] / p.o[3] / q.sx + q.oy; ec.push_back({x, y}); mx += x; my += y; }
+                        mx /= double(ec.size()); my /= double(ec.size()); size_t ja = deckt(artC, mx, my); for (const auto &v : ec) ja += deckt(artC, 0.35 * mx + 0.65 * v[0], 0.35 * my + 0.65 * v[1]);
+                        if (ja * 2 > ec.size() + 1) continue;
+                    }
+                    GSPrimitiveBatch s = b; const auto &cc = CP[size_t(vor)].state.context; auto &sc = s.state.context;
+                    const auto msk = sc.frame.fbmsk; const auto zm = sc.zbuf.zmask; sc.frame = cc.frame; sc.frame.fbmsk = msk; sc.zbuf = cc.zbuf; sc.zbuf.zmask = zm; sc.xyoffset = cc.xyoffset; sc.scissor = voll;
+                    auto setz = [&](GSVertex &w, const EP &p) {
+                        w.x = float(p.o[0] / p.o[3] / q.sx + q.ox); w.y = float(p.o[1] / p.o[3] / q.sx + q.oy); w.z = std::max(0.0, p.o[2] / p.o[3] / q.sz + q.oz);
+                        w.s = float(p.a[0] / p.o[3]); w.t = float(p.a[1] / p.o[3]); w.q = float(p.a[2] / p.o[3]);
+                        auto by = [](double x) { return uint8_t(std::clamp(std::lround(x), 0l, 255l)); }; w.r = by(p.a[3]); w.g = by(p.a[4]); w.b = by(p.a[5]); w.a = by(p.a[6]); w.fog = by(p.a[9]);
+                        w.u = uint16_t(std::clamp(std::lround(p.a[7]), 0l, 65535l)); w.v = uint16_t(std::clamp(std::lround(p.a[8]), 0l, 65535l)); };
+                    for (size_t j = 1; j + 1 < poly.size(); ++j) { setz(s.vertices[0], poly[0]); setz(s.vertices[1], poly[j]); setz(s.vertices[2], poly[j + 1]); neu.emplace_back(uint32_t(vor), s); }
+                }
+            }
+            std::stable_sort(neu.begin(), neu.end(), [](const auto &x, const auto &y) { return x.first < y.first; });
+            plan.rand.reserve(neu.size()); plan.randVor.reserve(neu.size()); for (auto &n : neu) { plan.randVor.push_back(n.first); plan.rand.push_back(n.second); }
         }
     }
     // ---- windows: the game draws the room behind a door only inside the box around that door (scissor). In an in-between picture the

@@ -4502,11 +4502,16 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
     }
     // Menu detection for TS2_HUD_RAND: menus draw wide 2D areas (background, header); there are none in the
     // game. As long as such an area came within the last 150 ms everything stays centred (menus stay assembled).
-    {   // TS2_STOTTER=ms (research): the drawing thread stops that long every 180 ticks, like a real stutter while the clock of the game runs on
+    static std::atomic<int64_t> lastWideMs{0}; static std::atomic<uint64_t> lastWideFlip{0};
+    {   // TS2_STOTTER=ms (research): the drawing thread stops that long at the first small HUD packet (depth 0xFFFFFFFF, no 3D) every 180 ticks, that is
+        // between the world and the HUD of one picture, while the clock runs on
         static const long st = [] { const char *e = std::getenv("TS2_STOTTER"); return e ? std::atol(e) : 0L; }(); static uint64_t letzter = 0;
-        if (st > 0 && nowT / 180u != letzter) { letzter = nowT / 180u; std::this_thread::sleep_for(std::chrono::milliseconds(st)); }
+        if (st > 0 && nowT / 180u != letzter && n3d == 0u && nSpr && zMin == 0xFFFFFFFFu && zMax == 0xFFFFFFFFu && wpx < 120.0f)
+        {
+            letzter = nowT / 180u; std::this_thread::sleep_for(std::chrono::milliseconds(st)); for (int i = 0; i < 16; ++i) (void)ps2xMsGrob();
+            static int gesagt = 0; if (gesagt++ < 40) std::fprintf(stderr, "[stotter] at tick %llu, level sign %lld ticks old\n", (unsigned long long)nowT, (long long)(nowT - g_ps2xImLevelTick.load()));
+        }
     }
-    static std::atomic<int64_t> lastWideMs{0};
     const int64_t nowMs = ps2xMsGrob();
     // TS2 draws into x 64..575 (512 wide, centre 320): "wide" = almost the whole picture width
     // count only textured areas (menu backgrounds); untextured full-screen SPRITEs are flashes/darkening in the game
@@ -4520,7 +4525,7 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
         const bool imBild = x0 >= 40.0f && x1 <= 600.0f && y0 >= ps2xBildO() - 24.0f && y1 <= 472.0f - ps2xBildO();   // PAL picture -32..480 (4 Dec: its full-screen menu backgrounds were "outside")
         const bool breit = wpx >= 480.0f && (primSeen & 0x200u);
         if (breit && logRest > 0) { --logRest; std::fprintf(stderr, "[MENUE] wide x %.0f-%.0f y %.0f-%.0f n %u prims %03x inside %d\n", x0, x1, y0, y1, nVert, primSeen, imBild ? 1 : 0); }
-        if ((breit && (imBild || alt)) || nScope) lastWideMs.store(nowMs, std::memory_order_relaxed);
+        if ((breit && (imBild || alt)) || nScope) { lastWideMs.store(nowMs, std::memory_order_relaxed); lastWideFlip.store(g_ps2xBildwechsel.load(std::memory_order_relaxed), std::memory_order_relaxed); }
     }
     // Pause menu picture (ellipse with the coloured arcs, one textured sprite 64-575 x 45-403, measured j1523): it is a
     // 4:3 picture, stretched over the 16:9 width its arcs looked pulled apart. While paused it is squeezed to 4:3 as a
@@ -4548,7 +4553,10 @@ static bool ps2xHudFix(const uint8_t *data, uint32_t size, std::vector<uint8_t> 
     static const bool ruckAn = [] { const char *e = std::getenv("TS2_HUD_RUCKLER"); return !(e && *e == '0'); }();
     const int64_t ohne3d = nowMs - last3dMs.load(std::memory_order_relaxed);
     const bool kein3d = ohne3d > 250 && (!ruckAn || ohne3d > 1000 || g_ps2xBildwechsel.load(std::memory_order_relaxed) - last3dFlip.load(std::memory_order_relaxed) > 2u);
-    const bool imMenue = ausserLevel || nowMs - lastWideMs.load(std::memory_order_relaxed) < 150 || kein3d ||
+    // the same the other way round: a menu that stops for a moment is still the menu in the next picture (24 Dec 2026, seen in the test with stops)
+    const int64_t ohneBreit = nowMs - lastWideMs.load(std::memory_order_relaxed);
+    const bool breitDa = ohneBreit < 150 || (ruckAn && ohneBreit <= 1000 && g_ps2xBildwechsel.load(std::memory_order_relaxed) - lastWideFlip.load(std::memory_order_relaxed) <= 2u);
+    const bool imMenue = ausserLevel || breitDa || kein3d ||
                          (pauseMenue && g_ps2xSpielPause.load(std::memory_order_relaxed) != 0);
     {   // TS2_MENUELAGE=n: the first n changes between level and menu layout, with the reason (research)
         static std::atomic<long> rest{[] { const char *e = std::getenv("TS2_MENUELAGE"); return e ? std::atol(e) : 0L; }()};

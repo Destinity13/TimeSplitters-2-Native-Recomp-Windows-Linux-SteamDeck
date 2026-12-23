@@ -1003,10 +1003,11 @@ private:
     }
     void replay(ts2gs::GpuGs &g, const IFrame &f, const ts2gs::InterpPlan *plan, float t)
     {
+        size_t edge = 0;   // edge pieces drawn so far (inBetweenEdge)
         for (const auto &o : f.order)
             switch (o.first)
             {
-            case 2: if (plan && o.second == plan->randVor && !plan->rand.empty()) ts2gs::inBetweenEdge(g, *plan, f.prims[o.second], t);
+            case 2: if (plan) ts2gs::inBetweenEdge(g, *plan, f.prims[o.second], o.second, edge, t);
                     if (plan) g.submit(ts2gs::inBetweenPrim(*plan, f.prims[o.second], o.second, t)); else g.submit(f.prims[o.second]); break;
             case 3: g.loadClut(f.cluts[o.second].first, f.cluts[o.second].second); break;
             case 4: g.beginTransfer(f.transfers[o.second]); break;

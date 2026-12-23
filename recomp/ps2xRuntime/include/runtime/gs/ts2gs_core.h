@@ -89,7 +89,7 @@ constexpr EGLenum EGL_OPENGL_API = 0x30A2, EGL_PLATFORM_SURFACELESS_MESA = 0x31D
     X(void, glBlendEquationSeparate, (GLenum, GLenum)) X(void, glBlendColor, (float, float, float, float)) X(void, glDepthFunc, (GLenum)) X(void, glClipControl, (GLenum, GLenum)) \
     X(void, glDepthMask, (GLboolean)) X(void, glColorMask, (GLboolean, GLboolean, GLboolean, GLboolean)) X(void, glDrawArrays, (GLenum, GLint, GLsizei)) \
     X(void, glCreateVertexArrays, (GLsizei, GLuint *)) X(void, glBindVertexArray, (GLuint)) X(void, glUniform1f, (GLint, float)) \
-    X(void, glUniform2f, (GLint, float, float)) X(void, glUniform1ui, (GLint, GLuint)) X(void, glBindImageTexture, (GLuint, GLuint, GLint, GLboolean, GLint, GLenum, GLenum)) \
+    X(void, glUniform2f, (GLint, float, float)) X(void, glUniform1ui, (GLint, GLuint)) \
     X(void, glClearNamedFramebufferfv, (GLuint, GLenum, GLint, const float *)) X(void, glDeleteTextures, (GLsizei, const GLuint *)) \
     X(void, glDeleteFramebuffers, (GLsizei, const GLuint *)) X(void, glBindTextureUnit, (GLuint, GLuint)) X(void, glScissor, (GLint, GLint, GLsizei, GLsizei)) \
     X(void, glNamedFramebufferDrawBuffers, (GLuint, GLsizei, const GLenum *)) X(void, glColorMaski, (GLuint, GLboolean, GLboolean, GLboolean, GLboolean)) \
@@ -355,14 +355,6 @@ inline bool initGl()
 // headless context on the calling thread: EGL surfaceless (Mesa) or default display, OpenGL 4.5 core
 inline bool initGl()
 {
-    // 23 Dec 2026 (p57, RX 7900 XT, Mesa 26.3): with in-between frames the targets are loaded from GS memory for every picture, and with
-    // Mesa's colour compression (DCC) blocks of single wrong pixels stayed in them (same recording: 12.6 % of the pixels off with it, 0.3 %
-    // without, 0.3 % on the compute path). Only when the display rate is above 60, only if nothing is set from outside.
-    if (paceCtxWanted() && !std::getenv("TS2_GS_DCC"))
-    {
-        const char *d = std::getenv("AMD_DEBUG"); const std::string v = d && *d ? std::string(d) + ",nodcc" : std::string("nodcc");
-        setenv("AMD_DEBUG", v.c_str(), 1);
-    }
     void *egl = dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
     if (!egl) { std::fprintf(stderr, "[ts2gs] no libEGL.so.1\n"); return false; }
     auto sym = [&](const char *n) { return dlsym(egl, n); };
@@ -551,7 +543,7 @@ public:
     uint32_t ssk = 1;
     uint32_t hwRaster = 0;   // 17 Dec 2026: hardware rasterization pipeline (Vulkan), 0 = compute tiles
     // ---- 17 Dec 2026, new own renderer step 1: hardware targets (OpenGL) ----
-    GLuint hwDraw = 0, hwSync = 0, hwZfill = 0, hwVao = 0; bool hwRtOn = false; uint32_t hwMs = 0;
+    GLuint hwDraw = 0, hwSync = 0, hwLoad = 0, hwVao = 0; GLint m_hwLoadP = -1; bool hwRtOn = false; uint32_t hwMs = 0;
     // 19 Dec 2026 (Deck 0120/0122: texture reads 66 %% of the draw time, filter and texture size not the cause; one uber-shader for
     // every state = high register use, few pixel groups in flight, every fetch waits on memory): the draw shader specialised per
     // draw state like PCSX2's hardware renderer. The state's mode words become constants, the compiler drops the unused paths.
@@ -1012,10 +1004,11 @@ public:
                     hwMs = uint32_t(want);
                 }
                 const std::string msDef = hwMs ? "#define HW_MS\n#define HW_SAMPLES " + std::to_string(hwMs) + "\n" : std::string();
-                hwSync = makeProgram(common, msDef + (hwZcopyOn() ? "" : "#define HW_NOZC\n") + (hwColFmt() == 0x8058u ? "#define HW_RT8\n" : "") + readFile(dir + "/hw_sync.comp"), "hw_sync");
+                hwSync = makeProgram(common, msDef + readFile(dir + "/hw_sync.comp"), "hw_sync");
                 if (hwColFmt() == 0x8058u) { glDisable(0x0BD0 /* DITHER */); std::fprintf(stderr, "[ts2gs] hardware targets: 8 bits per channel, depth %s\n", hwZ01() ? "0..1 (exact)" : "-1..1"); }
-                hwZfill = makeGfxProgram(readFile(dir + "/hw_zfill.vert"), msDef + readFile(dir + "/hw_zfill.frag"), "hw_zfill");
-                if (hwDraw && hwSync && hwZfill) { glCreateVertexArrays(1, &hwVao); hwRtOn = true; }
+                hwLoad = makeGfxProgram(readFile(dir + "/hw_load.vert"), common + "\n" + msDef + (hwZcopyOn() ? "" : "#define HW_NOZC\n") + readFile(dir + "/hw_load.frag"), "hw_load");
+                if (hwLoad) m_hwLoadP = glGetUniformLocation(hwLoad, "P");
+                if (hwDraw && hwSync && hwLoad) { glCreateVertexArrays(1, &hwVao); hwRtOn = true; }
                 std::fprintf(stderr, "[ts2gs] hardware targets (new renderer, step 1): %s, multisampling %ux\n", hwRtOn ? "on" : "failed, compute path", hwMs);
             }
         if (vk && vk->interlock())
@@ -1389,7 +1382,17 @@ public:
             ++passes; ++hwPasses; hwPrimsDrawn += m_prims.size() / PS; if (hwSplit) { ++hwSplitPasses; hwSplitPrims += m_hwCul.size(); }
             for (uint32_t k : m_tileOrder) m_tileCnt[(k >> 16) * 128u + (k & 0xFFFFu)] = 0u;
             m_primRect.clear();
-            for (const Range &wr : m_writes) markWritten(wr);
+            // 24 Dec 2026 (recorded in story level 5: the black body of the scanner missing for one picture; the weapon that "disappears depending on
+            // where it is held"): a full-screen effect one pixel wider than the frame buffer reaches into the next memory page, and behind the
+            // second frame buffer that is the first page of the depth buffer. The graphics card cuts that pixel off, nothing was written there, but
+            // the page was noted as written, the depth on the card counted as out of date and the depth of an OLDER picture was loaded over it.
+            // A pass that ran on the card alone has written its target and its depth buffer, nothing else.
+            if (m_hwLast && !hwSplit)
+            {
+                const HwRt &t = *m_hwLast; const Range own[2] = {pageRange(t.psm, t.fbp << 5, t.fbw, t.W - 1u, t.H - 1u), pageRange(t.zpsm, t.zbp << 5, t.fbw, t.W - 1u, t.H - 1u)};
+                for (const Range &wr : m_writes) for (const Range &o : own) { Range c = wr; c.lo = std::max(wr.lo, o.lo); c.hi = std::min(wr.hi, o.hi); if (c.lo < c.hi) markWritten(c); }
+            }
+            else for (const Range &wr : m_writes) markWritten(wr);
             if (m_hwLast) { m_hwLast->gen = m_pgCounter; if (m_hwLast->z && m_hwGlZ) m_hwLast->z->gen = m_pgCounter; }   // the target (and its depth, if this pass used it) and GS memory are in step again
             m_prims.clear(); m_states.clear(); m_stateIdx.clear(); m_tileOrder.clear(); m_writes.clear(); m_reads.clear(); m_cacheValid = false; m_passHasFeedback = false; m_fbB.on = false;
             m_hwGl.clear();
@@ -1853,7 +1856,7 @@ public:
     // 17 Dec evening: default ON (j4859, GPU timer queries, 4 runs each: sync + memory ops 4x 0.66 -> 0.47 ms, 6x 1.57 -> 1.15 ms
     // per frame, with the sample-0 read-back and the direct 1x picture). TS2_GS_HWDIRECT=0 = the previous way.
     static bool hwDirectOn() { static const bool on = [] { const char *e = std::getenv("TS2_GS_HWDIRECT"); return !(e && *e == '0'); }(); return on; }
-    uint64_t hwDirectReads = 0, hwDirectMiss = 0, hwOpResolveAll = 0, hwOpResolveHit = 0;
+    uint64_t hwLoadSaves = 0, hwDirectReads = 0, hwDirectMiss = 0, hwOpResolveAll = 0, hwOpResolveHit = 0;
     const Range *m_opR[2] = {nullptr, nullptr}; uint64_t m_opAllBy[32] = {}, m_opHitBy[32] = {};   // memory range(s) the next op() touches (nullptr = unknown: every target written back)
     uint64_t hwS0Resolves = 0;
     void hwResolveTouching(const Range &a, bool s0 = false)
@@ -1870,7 +1873,7 @@ public:
             if (s0 && s0On && hires > 1u)
             {
                 ++hwS0Resolves; bindMine();
-                hwSyncRun(o, 0u, uint32_t(o.dx0), uint32_t(o.dy0), uint32_t(o.dx1 - o.dx0 + 1), uint32_t(o.dy1 - o.dy0 + 1), o.dz, true, true);
+                hwSyncRun(o, uint32_t(o.dx0), uint32_t(o.dy0), uint32_t(o.dx1 - o.dx0 + 1), uint32_t(o.dy1 - o.dy0 + 1), o.dz, true);
             }
             else hwResolveOne(o);
         }
@@ -1896,15 +1899,14 @@ public:
         if (!grid && N >= 2u)
         {   // the 1x picture of an N x N target (op 7: samples averaged)
             bindMine();
-            glBindImageTexture(0, r.col, 0, 0, 0, 0x88B8, hwColFmt()); glBindImageTexture(1, r.zc, 0, 0, 0, 0x88B8, 0x822E);
+            hwSyncTex(r.col, r.dep, r.zc);
             uint32_t P[16] = {3u, psm, fbpBlock, fbw, ox, oy, w, h, N};
             run(hwSync, P, (w * h + 63u) / 64u, 1, 1);
             glMemoryBarrier(0xFFFFFFFFu);
             return;
         }
         bindMine();
-        glBindImageTexture(0, r.col, 0, 0, 0, 0x88B8 /* READ_ONLY */, hwColFmt());
-        glBindImageTexture(1, r.zc, 0, 0, 0, 0x88B8, 0x822E);
+        hwSyncTex(r.col, r.dep, r.zc);
         uint32_t P[16] = {2u, psm, fbpBlock, fbw, ox, oy, w, h, N};
         run(hwSync, P, (w * h * N * N + 63u) / 64u, 1, 1);
         glMemoryBarrier(0xFFFFFFFFu);
@@ -1935,36 +1937,52 @@ public:
         if (hwMs)
         {
             const GLenum MS = 0x9100 /* TEXTURE_2D_MULTISAMPLE */;
-            glCreateTextures(MS, 1, &z.zc); glTextureStorage2DMultisample(z.zc, GLsizei(hwMs), 0x822E, GLsizei(W * N), GLsizei(H * N), 1);
+            if (hwZcopyOn()) glCreateTextures(MS, 1, &z.zc), glTextureStorage2DMultisample(z.zc, GLsizei(hwMs), 0x822E, GLsizei(W * N), GLsizei(H * N), 1);
             glCreateTextures(MS, 1, &z.dep); glTextureStorage2DMultisample(z.dep, GLsizei(hwMs), 0x8CAC, GLsizei(W * N), GLsizei(H * N), 1);
         }
         else
         {
-            glCreateTextures(0x0DE1, 1, &z.zc); glTextureStorage2D(z.zc, 1, 0x822E /* R32F */, GLsizei(W * N), GLsizei(H * N));
+            if (hwZcopyOn()) glCreateTextures(0x0DE1, 1, &z.zc), glTextureStorage2D(z.zc, 1, 0x822E /* R32F */, GLsizei(W * N), GLsizei(H * N));
             glCreateTextures(0x0DE1, 1, &z.dep); glTextureStorage2D(z.dep, 1, 0x8CAC /* DEPTH_COMPONENT32F */, GLsizei(W * N), GLsizei(H * N));
         }
         m_hwZs.push_back(z);
         return m_hwZs.back();
     }
-    void hwSyncRun(HwRt &r, uint32_t dir, uint32_t x0, uint32_t y0, uint32_t w, uint32_t h, bool dep, bool col = true, bool s0 = false)
+    // a target as the source of hw_sync.comp: read as textures. No framebuffer stays bound, so what was drawn is there to be read.
+    void hwSyncTex(GLuint col, GLuint dep, GLuint zc) { glBindFramebuffer(0x8D40, 0); glBindTextureUnit(4, col); glBindTextureUnit(5, hwZcopyOn() ? zc : dep); }
+    // target -> GS memory
+    void hwSyncRun(HwRt &r, uint32_t x0, uint32_t y0, uint32_t w, uint32_t h, bool dep, bool s0 = false)
     {
         if (!w || !h) return;
-        static const bool noSync = [] { const char *e = std::getenv("TS2_GS_HWABLSYNC"); return e && *e == '1'; }();
-        if (noSync) return;   // research: wrong picture, measures what the sync costs
-        glBindImageTexture(0, r.col, 0, 0, 0, 0x88BA /* READ_WRITE */, hwColFmt());
-        glBindImageTexture(1, r.zc, 0, 0, 0, 0x88BA, 0x822E);
-        if (!hwZcopyOn()) glBindTextureUnit(5, r.dep);   // the resolve reads depth from the depth buffer
-        uint32_t P[16] = {dir, r.psm, r.fbp << 5, r.fbw, x0, y0, w, h, std::max<uint32_t>(hires, 1u), r.zpsm, r.zbp << 5, dep ? 1u : 0u, col ? 1u : 0u, r.zpsm == 0x31u ? 1u : 0u, s0 ? 1u : 0u};
+        hwSyncTex(r.col, r.dep, r.zc);
+        uint32_t P[16] = {0u, r.psm, r.fbp << 5, r.fbw, x0, y0, w, h, std::max<uint32_t>(hires, 1u), r.zpsm, r.zbp << 5, dep ? 1u : 0u, 1u, r.zpsm == 0x31u ? 1u : 0u, s0 ? 1u : 0u};
         run(hwSync, P, (w * h + 63u) / 64u, 1, 1);
         glMemoryBarrier(0xFFFFFFFFu);
-        if (dir == 0u) ++hwResolves; else ++hwUploads;
+        ++hwResolves;
+    }
+    // 24 Dec 2026: GS memory -> target, drawn in one pass (colour and depth together) instead of stored by a compute shader plus a depth fill
+    // (see hw_load.frag). The target's framebuffer and hwVao are bound afterwards; program, masks and depth state are the caller's again.
+    void hwLoadRun(HwRt &r, uint32_t x0, uint32_t y0, uint32_t w, uint32_t h, bool dep, bool col)
+    {
+        if (!w || !h || (!dep && !col)) return;
+        const uint32_t N = std::max<uint32_t>(hires, 1u);
+        glBindFramebuffer(0x8D40, r.fbo); glBindVertexArray(hwVao); glViewport(0, 0, GLsizei(r.z->W * N), GLsizei(r.z->H * N));
+        glEnable(0x0C11 /* SCISSOR_TEST */); glScissor(GLint(x0 * N), GLint(y0 * N), GLsizei(w * N), GLsizei(h * N));
+        const GLboolean c = col ? 1 : 0, d = dep ? 1 : 0;
+        glColorMaski(0, c, c, c, c); glColorMaski(1, d, d, d, d); glDisablei(0x0BE2 /* BLEND */, 0); glDisablei(0x0BE2, 1);
+        if (dep) { glEnable(0x0B71 /* DEPTH_TEST */); glDepthFunc(0x0207 /* ALWAYS */); glDepthMask(1); } else glDisable(0x0B71);
+        const uint32_t P[16] = {1u, r.psm, r.fbp << 5, r.fbw, x0, y0, w, h, N, r.zpsm, r.zbp << 5, dep ? 1u : 0u, col ? 1u : 0u, r.zpsm == 0x31u ? 1u : 0u, 0u, 0u};
+        glUseProgram(hwLoad); glUniform1uiv(m_hwLoadP, 16, P);
+        { const bool tq = tqBegin(6); glDrawArrays(4 /* TRIANGLES */, 0, 3); if (tq) glEndQuery(GL_TIME_ELAPSED); }
+        glDisable(0x0C11);
+        ++hwUploads;
     }
     void hwResolveOne(HwRt &r)
     {
         if (!r.dirty) return;
         r.dirty = false;
         bindMine();
-        hwSyncRun(r, 0u, uint32_t(r.dx0), uint32_t(r.dy0), uint32_t(r.dx1 - r.dx0 + 1), uint32_t(r.dy1 - r.dy0 + 1), r.dz);
+        hwSyncRun(r, uint32_t(r.dx0), uint32_t(r.dy0), uint32_t(r.dx1 - r.dx0 + 1), uint32_t(r.dy1 - r.dy0 + 1), r.dz);
         r.dz = false;
     }
     void hwResolvePending(const HwRt *keep)
@@ -2054,23 +2072,17 @@ public:
         const bool zStale = zUsed && (sharedZ ? (rt.z->gen == 0 || older(zr, rt.z->gen)) : (rt.gen == 0 || older(zr, rt.gen)));
         const bool stale = sharedZ ? (colStale || zStale) : (colStale || zStale);
         if (colStale) ++hwColUploads; if (zStale) ++hwZUploads;
+        // What is loaded comes over everything in the target, so drawing that GS memory does not have yet is written back first (24 Dec 2026)
+        if (colStale && rt.dirty) { hwResolveOne(rt); ++hwLoadSaves; }
+        if (zStale) for (HwRt &o : m_hwRts) if (o.dirty && o.dz && o.z == rt.z) { hwResolveOne(o); ++hwLoadSaves; }
         bindMine();
         upload(2, m_prims); upload(3, m_states);
         glMemoryBarrier(0xFFFFFFFFu);
         glBindFramebuffer(0x8D40, rt.fbo); glViewport(0, 0, GLsizei(W * N), GLsizei(H * N)); glBindVertexArray(hwVao);
         if (stale)
         {
-            glBindFramebuffer(0x8D40, 0);
-            if (sharedZ) hwSyncRun(rt, 1u, 0u, 0u, W, H, zStale, colStale); else hwSyncRun(rt, 1u, 0u, 0u, W, H, zUsed);
-            glBindFramebuffer(0x8D40, rt.fbo);
-        }
-        if (stale && (!sharedZ || zStale))
-        {
-            glUseProgram(hwZfill);
-            glBindImageTexture(1, rt.zc, 0, 0, 0, 0x88B8 /* READ_ONLY */, 0x822E);
-            glEnable(0x0B71 /* DEPTH_TEST */); glDepthFunc(0x0207 /* ALWAYS */); glDepthMask(1);
-            glColorMaski(0, 0, 0, 0, 0); glColorMaski(1, 0, 0, 0, 0); glDisablei(0x0BE2, 0); glDisablei(0x0BE2, 1);
-            { const bool tq = tqBegin(6); glDrawArrays(4 /* TRIANGLES */, 0, 3); if (tq) glEndQuery(GL_TIME_ELAPSED); }
+            if (sharedZ) hwLoadRun(rt, 0u, 0u, W, H, zStale, colStale); else hwLoadRun(rt, 0u, 0u, W, H, zUsed, true);
+            glViewport(0, 0, GLsizei(W * N), GLsizei(H * N));
         }
         glUseProgram(hwDraw);
         const HwProg *cur = &m_hwGen;   // 19 Dec 2026: the program in use (generic or a specialised variant, hwProgFor)
@@ -2102,7 +2114,7 @@ public:
                     for (const auto &q : bxs)
                     {
                         const int x0 = std::max({rt.dx0, q[0], 0}), y0 = std::max({rt.dy0, q[1], 0}), x1 = std::min({rt.dx1, q[2], int(W) - 1}), y1 = std::min({rt.dy1, q[3], int(H) - 1});
-                        if (x1 >= x0 && y1 >= y0) { hwSyncRun(rt, 0u, uint32_t(x0), uint32_t(y0), uint32_t(x1 - x0 + 1), uint32_t(y1 - y0 + 1), rt.dz); ++culPendingFix; }
+                        if (x1 >= x0 && y1 >= y0) { hwSyncRun(rt, uint32_t(x0), uint32_t(y0), uint32_t(x1 - x0 + 1), uint32_t(y1 - y0 + 1), rt.dz); ++culPendingFix; }
                     }
                 }
                 if (px1 >= 0 && culBox && rb && rb[2] >= 0)
@@ -2114,14 +2126,14 @@ public:
                     for (const auto &q : bx)
                     {
                         const int x0 = std::max({px0, q[0], 0}), y0 = std::max({py0, q[1], 0}), x1 = std::min({px1, q[2], int(W) - 1}), y1 = std::min({py1, q[3], int(H) - 1});
-                        if (x1 >= x0 && y1 >= y0) hwSyncRun(rt, 0u, uint32_t(x0), uint32_t(y0), uint32_t(x1 - x0 + 1), uint32_t(y1 - y0 + 1), zUsed);
+                        if (x1 >= x0 && y1 >= y0) hwSyncRun(rt, uint32_t(x0), uint32_t(y0), uint32_t(x1 - x0 + 1), uint32_t(y1 - y0 + 1), zUsed);
                     }
                 }
                 else if (px1 >= 0)
                 {   // only what the hardware drew since the last write-back (j4831: the whole union each time cost 6x more than it saved)
                     ++culBoxUnknown;
                     const int x0 = std::max(px0, 0), y0 = std::max(py0, 0), x1 = std::min(px1, int(W) - 1), y1 = std::min(py1, int(H) - 1);
-                    if (x1 >= x0 && y1 >= y0) hwSyncRun(rt, 0u, uint32_t(x0), uint32_t(y0), uint32_t(x1 - x0 + 1), uint32_t(y1 - y0 + 1), zUsed);
+                    if (x1 >= x0 && y1 >= y0) hwSyncRun(rt, uint32_t(x0), uint32_t(y0), uint32_t(x1 - x0 + 1), uint32_t(y1 - y0 + 1), zUsed);
                     px0 = py0 = 1 << 30; px1 = py1 = -1;
                 }
                 computeOnePrim(i);
@@ -2130,13 +2142,7 @@ public:
                 glBindVertexArray(hwVao);
                 if (x1 >= x0 && y1 >= y0)
                 {
-                    hwSyncRun(rt, 1u, uint32_t(x0), uint32_t(y0), uint32_t(x1 - x0 + 1), uint32_t(y1 - y0 + 1), zUsed);
-                    glBindFramebuffer(0x8D40, rt.fbo); glViewport(0, 0, GLsizei(W * N), GLsizei(H * N));
-                    glEnable(0x0C11 /* SCISSOR_TEST */); glScissor(GLint(x0 * N), GLint(y0 * N), GLsizei((x1 - x0 + 1) * N), GLsizei((y1 - y0 + 1) * N));
-                    glUseProgram(hwZfill); glBindImageTexture(1, rt.zc, 0, 0, 0, 0x88B8, 0x822E);
-                    glEnable(0x0B71); glDepthFunc(0x0207); glDepthMask(1); glColorMaski(0, 0, 0, 0, 0); glColorMaski(1, 0, 0, 0, 0); glDisablei(0x0BE2, 0);
-                    { const bool tq = tqBegin(6); glDrawArrays(4, 0, 3); if (tq) glEndQuery(GL_TIME_ELAPSED); }
-                    glDisable(0x0C11);
+                    hwLoadRun(rt, uint32_t(x0), uint32_t(y0), uint32_t(x1 - x0 + 1), uint32_t(y1 - y0 + 1), zUsed, true);
                     bx0 = std::min(bx0, x0); by0 = std::min(by0, y0); bx1 = std::max(bx1, x1); by1 = std::max(by1, y1);
                 }
                 glBindFramebuffer(0x8D40, rt.fbo); glViewport(0, 0, GLsizei(W * N), GLsizei(H * N));
@@ -2653,9 +2659,7 @@ public:
             }
             if (!first) { ++hwDlOld; ++hwDlWhy[4]; return false; }   // nothing pending: the words are in GS memory
             bindMine();
-            glBindImageTexture(0, first->col, 0, 0, 0, 0x88B8 /* READ_ONLY */, hwColFmt());
-            glBindImageTexture(1, z.zc, 0, 0, 0, 0x88B8, 0x822E);
-            if (!hwZcopyOn()) glBindTextureUnit(5, z.dep);
+            hwSyncTex(first->col, z.dep, z.zc);
             const uint32_t Q[16] = {4u, GS_PSM_Z32, sbp, sbw, x0, y0, w, h, std::max<uint32_t>(hires, 1u), uint32_t(bx0), uint32_t(by0), uint32_t(bx1), uint32_t(by1), 0u, 0u, 0u};
             run(hwSync, Q, (w * h + 63u) / 64u, 1, 1);
             glMemoryBarrier(0xFFFFFFFFu);
