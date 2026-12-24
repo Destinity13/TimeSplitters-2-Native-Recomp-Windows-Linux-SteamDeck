@@ -1,0 +1,241 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "TimeSplitters 2: Crystal Cut",
+  "repo": "Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your TimeSplitters 2 disc image for the PlayStation 2 (.iso), USA (SLUS-20314) or Europe (SLES-50877).",
+      "help": "Dump your own disc to an .iso file. Keep the file: the game reads music and films from it while you play.",
+      "formats": [{ "type": "file", "extensions": ["iso"] }],
+      "check": { "ids": ["SLUS-20314", "SLES-50877"] }
+    }
+  ],
+  "start": {
+    "program": ["TS2-Launcher.exe", "TS2-Recomp.sh"],
+    "args": ["--play", "--game={input:game}"]
+  },
+  "prepare": {
+    "program": ["TS2-Launcher.exe", "TS2-Recomp.sh"],
+    "args": ["--prepare", "--game={input:game}"],
+    "label": "Builds the game from your disc",
+    "done": ["{install}/app/build/ts2/BUILT_FOR"]
+  },
+  "saves": [
+    "{install}/savedata",
+    "{install}/savedata_onlineplus",
+    "{install}/app/disc/files/ts2_achievements.txt",
+    "{data}/config/ts2-recomp/stats.ini",
+    "{data}/config/ts2-recomp/einstellungen.ini",
+    "{data}/config/ts2-recomp/launcher.conf",
+    "{data}/config/ts2-recomp/profiles",
+    "{data}/config/ts2-recomp/onlineplus_profil.ini"
+  ],
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [{ "path": "{data}/config/ts2-recomp/einstellungen.ini" }],
+      "ensure": { "bildformat_v2": "1" },
+      "new": { "bildformat": "4", "aufloesung": "9", "eigene_aufloesung": "2", "effekte": "aus", "dithering": "0" }
+    },
+    {
+      "id": "start",
+      "format": "ini",
+      "file": [{ "path": "{data}/config/ts2-recomp/launcher.conf" }]
+    }
+  ],
+  "settings": [
+    {
+      "id": "edition", "label": "Edition", "group": "Game", "in": "start",
+      "help": "Original is TimeSplitters 2 as it came out in 2002. Online+ adds the online lobby, with everything unlocked and saves of its own.",
+      "choices": [
+        { "label": "Original", "set": { "TS2_EDITION": "original" } },
+        { "label": "Online+", "set": { "TS2_EDITION": "onlineplus", "TS2_EDITIONEN": "both" } }
+      ],
+      "defaults": { "TS2_EDITION": "original" }
+    },
+    {
+      "id": "restored", "label": "Restored Content", "group": "Game",
+      "help": "Maps, characters, modes and names that are on the disc but were cut before release. The game's own menu has a switch for each piece.",
+      "choices": [
+        { "label": "Off", "set": { "more_arcade_maps": "0", "planet_x_arcade": "0", "chicago_spawns": "0", "more_characters": "0", "restored_names": "0", "more_modes": "0", "thief_teams": "0", "virus_until_all": "0", "skating": "0", "gothic_tileset": "0", "deagle_texture": "0", "story_enemies": "0", "mapmaker_story_coop": "0" } },
+        { "label": "On", "set": { "more_arcade_maps": "1", "planet_x_arcade": "1", "chicago_spawns": "1", "more_characters": "1", "restored_names": "1", "more_modes": "1", "thief_teams": "1", "virus_until_all": "1", "skating": "1", "gothic_tileset": "1", "deagle_texture": "1", "story_enemies": "1", "mapmaker_story_coop": "1" } }
+      ],
+      "defaults": { "more_arcade_maps": "0", "planet_x_arcade": "0", "chicago_spawns": "0", "more_characters": "0", "restored_names": "0", "more_modes": "0", "thief_teams": "0", "virus_until_all": "0", "skating": "0", "gothic_tileset": "0", "deagle_texture": "0", "story_enemies": "0", "mapmaker_story_coop": "0" }
+    },
+    {
+      "id": "language", "label": "Game Language", "group": "Game", "in": "start",
+      "help": "For the European disc only. The USA disc is always English.",
+      "choices": [
+        { "label": "English", "set": { "TS2_GAME_LANGUAGE": "en" } },
+        { "label": "French", "set": { "TS2_GAME_LANGUAGE": "fr" } },
+        { "label": "German", "set": { "TS2_GAME_LANGUAGE": "de" } },
+        { "label": "Spanish", "set": { "TS2_GAME_LANGUAGE": "es" } },
+        { "label": "Italian", "set": { "TS2_GAME_LANGUAGE": "it" } }
+      ],
+      "defaults": { "TS2_GAME_LANGUAGE": "en" }
+    },
+    {
+      "id": "resolution", "label": "Resolution", "group": "Picture",
+      "help": "2x runs well on the Steam Deck. 3x suits a 1080p or 1440p screen, 4x a 4K screen.",
+      "choices": [
+        { "label": "1x (PlayStation 2)", "set": { "eigene_aufloesung": "1", "aufloesung": "9", "fsr": "0" } },
+        { "label": "2x", "set": { "eigene_aufloesung": "2", "aufloesung": "9", "fsr": "0" } },
+        { "label": "3x", "set": { "eigene_aufloesung": "3", "aufloesung": "9", "fsr": "0" } },
+        { "label": "4x", "set": { "eigene_aufloesung": "4", "aufloesung": "9", "fsr": "0" } }
+      ],
+      "defaults": { "eigene_aufloesung": "2", "aufloesung": "9", "fsr": "0" }
+    },
+    {
+      "id": "fullscreen", "label": "Full Screen", "group": "Picture",
+      "help": "F11 switches it in the game too. Big Picture mode always starts full screen.",
+      "choices": [
+        { "label": "Off", "set": { "vollbild": "0" } },
+        { "label": "On", "set": { "vollbild": "1" } }
+      ],
+      "defaults": { "vollbild": "0" }
+    },
+    {
+      "id": "shape", "label": "Picture Shape", "group": "Picture",
+      "help": "16:9 shows more of the world at the sides. 4:3 is the picture of the PlayStation 2.",
+      "choices": [
+        { "label": "16:9", "set": { "bildformat": "4" } },
+        { "label": "4:3", "set": { "bildformat": "2" } }
+      ],
+      "defaults": { "bildformat": "4" }
+    },
+    {
+      "id": "framerate", "label": "Frame Rate", "group": "Picture",
+      "help": "The game runs at 60. Above that, extra pictures are drawn in between for a high refresh rate screen.",
+      "choices": [
+        { "label": "60", "set": { "zwischenbilder": "0", "fenster_hz": "60" } },
+        { "label": "120", "set": { "zwischenbilder": "1", "fenster_hz": "120" } },
+        { "label": "144", "set": { "zwischenbilder": "1", "fenster_hz": "144" } },
+        { "label": "165", "set": { "zwischenbilder": "1", "fenster_hz": "165" } },
+        { "label": "240", "set": { "zwischenbilder": "1", "fenster_hz": "240" } }
+      ],
+      "defaults": { "zwischenbilder": "0", "fenster_hz": "60" }
+    },
+    {
+      "id": "vsync", "label": "V-Sync", "group": "Picture",
+      "help": "Stops tearing.",
+      "choices": [
+        { "label": "Off", "set": { "vsync": "0" } },
+        { "label": "On", "set": { "vsync": "1" } }
+      ],
+      "defaults": { "vsync": "0" }
+    },
+    {
+      "id": "textures", "label": "Texture Quality", "group": "Picture", "advanced": true,
+      "help": "Enlarges the game's own textures with smoother edges.",
+      "choices": [
+        { "label": "Original", "set": { "texturqualitaet": "0" } },
+        { "label": "High (2x)", "set": { "texturqualitaet": "1" } },
+        { "label": "Ultra (4x)", "set": { "texturqualitaet": "2" } }
+      ],
+      "defaults": { "texturqualitaet": "2" }
+    },
+    {
+      "id": "aa", "label": "Anti-Aliasing", "group": "Picture", "advanced": true,
+      "help": "Smooths edges.",
+      "choices": [
+        { "label": "Off", "set": { "kantenglaettung": "0" } },
+        { "label": "4x", "set": { "kantenglaettung": "4" } },
+        { "label": "8x", "set": { "kantenglaettung": "8" } }
+      ],
+      "defaults": { "kantenglaettung": "0" }
+    },
+    {
+      "id": "tv", "label": "TV Look", "group": "Picture", "advanced": true,
+      "help": "Makes the picture look like an old television.",
+      "choices": [
+        { "label": "Off", "set": { "tv_shader": "0" } },
+        { "label": "Scanlines", "set": { "tv_shader": "1" } },
+        { "label": "CRT", "set": { "tv_shader": "5" } }
+      ],
+      "defaults": { "tv_shader": "0" }
+    },
+    {
+      "id": "fps", "label": "Show Frame Rate", "group": "Picture", "advanced": true,
+      "choices": [
+        { "label": "Off", "set": { "fps_anzeige": "0" } },
+        { "label": "On", "set": { "fps_anzeige": "1" } }
+      ],
+      "defaults": { "fps_anzeige": "0" }
+    },
+    {
+      "id": "mouse", "label": "Mouse Aiming", "group": "Controls",
+      "help": "Click into the game to aim with the mouse, F1 lets the mouse go again.",
+      "choices": [
+        { "label": "Off", "set": { "maus_zielen": "0" } },
+        { "label": "On", "set": { "maus_zielen": "1" } }
+      ],
+      "defaults": { "maus_zielen": "1" }
+    },
+    {
+      "id": "mouse_speed", "label": "Mouse Sensitivity", "group": "Controls",
+      "help": "30 is the usual speed.",
+      "slider": { "key": "maus_empfindlichkeit", "min": 1, "max": 100, "step": 1, "format": "%.0f" },
+      "defaults": { "maus_empfindlichkeit": "30" },
+      "when": { "maus_zielen": "1" }
+    },
+    {
+      "id": "mouse_invert", "label": "Invert Mouse", "group": "Controls",
+      "choices": [
+        { "label": "Off", "set": { "maus_invertiert": "0" } },
+        { "label": "On", "set": { "maus_invertiert": "1" } }
+      ],
+      "defaults": { "maus_invertiert": "0", "maus_zielen": "1" },
+      "when": { "maus_zielen": "1" }
+    },
+    {
+      "id": "pad", "label": "Controller Aiming", "group": "Controls",
+      "help": "Classic is the PlayStation 2 way. Modern keeps the crosshair in the middle and turns the view with the right stick.",
+      "choices": [
+        { "label": "Classic", "set": { "pad_modern": "0" } },
+        { "label": "Modern", "set": { "pad_modern": "1" } }
+      ],
+      "defaults": { "pad_modern": "0" }
+    },
+    {
+      "id": "rumble", "label": "Vibration", "group": "Controls",
+      "choices": [
+        { "label": "Off", "set": { "vibration": "0" } },
+        { "label": "On", "set": { "vibration": "1" } }
+      ],
+      "defaults": { "vibration": "1" }
+    },
+    {
+      "id": "volume", "label": "Volume", "group": "Sound",
+      "slider": { "key": "lautstaerke", "min": 0, "max": 200, "step": 5, "format": "%.0f" },
+      "defaults": { "lautstaerke": "100" }
+    }
+  ],
+  "folders": {
+    "logs": [{ "path": "{install}/app/build" }],
+    "mods": [{ "path": "{install}/texture_packs" }],
+    "screenshots": [{ "path": "{data}/screenshots" }]
+  },
+  "actions": [
+    { "id": "mods", "label": "Open Texture Packs Folder", "help": "Put texture packs (a folder, .zip or .7z) in here.", "open": "mods" },
+    { "id": "screenshots", "label": "Open Screenshots", "help": "F12 takes a picture in the game.", "open": "screenshots" }
+  ],
+  "exit_codes": {
+    "3": "The game's graphics could not start. It needs a graphics card and driver with OpenGL 4.5.",
+    "4": "It couldn't find your disc image. Pick it again on the game's page.",
+    "5": "The game can't write to its folder. Move it to a folder you may write to.",
+    "6": "TimeSplitters 2 is already running. Close it first."
+  },
+  "looks": { "allowed": false, "reason": "The game brings its own: TV Look in the settings, and more in its own menu (F1)." },
+  "system": {
+    "windows": { "version": "10", "graphics": { "opengl": "4.5" } },
+    "linux": { "glibc": "2.35", "graphics": { "opengl": "4.5" } },
+    "minimum": {
+      "os": "Windows 10 or 11 (64 bit), any current Linux, or a Steam Deck",
+      "gpu": "Any OpenGL 4.5 graphics card",
+      "storage": "A few GB of free space"
+    }
+  }
+}
