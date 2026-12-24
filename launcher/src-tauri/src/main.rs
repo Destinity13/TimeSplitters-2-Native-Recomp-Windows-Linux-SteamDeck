@@ -84,6 +84,22 @@ fn find_root() -> PathBuf {
     exe.and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."))
 }
 
+// ---- RecompLauncher (docs/RECOMPLAUNCHER.md). It starts games with RECOMPLAUNCHER=1 and names the folder where everything the game
+// writes belongs (RECOMPLAUNCHER_DATA). Without these variables nothing here does anything.
+fn managed() -> bool { std::env::var("RECOMPLAUNCHER").map(|v| v == "1").unwrap_or(false) }
+fn managed_data() -> Option<PathBuf> {
+    if !managed() { return None; }
+    std::env::var_os("RECOMPLAUNCHER_DATA").filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+// settings, caches and screenshots of the setup and the game: only for the programs started from here, not for this process
+fn managed_env(c: &mut Command) {
+    let Some(d) = managed_data() else { return };
+    let (cfg, cache, shots) = (d.join("config"), d.join("cache"), d.join("screenshots"));
+    for x in [&cfg, &cache, &shots] { let _ = std::fs::create_dir_all(x); }
+    c.env(if cfg!(windows) { "APPDATA" } else { "XDG_CONFIG_HOME" }, &cfg).env("XDG_CACHE_HOME", &cache);
+    if std::env::var_os("PS2XGS_SHOTDIR").is_none() { c.env("PS2XGS_SHOTDIR", &shots); }
+}
+
 fn cfg_dir() -> PathBuf {
     #[cfg(windows)]
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
@@ -92,6 +108,7 @@ fn cfg_dir() -> PathBuf {
         Some(x) => PathBuf::from(x),
         None => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"),
     };
+    let base = managed_data().map(|d| d.join("config")).unwrap_or(base);
     let d = base.join("ts2-recomp");
     let _ = std::fs::create_dir_all(&d);
     d
@@ -186,6 +203,7 @@ struct Status {
     launcher: String,
     region: String,
     stale: bool,
+    managed: bool,   // started by RecompLauncher: it installs the updates
 }
 
 // region of the set-up disc ("USA" or "PAL"), written by the setup to build/region.txt; empty before the first setup.
@@ -201,6 +219,13 @@ fn disc_region(root: &Path) -> String {
 // the launcher is closed in between, the old game binary would start with the new files (1.5.5 guarded this by file
 // times; the marker cannot be fooled by a copied folder).
 fn relink_marker(root: &Path) -> PathBuf { root.join("build").join("relink_needed.txt") }
+
+// RecompLauncher replaced the files of the package (an update): the game was built from the ones before. first_setup writes
+// build/ts2/BUILT_FOR = "<BUILD_ID of the package> <SHA-1 of the disc's program>" when a build has finished.
+fn built_for_another_package(root: &Path) -> bool {
+    let first = |p: PathBuf| std::fs::read_to_string(p).ok().and_then(|s| s.split_whitespace().next().map(str::to_string));
+    match (first(root.join("BUILD_ID")), first(root.join("build").join("ts2").join("BUILT_FOR"))) { (Some(a), Some(b)) => a != b, _ => false }
+}
 
 fn platform() -> String {
     if cfg!(windows) {
@@ -248,7 +273,8 @@ fn status(st: State<Launcher>) -> Status {
         build: b.unwrap_or_default(),
         launcher: env!("CARGO_PKG_VERSION").into(),
         region: disc_region(&st.root),
-        stale: relink_marker(&st.root).is_file(),
+        stale: relink_marker(&st.root).is_file() || (managed() && built_for_another_package(&st.root)),
+        managed: managed(),
     }
 }
 
@@ -479,6 +505,51 @@ struct Ev {
     value: String,
 }
 
+fn setup_command(root: &Path, iso: &str) -> Command {
+    let mut c = if cfg!(windows) {
+        let mut c = Command::new(root.join("toolchain").join("python").join("python.exe"));
+        c.arg(root.join("tools").join("release").join("first_setup.py"));
+        c
+    } else {
+        let mut c = Command::new("bash");
+        appimage_env(&mut c);
+        c.arg(root.join("tools").join("release").join("first_setup.sh"));
+        c
+    };
+    c.arg(iso).current_dir(root).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    managed_env(&mut c);
+    hide_console(&mut c);
+    c
+}
+
+// `TS2-Launcher --prepare --game=<iso>` (for launchers): the setup without a window. "progress 0.42 text" while it works,
+// "wrong-input game <reason>" when the disc image is not the right one, the reason in plain words last. Exit code 0 = ready to play.
+fn headless_prepare(root: &Path, iso: &str) -> i32 {
+    use std::io::Write;
+    let say = |t: String| { let mut o = std::io::stdout(); let _ = writeln!(o, "{t}"); let _ = o.flush(); };
+    if iso.is_empty() { say("No disc image given: --prepare --game=<TimeSplitters 2 .iso>".into()); return 2; }
+    let mut c = setup_command(root, iso);
+    c.env("TS2_KEEP_BUILD", "1");
+    let mut ch = match c.spawn() { Ok(ch) => ch, Err(e) => { say(format!("The setup could not be started: {e}")); return 1; } };
+    let (mut pct, mut step, mut err, mut ok) = (0u32, "Starting".to_string(), String::new(), false);
+    if let Some(out) = ch.stdout.take() {
+        for l in BufReader::new(out).lines().map_while(Result::ok) {
+            let l = l.trim_end().to_string();
+            if let Some(v) = l.strip_prefix("PROGRESS ") { pct = v.trim().parse().unwrap_or(pct); }
+            else if let Some(v) = l.strip_prefix("STEP ") { step = v.to_string(); }
+            else if let Some(v) = l.strip_prefix("ERROR ") { err = v.to_string(); continue; }
+            else if l == "DONE" { ok = true; continue; }
+            else { if !l.is_empty() { say(l); } continue; }
+            say(if pct >= 100 { format!("progress 1 {step}") } else { format!("progress 0.{pct:02} {step}") });
+        }
+    }
+    let code = ch.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+    if ok { let _ = std::fs::remove_file(relink_marker(root)); return 0; }
+    if ["This is not TimeSplitters 2", "Wrong disc version", "Cannot read ISO", "ISO not found"].iter().any(|a| err.starts_with(a)) { say(format!("wrong-input game {err}")); }
+    say(if err.is_empty() { format!("The setup stopped without a message (code {code}). The log is app/build/setup.log") } else { err });
+    1
+}
+
 #[tauri::command]
 fn setup_start(app: AppHandle, st: State<Launcher>, iso: String) -> Result<(), String> {
     {
@@ -496,21 +567,10 @@ fn setup_start(app: AppHandle, st: State<Launcher>, iso: String) -> Result<(), S
         let emit = |kind: &'static str, value: String| {
             let _ = app.emit("setup", Ev { kind, value });
         };
-        let mut c = if cfg!(windows) {
-            let mut c = Command::new(root.join("toolchain").join("python").join("python.exe"));
-            c.arg(root.join("tools").join("release").join("first_setup.py"));
-            c
-        } else {
-            let mut c = Command::new("bash");
-            appimage_env(&mut c);
-            c.arg(root.join("tools").join("release").join("first_setup.sh"));
-            c
-        };
-        c.arg(&iso).current_dir(&root).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+        let mut c = setup_command(&root, &iso);
         if again {
             c.env("TS2_FRESH", "1");
         }
-        hide_console(&mut c);
         let (mut ok, mut err) = (false, String::new());
         match c.spawn() {
             Ok(mut ch) => {
@@ -697,6 +757,7 @@ fn pkg_dir(root: &Path) -> PathBuf { root.parent().map(Path::to_path_buf).unwrap
 #[tauri::command]
 async fn update_check(st: State<'_, Launcher>) -> Result<UpdInfo, String> {
     let root = st.root.clone();
+    if managed() { return Ok(UpdInfo::default()); }   // RecompLauncher installs the updates
     tauri::async_runtime::spawn_blocking(move || {
         let mut info = UpdInfo::default();
         // 18 Dec 2026 (user: the next updates come through the beta client by themselves): a beta installation looks at the
@@ -787,6 +848,7 @@ struct UpdEv { kind: &'static str, value: String }
 
 #[tauri::command]
 fn update_install(app: AppHandle, st: State<Launcher>) -> Result<(), String> {
+    if managed() { return Err("RecompLauncher installs the updates".into()); }
     let root = st.root.clone();
     if *st.game.lock().unwrap() { return Err("game is running".into()); }
     if *st.setup.lock().unwrap() { return Err("setup is running".into()); }   // 22 Dec 2026 (review): no update into a running setup
@@ -891,19 +953,8 @@ fn log_tail(p: &Path, n: usize) -> String {
     v[v.len().saturating_sub(n)..].join("\n")
 }
 
-#[tauri::command]
-fn play(app: AppHandle, st: State<Launcher>) -> Result<(), String> {
-    {
-        let mut g = st.game.lock().unwrap();
-        if *g {
-            return Err("game already running".into());
-        }
-        if *st.setup.lock().unwrap() { return Err("setup is running".into()); }   // 22 Dec 2026 (review)
-        if UPDATING.load(std::sync::atomic::Ordering::SeqCst) { return Err("update is running".into()); }
-        *g = true;
-    }
-    let root = st.root.clone();
-    let start = read_start(&root);
+fn play_command(root: &Path) -> Command {
+    let start = read_start(root);
     let b = |x: bool| if x { "1" } else { "0" };
     let mut c = if cfg!(windows) {
         let mut c = powershell_cmd();
@@ -917,7 +968,7 @@ fn play(app: AppHandle, st: State<Launcher>) -> Result<(), String> {
         c.arg(root.join("tools").join("ts2_run.sh"));
         c
     };
-    c.current_dir(&root)
+    c.current_dir(root)
         .env("TS2_WIDESCREEN", b(start.widescreen))
         .env("PS2XGS_FULLSCREEN", b(start.fullscreen))
         .env("TS2_LETTERBOX", b(start.letterbox))
@@ -927,7 +978,40 @@ fn play(app: AppHandle, st: State<Launcher>) -> Result<(), String> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    managed_env(&mut c);
     hide_console(&mut c);
+    c
+}
+
+// `TS2-Launcher --play --game=<iso>` (for launchers): straight into the game with this disc image, no window of ours. The exit
+// code is the one of the game, 4 = the disc image is not there.
+fn headless_play(root: &Path, iso: &str) -> i32 {
+    if !Path::new(iso).is_file() { eprintln!("The disc image was not found: {iso}"); return 4; }
+    let _ = std::fs::write(cfg_dir().join("iso_path"), format!("{iso}\n"));
+    let mut c = play_command(root);
+    c.env("TS2_ISO", iso).env("TS2_DIRECT", "1");
+    // the settings file says whether the game fills the screen; from Big Picture mode it always does
+    let big = std::env::var("RECOMPLAUNCHER_MODE").map(|v| v == "bigpicture").unwrap_or(false);
+    // one setting for the shape of the picture: 4:3 there means that the game draws 4:3 too
+    let four_three = read_kv(&ini_read_path(root)).get("bildformat").map(|v| v.trim() == "2").unwrap_or(false);
+    c.env("TS2_WIDESCREEN", if four_three { "0" } else { "1" });
+    match std::env::var("PS2XGS_FULLSCREEN") { Ok(v) if !v.is_empty() => { c.env("PS2XGS_FULLSCREEN", v); } _ if big => { c.env("PS2XGS_FULLSCREEN", "1"); } _ => { c.env_remove("PS2XGS_FULLSCREEN"); } }
+    match c.status() { Ok(s) => s.code().unwrap_or(1), Err(e) => { eprintln!("The game could not be started: {e}"); 1 } }
+}
+
+#[tauri::command]
+fn play(app: AppHandle, st: State<Launcher>) -> Result<(), String> {
+    {
+        let mut g = st.game.lock().unwrap();
+        if *g {
+            return Err("game already running".into());
+        }
+        if *st.setup.lock().unwrap() { return Err("setup is running".into()); }   // 22 Dec 2026 (review)
+        if UPDATING.load(std::sync::atomic::Ordering::SeqCst) { return Err("update is running".into()); }
+        *g = true;
+    }
+    let root = st.root.clone();
+    let mut c = play_command(&root);
     let mut child = match c.spawn() {
         Ok(ch) => ch,
         Err(e) => {
@@ -1275,6 +1359,9 @@ fn main() {
             if a.len() > i + 2 { std::process::exit(headless_update(&root, &a[i + 1], &a[i + 2])); }
             std::process::exit(2);
         }
+        let game = a.iter().find_map(|x| x.strip_prefix("--game=")).unwrap_or("").to_string();
+        if a.iter().any(|x| x == "--prepare") { std::process::exit(headless_prepare(&root, &game)); }
+        if a.iter().any(|x| x == "--play") && !game.is_empty() { std::process::exit(headless_play(&root, &game)); }
         // test hook: version comparison of this launcher ("--ver-newer A B" prints 1 when A is newer than B)
         if let Some(i) = a.iter().position(|x| x == "--ver-newer") {
             if a.len() > i + 2 { println!("{}", if ver_newer(&a[i + 1], &a[i + 2]) { 1 } else { 0 }); }

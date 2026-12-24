@@ -30,7 +30,7 @@ const L = {
     "on.h.start": "Server starten", "on.h.stop": "Server stoppen", "on.h.note": "Port 27713 TCP+UDP im Router freigeben, damit Freunde von außen beitreten können.",
     "on.h.running": "Dein Server läuft auf Port 27713.", "on.loading": "Server werden abgefragt …", "on.empty": "Keine Server gefunden.",
     "news.title": "News", "news.sub": "Updates, Releases und Ankündigungen direkt aus dem Projekt.", "news.offline": "News konnten nicht geladen werden (offline?).",
-    "news.open": "Auf GitHub ansehen", "news.update": "Update verfügbar", "news.latest": "Neueste Meldung", "upd.run": "Update wird installiert …", "upd.done": "Update auf {v} installiert. Spielstände wurden vorher gesichert.", "upd.fail": "Update fehlgeschlagen: {e} – nichts wurde verändert.",
+    "news.open": "Auf GitHub ansehen", "news.update": "Update verfügbar", "upd.managed": "RecompLauncher hält das Spiel aktuell", "news.latest": "Neueste Meldung", "upd.run": "Update wird installiert …", "upd.done": "Update auf {v} installiert. Spielstände wurden vorher gesichert.", "upd.fail": "Update fehlgeschlagen: {e} – nichts wurde verändert.",
     "upd.crit": "Großes Update {v}: Das Spiel muss neu eingerichtet werden (dauert ein paar Minuten). Spielstände bleiben erhalten und werden vorher gesichert.", "upd.now": "Jetzt aktualisieren", "upd.later": "Später",
     "upd.rebuild": "Update installiert – das Spiel wird jetzt neu verknüpft …", "upd.restart": "Launcher wurde aktualisiert und startet neu …",
     "set.title": "Optionen", "set.sub": "Alles, was das Spielmenü auch kann, schon vor dem Start. Änderungen gelten beim nächsten Spielstart.",
@@ -83,7 +83,7 @@ const L = {
     "on.h.start": "Start server", "on.h.stop": "Stop server", "on.h.note": "Open port 27713 TCP+UDP on your router so friends can join from outside.",
     "on.h.running": "Your server is running on port 27713.", "on.loading": "Querying servers …", "on.empty": "No servers found.",
     "news.title": "News", "news.sub": "Updates, releases and announcements straight from the project.", "news.offline": "Could not load news (offline?).",
-    "news.open": "View on GitHub", "news.update": "Update available", "news.latest": "Latest", "upd.run": "Installing update …", "upd.done": "Updated to {v}. Your saves were backed up first.", "upd.fail": "Update failed: {e} – nothing was changed.",
+    "news.open": "View on GitHub", "news.update": "Update available", "upd.managed": "RecompLauncher keeps this up to date", "news.latest": "Latest", "upd.run": "Installing update …", "upd.done": "Updated to {v}. Your saves were backed up first.", "upd.fail": "Update failed: {e} – nothing was changed.",
     "upd.crit": "Major update {v}: the game has to be set up again (takes a few minutes). Saves are kept and backed up first.", "upd.now": "Update now", "upd.later": "Later",
     "upd.rebuild": "Update installed – relinking the game …", "upd.restart": "The launcher was updated and restarts …",
     "set.title": "Options", "set.sub": "Everything the in-game menu can do, before you launch. Changes apply on the next launch.",
@@ -171,7 +171,7 @@ function renderHome() {
   const sw = $("#edSwitch");
   if (sw) { sw.style.display = S.start.editions === "both" && st.ready ? "" : "none";
     sw.innerHTML = [["original", "Original"], ["onlineplus", "Online+"]].map(([id, k]) => `<button data-edsel="${id}" class="${curEd() === id ? "on" : ""}">${k}</button>`).join(""); }
-  $("#sbVer").textContent = `v${st.version} · ${plat}` + (S.update ? ` · ${t("news.update")}: ${S.update}` : "");
+  $("#sbVer").textContent = `v${st.version} · ${plat}` + (st.managed ? ` · ${t("upd.managed")}` : S.update ? ` · ${t("news.update")}: ${S.update}` : "");
   // Serverstatus oben rechts
   const live = S.servers.filter((s) => s.ok), pl = live.reduce((n, s) => n + s.players, 0);
   $("#srvStat").innerHTML = S.servers.length
@@ -383,7 +383,7 @@ async function loadNews() {
     const rel = JSON.parse(await API.fetchText(API.URLS.releases)).filter((r) => !r.draft);
     for (const r of rel) items.push({ date: r.published_at, title: r.name || r.tag_name, tag: "Release " + r.tag_name, body: r.body, url: r.html_url, src: "rel" });
     const latest = rel.find((r) => !r.prerelease);
-    if (latest && cmpVer(latest.tag_name, S.status.version) > 0) S.update = latest.tag_name;
+    if (latest && !S.status.managed && cmpVer(latest.tag_name, S.status.version) > 0) S.update = latest.tag_name;
   } catch (_) {}
   items.sort((a, b) => new Date(b.date) - new Date(a.date));
   S.news = items; renderNews(); renderHome();
