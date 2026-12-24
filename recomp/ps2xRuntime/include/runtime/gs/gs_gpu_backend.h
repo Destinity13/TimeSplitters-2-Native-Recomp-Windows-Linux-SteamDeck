@@ -971,11 +971,19 @@ private:
     };
     static uint32_t hzWanted() { const char *e = std::getenv("TS2_GS_HZ"); const int v = e ? std::atoi(e) : 0; return v > 60 ? uint32_t(std::min(v, 360)) : 0u; }
     uint32_t inBetweens() const { return std::max(1u, std::min(3u, (m_hz + 30u) / 60u - 1u)); }
+    static double rasterMin(uint32_t hz)
+    {   // the smallest part of the way the grid of this rate asks for (90 Hz: 1/3, 120: 1/2, 144: 1/12, 240: 1/4)
+        static uint32_t f = 0; static double w = 0.5;   // (GL thread only)
+        if (hz == f) return w;
+        const double s = std::min(1.0, std::max(0.25, 60.0 / double(std::max(60u, hz)))); double p = s, m = 1.0;
+        for (int i = 0; i < 400; ++i) { m = std::min(m, p); p += s; while (p > 1.0 + 1e-6) p -= 1.0; }
+        f = hz; w = m; return w;
+    }
     std::vector<uint8_t> m_bigBuf;
     const uint8_t *m_presPtr = nullptr, *m_bigPtr = nullptr; size_t m_presBytes = 0, m_bigBytes = 0;   // 16 Dec: shown pictures (mapped ring slot or the vectors)
     int m_shSlot = -1;   // zero copy: shared slot filled last frame, handed to the bridge when done
     int m_pres[2] = {-1, -1}; uint32_t m_presDim[4] = {0, 0, 0, 0}; int m_pres1 = -1; uint32_t m_pres1Dim[2] = {0, 0}, m_last1Dim[2] = {0, 0};   // 17 Dec: the 1x picture's ring slot (no effects, no upscaling)   // pending read-backs of the shown picture (1x, real size)
-    double m_cadence = 0, m_drawEma = 0; uint64_t m_statBounds = 0, m_statShortBounds = 0, m_statNoJob = 0, m_statIb = 0, m_statThrottled = 0; std::atomic<uint64_t> m_statDropped{0}; std::atomic<uint64_t> m_shownCount{0}; std::chrono::steady_clock::time_point m_statSince = std::chrono::steady_clock::now();
+    double m_cadence = 0, m_drawEma = 0, m_drawRoh = 0, m_rasterPos = 0; std::chrono::steady_clock::time_point m_takt{}; std::atomic<double> m_latNeed{0.0}; uint64_t m_statBounds = 0, m_statShortBounds = 0, m_statNoJob = 0, m_statIb = 0, m_statThrottled = 0; std::atomic<uint64_t> m_statDropped{0}; std::atomic<uint64_t> m_shownCount{0}; std::chrono::steady_clock::time_point m_statSince = std::chrono::steady_clock::now();
 public:
     static std::atomic<bool> &interpOn() { static std::atomic<bool> b{false}; return b; }
     // the in-between pacing showed a picture within the last 100 ms (otherwise the normal 60 Hz picture is shown)
@@ -1001,14 +1009,30 @@ private:
         }
         m_ifCur.note(2, uint32_t(m_ifCur.prims.size())); m_ifCur.prims.push_back(b);
     }
+    static bool hzProf() { static const bool v = [] { const char *e = std::getenv("TS2_GS_HZ_PROF"); return e && *e == '1'; }(); return v; }
+    double m_prof[5] = {0, 0, 0, 0, 0};
     void replay(ts2gs::GpuGs &g, const IFrame &f, const ts2gs::InterpPlan *plan, float t)
     {
         size_t edge = 0;   // edge pieces drawn so far (inBetweenEdge)
+        uint32_t gezeichnet = 0;
         for (const auto &o : f.order)
+        {
+            // 24 Dec 2026 (p75, measured alone at 165 Hz 3x): the game asks for the read-back of the frame before (is a lamp hidden?), and the bytes
+            // were often there already, but nobody looked while this thread drew two or three in-between pictures (9 ms): the game waited up to 24 ms
+            // for them and its frames came unevenly. Look here too (a fence check, no GL state is touched).
+            if ((++gezeichnet & 127u) == 0u && !m_dlAsync.empty()) pollDownloads(false);
             switch (o.first)
             {
             case 2: if (plan) ts2gs::inBetweenEdge(g, *plan, f.prims[o.second], o.second, edge, t);
-                    if (plan) g.submit(ts2gs::inBetweenPrim(*plan, f.prims[o.second], o.second, t)); else g.submit(f.prims[o.second]); break;
+                    if (!plan) g.submit(f.prims[o.second]);
+                    else if (!hzProf()) g.submit(ts2gs::inBetweenPrim(*plan, f.prims[o.second], o.second, t));
+                    else
+                    {   // TS2_GS_HZ_PROF=1 (tests): where the time of an in-between picture goes
+                        const auto p0 = std::chrono::steady_clock::now(); const GSPrimitiveBatch b = ts2gs::inBetweenPrim(*plan, f.prims[o.second], o.second, t);
+                        const auto p1 = std::chrono::steady_clock::now(); g.submit(b); const auto p2 = std::chrono::steady_clock::now();
+                        m_prof[0] += std::chrono::duration<double, std::milli>(p1 - p0).count(); m_prof[1] += std::chrono::duration<double, std::milli>(p2 - p1).count();
+                    }
+                    break;
             case 3: g.loadClut(f.cluts[o.second].first, f.cluts[o.second].second); break;
             case 4: g.beginTransfer(f.transfers[o.second]); break;
             case 5: g.upload(f.uploads[o.second].data(), uint32_t(f.uploads[o.second].size())); break;
@@ -1017,6 +1041,8 @@ private:
             case 12: g.reset(); break;
             default: break;
             }
+        }
+        if (!m_dlAsync.empty()) pollDownloads(false);
     }
     // TS2_GS_DUMPAT=n1,n2,.. + TS2_GS_DUMPDIR (tests): the shown picture of these read-outs as PPM, at its real size
     static void dumpShown(const std::vector<uint8_t> &out, uint32_t w, uint32_t h) { if (out.size() >= size_t(w) * h * 4u) dumpShownPtr(out.data(), w, h); }
@@ -1057,19 +1083,52 @@ private:
         m_lastBoundary = now;
         ++m_statBounds; if (dt < 0.010) ++m_statShortBounds;
         if (dt > 0.004 && dt < 0.1) m_period = m_period * 0.9 + dt * 0.1;   // logic frame time (about 1/60 s)
+        // p72: the beat of the logic frames without its jitter (the game swaps a little earlier or later, depending on what it had to do)
+        m_takt += std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(std::fabs(m_period * 59.94 - 1.0) < 0.12 ? 1.0 / 59.94 : m_period));
+        { const double ab = std::chrono::duration<double>(now - m_takt).count();
+          if (std::fabs(ab) > 0.4 * m_period) m_takt = now; else m_takt += std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(ab * 0.1)); }
         if (hzAuto() && dt > 0.004 && dt < 0.1)
         {   // 22 Dec 2026: the game cannot hold 60 with the in-between frames on (see m_hz): pause them
             if (m_period > 0.0185) ++m_hzSlowN; else if (m_hzSlowN > 0) --m_hzSlowN;
+            // 24 Dec 2026 (p72, Steam Deck 2x at 90 Hz): around the limit the game lost 5 to 10 % of its pictures for many seconds, because fewer
+            // in-between pictures under load let it recover just before the line above counted to its end. The time lost in two seconds decides too.
+            m_verlMs += dt * 1000.0 - 1000.0 / 59.94;
+            if (++m_verlN >= 120) { if (m_verlMs > 100.0 && m_drawEma > 0.5 * m_period * 1000.0) m_hzSlowN = 24; m_verlN = 0; m_verlMs = 0; }
             if (m_hzSlowN >= 24 || m_hzNutzlos) { hzPause(now); return; }
         }
-        if (m_job.active) finishJob();   // (its memory states are about to be reused)
+        // (its memory states are about to be reused.) 24 Dec 2026 (p73, Steam Deck, Siberia: the plan took longer than a whole logic frame, the game
+        // waited for it here and fell to half its speed): nobody waits for the plan any more. Not ready yet = only the real picture this time.
+        // (p74, the same night: on a fast PC two frames now and then reach this thread shortly after one another; the plan of the first one, 2 ms of
+        // work, had just begun then and was thrown away for nothing.) A plan that is nearly done is waited for: the usual time of a plan, 10 ms at most.
+        if (m_job.active)
+        {
+            const double soll = m_planEma * 2.0 + 0.5, schon = std::chrono::duration<double, std::milli>(now - m_job.t0).count();
+            const double rest = soll < 10.0 ? soll - schon : 0.0;
+            finishJob(m_job.plan.wait_for(std::chrono::microseconds(rest > 0.0 ? long(rest * 1000.0) : 0l)) != std::future_status::ready);
+        }
+        for (size_t i = 0; i < m_planRest.size();) if (m_planRest[i].wait_for(std::chrono::seconds(0)) == std::future_status::ready) { m_planRest.erase(m_planRest.begin() + long(i)); } else ++i;
+        if (++m_ueberF >= 120u)
+        {   // a third of the plans came too late in two seconds: they only cost time here
+            if (m_ueberN * 3u >= m_ueberF && hzAuto()) m_hzNutzlos = true;
+            m_ueberF = m_ueberN = 0;
+        }
         const int endSlot = m_snapCur ^ 1;
         m_snapBuf[endSlot].copyStateFrom(m_gpu);
         auto cur = std::make_shared<IFrame>(std::move(m_ifCur)); m_ifCur = IFrame{};
         if (m_hzSkipFirst) { m_hzSkipFirst = false; cur->prims.clear(); }   // (after a pause: incomplete frame, its real picture only)
-        if (m_hz > 60u && m_haveSnap && m_ifPrev && !m_ifPrev->prims.empty() && !cur->prims.empty() && m_ifPrev->fbp != ~0u)
+        const bool paar = m_hz > 60u && m_haveSnap && m_ifPrev && !m_ifPrev->prims.empty() && !cur->prims.empty() && m_ifPrev->fbp != ~0u;
+        if (paar && !m_planRest.empty())
+        {   // p74: an older plan is still being made, so this frame gets none. Its real picture still waits for its normal moment: shown right away it
+            // came a whole logic frame early, the pictures before it were dropped and the next ones left a gap of two logic frames.
+            m_job.A = m_ifPrev; m_job.C = cur; m_job.snapStart = m_snapCur; m_job.snapEnd = endSlot; m_job.t0 = now; m_job.takt = m_takt;
+            m_job.st = std::make_shared<ts2gs::InterpStats>(); m_job.leer = true;
+            std::promise<ts2gs::InterpPlan> v; m_job.plan = v.get_future(); { ts2gs::InterpPlan p; p.ok = false; v.set_value(std::move(p)); }
+            m_job.active = true;
+        }
+        else if (paar)
         {
-            m_job.A = m_ifPrev; m_job.C = cur; m_job.snapStart = m_snapCur; m_job.snapEnd = endSlot; m_job.t0 = now;
+            m_job.leer = false;
+            m_job.A = m_ifPrev; m_job.C = cur; m_job.snapStart = m_snapCur; m_job.snapEnd = endSlot; m_job.t0 = now; m_job.takt = m_takt;
             m_job.st = std::make_shared<ts2gs::InterpStats>();
             auto A = m_job.A, C = cur; auto st = m_job.st;
             m_job.plan = std::async(std::launch::async, [A, C, st] {
@@ -1091,46 +1150,131 @@ private:
         m_ifPrev = cur; m_snapCur = endSlot; m_haveSnap = true;
         m_statStepMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - now).count();
     }
-    void finishJob()
+    void finishJob(bool ohnePlan = false)
     {
         m_job.active = false;
         const auto j0 = std::chrono::steady_clock::now();
-        const ts2gs::InterpPlan plan = m_job.plan.get();
-        const ts2gs::InterpStats &st = *m_job.st;
+        ts2gs::InterpPlan plan;
+        if (ohnePlan) { plan.ok = false; m_planRest.push_back(std::move(m_job.plan)); ++m_ueberN; }   // it ends by itself, nothing new is planned until then
+        else plan = m_job.plan.get();
+        const bool leerJob = m_job.leer; m_job.leer = false;
+        if (!ohnePlan && !leerJob) m_planEma = m_planEma * 0.95 + double(m_job.st->blended) / 1000.0 * 0.05;   // (blended: the plan's time in us)
+        else if (ohnePlan) m_planEma = std::max(m_planEma, std::chrono::duration<double, std::milli>(j0 - m_job.t0).count());
+        static const ts2gs::InterpStats leer{}; const ts2gs::InterpStats &st = ohnePlan ? leer : *m_job.st;   // (the late plan still writes its own)
         const IFrame &C = *m_job.C;
         std::vector<Shown> batch;
-        // pictures per logic frame: hz / 60 on average (144 Hz: 2, 2, 3, 2, 3 ... = 2.4), all but the last in between
-        m_cadence += double(m_hz) * m_period;
-        uint32_t pics = std::max(2u, std::min(4u, uint32_t(m_cadence)));
-        m_cadence = std::min(1.0, std::max(0.0, m_cadence - double(pics)));
+        // interpolation (default): F(n-1) -> F(n), the real F(n) last (one logic frame behind).
+        // extrapolation (TS2_GS_HZ_MODE=extra): the real F(n) first, then its motion carried on (no added delay,
+        // wrong for a moment where the motion changes)
+        static const bool extra = [] { const char *e = std::getenv("TS2_GS_HZ_MODE"); return e && std::strcmp(e, "extra") == 0; }();
+        // 24 Dec 2026 (p72, Steam Deck OLED at 90 Hz: 119 pictures/s were made for a 90 Hz screen): the moments of the pictures lie on the
+        // screen's own even grid. Before, a logic frame was cut into 2, 3 or 4 equal parts (90 Hz: always 2 = 120 a second; 144 Hz: 2, 2, 3, 2, 3), so
+        // at 90, 144 and 165 Hz the steps of a motion were of different length and pictures were made that no screen could show.
+        // t = part of the way F(n-1) -> F(n); 90 Hz: 2/3 | 1/3, 1 | 2/3 ... TS2_GS_HZ_RASTER=0 = equal parts as before.
+        static const bool rasterAn = [] { const char *e = std::getenv("TS2_GS_HZ_RASTER"); return !(e && *e == '0'); }();
+        const bool raster = rasterAn && !extra;
+        const double pGitter = std::fabs(m_period * 59.94 - 1.0) < 0.12 ? 1.0 / 59.94 : m_period;   // a single late frame must not shift the grid
         // the in-between pictures must not take the GPU from the game: if drawing them takes too much of a logic frame
         // (high anti-aliasing on a weaker card), fewer per frame, down to none
         const double load = m_drawEma / std::max(1e-3, m_period * 1000.0);
         // what counts is the game: when its frames get longer than 1/60 s (and the drawing is a real part of it),
         // fewer in-between pictures; the drawing time alone is no reason (it includes waiting for the game's own work)
-        const bool slow = m_period > 0.0174, slower = m_period > 0.0185;
-        if ((slow && load > 0.3) || load > 0.9) pics = std::min(pics, 2u);
-        if (slower && load > 0.3) pics = 1u;
+        const bool slow = m_period > 0.0174, slower = m_period > 0.0185, zuViel = (slow && load > 0.3) || load > 0.9;
+        const double loadRoh = m_drawRoh / std::max(1e-3, m_period * 1000.0);   // at the rate of the moment, not "as if at full rate"
+        if (raster)
+        {   // too much for this card: every second or third picture of the screen, evenly, for at least ten seconds (240 -> 120, 165 -> 82) instead
+            // of now and then one less, which makes the motion uneven. Where that would be below 75 (90 Hz): only the pause above.
+            // What decides: the game gets slower, or a third of the pictures is ready after its moment. The drawing time alone says little:
+            // a graphics card with little to do lowers its clock and then needs three times as long for the same picture.
+            if (slow && loadRoh > 0.3) ++m_teilerN;
+            if (++m_teilerF >= 60)
+            {
+                const uint64_t f = m_fertigAll.load(std::memory_order_relaxed), z = m_spaetAll.load(std::memory_order_relaxed), df = f - m_fertigStand, dz = z - m_spaetStand;
+                m_fertigStand = f; m_spaetStand = z; m_teilerF = 0;
+                const bool zuSpaet = df >= 30u && dz * 3u > df;
+                m_teilerSchlecht = zuSpaet || m_teilerN >= 20 ? m_teilerSchlecht + 1 : 0; m_teilerN = 0;
+                if (m_teilerSchlecht >= 2 && m_hz / (m_teiler + 1u) >= 75u)
+                {
+                    ++m_teiler; m_teilerSchlecht = 0; m_teilerRuhe = 0; m_rasterPos = 0;
+                    std::fprintf(stderr, "[ts2gs] in-between frames: %u of %u pictures a second (%llu of the last %llu were late, logic frame %.1f ms)\n", m_hz.load() / m_teiler, m_hz.load(), (unsigned long long)dz, (unsigned long long)df, m_period * 1000.0);
+                }
+                else if (m_teiler > 1u)
+                {
+                    if (dz * 20u <= df && !slow) ++m_teilerRuhe; else m_teilerRuhe = 0;
+                    if (m_teilerRuhe >= m_teilerWarte)
+                    {   // ten quiet seconds: one step up again; when that does not hold, the next try comes later (20 s, 40 s, up to 5 minutes)
+                        --m_teiler; m_teilerSchlecht = 0; m_teilerRuhe = 0; m_teilerWarte = std::min(300, m_teilerWarte * 2); m_rasterPos = 0;
+                        std::fprintf(stderr, "[ts2gs] in-between frames: back to %u pictures a second\n", m_hz.load() / m_teiler);
+                    }
+                }
+            }
+        }
+        const uint32_t hzE = std::max(61u, m_hz / (raster ? m_teiler : 1u));
+        const double schritt = std::min(1.0, std::max(0.25, 1.0 / (double(hzE) * pGitter)));   // logic frames per shown picture
+        float ts[5]; uint32_t nT = 0;
+        if (raster)
+        {
+            if (!(m_rasterPos > 0.0 && m_rasterPos <= 1.0)) m_rasterPos = schritt;
+            while (nT < 4u && m_rasterPos <= 1.02)
+            {
+                const bool voll = m_rasterPos >= 0.98;   // the real picture itself: nothing to draw again, and the grid starts from it
+                ts[nT++] = voll ? 1.f : float(m_rasterPos);
+                if (voll) { m_rasterPos = 1.0 + schritt; break; }
+                m_rasterPos += schritt;
+            }
+            m_rasterPos -= 1.0;
+        }
+        // pictures per logic frame: hz / 60 on average (144 Hz: 2, 2, 3, 2, 3 ... = 2.4), all but the last in between
+        m_cadence += double(m_hz) * m_period;
+        uint32_t pics = raster ? nT : std::max(2u, std::min(4u, uint32_t(m_cadence)));
+        if (!raster) m_cadence = std::min(1.0, std::max(0.0, m_cadence - double(pics)));
+        bool nurEcht = false;
+        if (!raster && zuViel) pics = std::min(pics, 2u);
+        if (slower && load > 0.3) { pics = 1u; nurEcht = true; }
         if (!plan.ok)
         {
-            pics = 1u; ++m_statCut;
-            static int told = 0; if (told < 40) { ++told; std::fprintf(stderr, "[ts2gs] in-between frames: another scene or a jump of the camera at VBlank %llu (%.0f %% known), only the real picture\n", (unsigned long long)g_ps2xDetVsync.load(std::memory_order_relaxed), 100.0 * plan.known); }
+            pics = 1u; nurEcht = true; m_statCut += !ohnePlan && !leerJob;
+            static int told = 0; if (!ohnePlan && !leerJob && told < 40) { ++told; std::fprintf(stderr, "[ts2gs] in-between frames: another scene or a jump of the camera at VBlank %llu (%.0f %% known), only the real picture\n", (unsigned long long)g_ps2xDetVsync.load(std::memory_order_relaxed), 100.0 * plan.known); }
         }   // p57: the two frames do not show the same scene (camera cut): only the real picture
         else for (int i = 0; i < 5; ++i) m_statParts[i] += uint64_t(plan.parts[i]);
-        const uint32_t n = pics - 1u;
-        m_statIb += n; if (pics < uint32_t(std::max(2.0, double(m_hz) * m_period))) ++m_statThrottled;
-        // interpolation (default): F(n-1) -> F(n), the real F(n) last (one logic frame behind).
-        // extrapolation (TS2_GS_HZ_MODE=extra): the real F(n) first, then its motion carried on (no added delay,
-        // wrong for a moment where the motion changes)
-        static const bool extra = [] { const char *e = std::getenv("TS2_GS_HZ_MODE"); return e && std::strcmp(e, "extra") == 0; }();
-        Shown real; real.sub = j0; const bool realDa = pictureOut(m_snapBuf[m_job.snapEnd], C, real);
-        if (extra && realDa) batch.push_back(std::move(real));
-        for (uint32_t k = 1; k <= n; ++k)
+        if (raster)
+        {   // no in-between picture this time: the real one alone, and the grid starts from it
+            if (nurEcht || !nT) { nT = 1u; ts[0] = 1.f; m_rasterPos = schritt; }
+            pics = nT;
+        }
+        else { nT = 0; for (uint32_t k = 1; k < pics; ++k) ts[nT++] = extra ? 1.f + float(k) / float(pics) : float(k) / float(pics); }
+        uint32_t n = 0; for (uint32_t k = 0; k < nT; ++k) n += ts[k] != 1.f;   // pictures to draw
+        m_statIb += n; if (raster ? (nurEcht || m_teiler > 1u) : pics < uint32_t(std::max(2.0, double(m_hz) * m_period))) ++m_statThrottled;
+        // grid (p72): every picture is due at its own moment and goes to the pacing thread as soon as it is drawn (with two in one logic frame the
+        // first one used to wait for the second). The delay follows what the first picture of a frame needs on this machine (m_latNeed).
+        const double rMin = rasterMin(hzE), latR = std::min(1.1 * m_period, std::max(0.5 * m_period, m_latNeed.load(std::memory_order_relaxed) + 0.001));
+        const auto sek = [](double x) { return std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(x)); };
+        bool erstes = true;
+        const auto raus = [&](Shown &&x)
         {
-            const float t = extra ? 1.f + float(k) / float(n + 1u) : float(k) / float(n + 1u);
+            x.due = m_job.takt + sek(latR + m_period * (double(x.t) - rMin)); x.inhalt = m_job.takt + sek(m_period * (double(x.t) - 1.0));
+            x.nullpunkt = m_job.takt + sek(m_period * (double(x.t) - rMin));
+            {
+                std::lock_guard<std::mutex> l(m_showMx);
+                if (erstes) while (!m_show.empty() && m_show.back().due >= x.due) { dropShown(m_show.back()); m_show.pop_back(); ++m_statDropped; ++m_dropAll; }
+                m_show.push_back(std::move(x));
+            }
+            erstes = false; m_showCv.notify_one();
+        };
+        Shown real; real.sub = j0; const bool realDa = !raster && pictureOut(m_snapBuf[m_job.snapEnd], C, real); real.t = 1.f;
+        if (extra && realDa) batch.push_back(std::move(real));
+        uint32_t nr = 0;
+        for (uint32_t k = 0; k < nT; ++k)
+        {
+            const float t = ts[k];
+            if (raster && t == 1.f) { Shown sh; sh.sub = j0; sh.nr = int(++nr); if (pictureOut(m_snapBuf[m_job.snapEnd], C, sh)) raus(std::move(sh)); continue; }
+            const auto q0 = std::chrono::steady_clock::now();
             m_mid.copyStateFrom(m_snapBuf[m_job.snapStart]);
+            const auto q1 = std::chrono::steady_clock::now();
             replay(m_mid, C, &plan, t);
-            Shown sh; sh.sub = j0; sh.nr = int(k) + 1; if (pictureOut(m_mid, C, sh)) batch.push_back(std::move(sh));
+            const auto q2 = std::chrono::steady_clock::now();
+            Shown sh; sh.sub = j0; sh.t = t; sh.nr = int(++nr) + (raster ? 0 : 1); if (pictureOut(m_mid, C, sh)) { if (raster) raus(std::move(sh)); else batch.push_back(std::move(sh)); }
+            if (hzProf()) { m_prof[2] += std::chrono::duration<double, std::milli>(q1 - q0).count(); m_prof[3] += std::chrono::duration<double, std::milli>(q2 - q1).count(); m_prof[4] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - q2).count(); }
         }
         if (!extra && realDa) batch.push_back(std::move(real));
         // spread evenly over one logic frame, the real one last (late: from now on)
@@ -1139,6 +1283,7 @@ private:
         // a batch that is drawn later than that starts at once
         const auto lat = std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(extra ? 0.0 : m_period * 0.6));
         const auto base = std::max(m_job.t0 + lat, now);
+        if (!raster)
         {
             std::lock_guard<std::mutex> l(m_showMx);
             const auto step = std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(m_period / double(std::max<size_t>(1, batch.size()))));
@@ -1149,13 +1294,14 @@ private:
             static const bool keep = [] { const char *e = std::getenv("TS2_GS_HZ_KEEP"); return !(e && *e == '0'); }();
             if (keep) { while (!m_show.empty() && m_show.back().due >= base) { dropShown(m_show.back()); m_show.pop_back(); ++m_statDropped; ++m_dropAll; } }
             else { m_statDropped += m_show.size(); for (Shown &x : m_show) dropShown(x); m_show.clear(); }
-            for (size_t i = 0; i < batch.size(); ++i) { batch[i].due = base + step * int(i); m_show.push_back(std::move(batch[i])); }
+            for (size_t i = 0; i < batch.size(); ++i) { batch[i].inhalt = m_job.t0 + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(m_period * (double(batch[i].t) - 1.0)));
+                batch[i].due = base + step * int(i); m_show.push_back(std::move(batch[i])); }
         }
         m_showCv.notify_one();
         m_statPlans++; m_statMatched += st.matched; m_statPrims += C.prims.size(); m_statPlanMs += double(st.blended) / 1000.0;
         double drawMs = std::chrono::duration<double, std::milli>(now - j0).count();
         if (m_hzDirect.load(std::memory_order_relaxed) == 1) drawMs = std::max(drawMs, m_hzGpuMs.load(std::memory_order_relaxed) * double(pics));   // p56: nobody waits here any more, the GPU time counts
-        m_statDrawMs += drawMs;
+        m_statDrawMs += drawMs; m_drawRoh = m_drawRoh * 0.95 + drawMs * 0.05;
         if (n) m_drawEma = m_drawEma * 0.95 + drawMs * double(std::max(2u, uint32_t(m_hz * m_period + 0.5)) - 1u) / double(n) * 0.05;   // as if at full rate
         else m_drawEma *= 0.995;   // none drawn: try again now and then
         m_statLateMs += std::chrono::duration<double, std::milli>(j0 - m_job.t0).count();
@@ -1182,6 +1328,7 @@ private:
                          (unsigned long long)m_statPlans, 100.0 * double(m_statMatched) / double(std::max<uint64_t>(1, m_statPrims)), m_period * 1000.0,
                          m_statPlanMs / 600.0, m_statStepMs / 600.0, m_statLateMs / 600.0, m_statDrawMs / 600.0, m_statRuns[0] / 600.0, m_statRuns[1] / 600.0, m_statRuns[2] / 600.0, double(m_statPrims) / 600.0);
             m_statRuns[0] = m_statRuns[1] = m_statRuns[2] = 0;
+            if (hzProf()) { std::fprintf(stderr, "[ts2gs] in-between pictures, ms per logic frame: moving the primitives %.2f, drawing them %.2f, copy of the memory %.2f, whole replay %.2f, picture out %.2f\n", m_prof[0] / 600.0, m_prof[1] / 600.0, m_prof[2] / 600.0, m_prof[3] / 600.0, m_prof[4] / 600.0); for (double &v : m_prof) v = 0; }
             {
                 uint64_t all = 0; for (uint64_t v : m_statParts) all += v; const double g = 100.0 / double(std::max<uint64_t>(1, all));
                 std::fprintf(stderr, "[ts2gs] in-between plan: stands still %.1f %%, with the camera %.1f %%, rigid parts %.1f %%, own corners %.1f %%, no partner %.1f %%, camera cuts %llu\n",
@@ -1195,10 +1342,10 @@ private:
     }
     struct Job
     {
-        bool active = false; std::shared_ptr<IFrame> A, C; std::shared_ptr<ts2gs::InterpStats> st; std::future<ts2gs::InterpPlan> plan;
-        int snapStart = 0, snapEnd = 1; std::chrono::steady_clock::time_point t0;
+        bool active = false, leer = false; std::shared_ptr<IFrame> A, C; std::shared_ptr<ts2gs::InterpStats> st; std::future<ts2gs::InterpPlan> plan;
+        int snapStart = 0, snapEnd = 1; std::chrono::steady_clock::time_point t0, takt;
     };
-    struct Shown { std::vector<uint8_t> px; uint32_t w = 0, h = 0; std::chrono::steady_clock::time_point due; int ring = -1, nr = 1; std::chrono::steady_clock::time_point sub; };
+    struct Shown { std::vector<uint8_t> px; uint32_t w = 0, h = 0; std::chrono::steady_clock::time_point due; int ring = -1, nr = 1; float t = 1.f; std::chrono::steady_clock::time_point sub, inhalt{}, nullpunkt{}; };   // inhalt: the moment of the game the picture shows
     // p56: finished pictures wait here on the GPU until they are due. state: 0 free (drawing thread may fill it), 1 waiting or being shown
     struct HzOut { ts2gs::GpuGs::OutBuf b; std::atomic<int> state{0}; };
     HzOut m_hzOut[12]; std::atomic<int> m_hzDirect{0};   // 1 = the ring is in use (set by the pacing thread once it has its context)
@@ -1249,13 +1396,20 @@ private:
                 if (m_showQuit) return;
                 {   // p57: behind (the window or the way over the CPU is too slow for this rate): the picture that is due now, not the old ones
                     const auto t = std::chrono::steady_clock::now();
-                    while (m_show.size() > 1 && m_show[1].due <= t) { dropShown(m_show.front()); m_show.pop_front(); ++m_statDropped; ++m_dropAll; }
+                    while (m_show.size() > 1 && m_show[1].due <= t) { dropShown(m_show.front()); m_show.pop_front(); ++m_statDropped; ++m_dropAll; m_fertigAll.fetch_add(1, std::memory_order_relaxed); m_spaetAll.fetch_add(1, std::memory_order_relaxed); }
                 }
                 const auto due = m_show.front().due;
                 if (m_show.front().ring >= 0)
                 {   // p56: taken out at once, so nobody drops it any more; the GPU's end is waited for here, then the due time
                     sh = std::move(m_show.front()); m_show.pop_front();
-                    l.unlock(); waitRing(sh); l.lock();
+                    l.unlock(); waitRing(sh);
+                    if (sh.nullpunkt != std::chrono::steady_clock::time_point{})
+                    {
+                        m_fertigAll.fetch_add(1, std::memory_order_relaxed); if (std::chrono::steady_clock::now() - due > std::chrono::microseconds(1500)) m_spaetAll.fetch_add(1, std::memory_order_relaxed);   // p72: the delay this picture would have needed to be in time; rises at once, falls slowly
+                        const double d = std::chrono::duration<double>(std::chrono::steady_clock::now() - sh.nullpunkt).count(), a = m_latNeed.load(std::memory_order_relaxed);
+                        if (d > 0.0 && d < 0.05) m_latNeed.store(d > a ? a + (d - a) * 0.3 : a - (a - d) * 0.003, std::memory_order_relaxed);
+                    }
+                    l.lock();
                     if (m_showCv.wait_until(l, due, [this] { return m_showQuit; })) return;
                 }
                 else
@@ -1263,6 +1417,15 @@ private:
                 if (m_showCv.wait_until(l, due, [this] { return m_showQuit; })) return;
                 if (m_show.empty() || m_show.front().due != due) continue;   // replaced by a newer batch meanwhile
                 sh = std::move(m_show.front()); m_show.pop_front();
+                }
+            }
+            {   // TS2_GS_HZ_LOG=n (tests): the first n pictures after TS2_GS_HZ_LOG_TICK: when shown and which moment of the game they show, in ms
+                static std::atomic<long> rest{[] { const char *e = std::getenv("TS2_GS_HZ_LOG"); return e ? std::atol(e) : 0L; }()};
+                static const uint64_t ab = [] { const char *e = std::getenv("TS2_GS_HZ_LOG_TICK"); return e ? std::strtoull(e, nullptr, 10) : 0ull; }();
+                if (rest.load(std::memory_order_relaxed) > 0 && g_ps2xDetVsync.load(std::memory_order_relaxed) >= ab && rest.fetch_sub(1) > 0)
+                {
+                    static const auto n0 = std::chrono::steady_clock::now(); const auto ms = [](std::chrono::steady_clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); };
+                    std::fprintf(stderr, "[hzlog] %.3f %.3f %.3f\n", ms(std::chrono::steady_clock::now() - n0), ms(sh.inhalt - n0), double(sh.t));
                 }
             }
             if (sh.ring >= 0)
@@ -1319,16 +1482,22 @@ private:
     // change between menu and level; after three failed tries the pause holds until that changes. TS2_GS_HZ_AUTO=0 = off.
     std::atomic<uint32_t> m_hz{0};
     bool m_hzNutzlos = false; uint32_t m_fensterN = 0, m_ibFenster = 0; uint64_t m_dropStand = 0; std::atomic<uint64_t> m_dropAll{0};   // most in-between pictures come too late
+    std::vector<std::future<ts2gs::InterpPlan>> m_planRest; uint32_t m_ueberN = 0, m_ueberF = 0; double m_planEma = 2.0;   // p73: plans that were not ready in time
+    double m_verlMs = 0; int m_verlN = 0; uint32_t m_teiler = 1; int m_teilerN = 0, m_teilerF = 0, m_teilerSchlecht = 0, m_teilerRuhe = 0, m_teilerWarte = 10;   // p72
+    std::atomic<uint64_t> m_fertigAll{0}, m_spaetAll{0}; uint64_t m_fertigStand = 0, m_spaetStand = 0;
     uint32_t m_hzWant = 0; int m_hzSlowN = 0, m_hzTries = 0; bool m_hzSkipFirst = false, m_hzMenuAt = false, m_hzTold = false;
-    std::chrono::steady_clock::time_point m_hzRetryAt{};
+    std::chrono::steady_clock::time_point m_hzRetryAt{}, m_hzSeit = std::chrono::steady_clock::now(); int m_hzVers[2] = {0, 0};
     static bool hzAuto() { static const bool on = [] { const char *e = std::getenv("TS2_GS_HZ_AUTO"); return !(e && *e == '0'); }(); return on; }
     void hzPause(std::chrono::steady_clock::time_point now)
     {
-        if (m_job.active) { if (m_job.plan.valid()) m_job.plan.wait(); m_job.active = false; }
+        if (m_job.active) { if (m_job.plan.valid()) m_planRest.push_back(std::move(m_job.plan)); m_job.active = false; }   // (p73: not waited for)
         m_ifCur = IFrame{}; m_ifPrev.reset(); m_haveSnap = false;
         { std::lock_guard<std::mutex> l(m_showMx); for (Shown &x : m_show) dropShown(x); m_show.clear(); }
         const bool menu = ts2gs::GpuGs::menuHint().load(std::memory_order_relaxed);
-        if (menu != m_hzMenuAt) { m_hzMenuAt = menu; m_hzTries = 0; }
+        // 24 Dec 2026 (p73, GTX 1050: 20 tries in three minutes, every step between menu and level began a new count): menu and level each keep their own
+        // count of failed tries; it starts again only after the in-between frames held for 30 seconds there.
+        if (now - m_hzSeit > std::chrono::seconds(30)) m_hzVers[menu] = 0;
+        m_hzMenuAt = menu; m_hzTries = m_hzVers[menu]++;
         static const int waitS[3] = {30, 90, 300};
         const int w = m_hzTries < 3 ? waitS[m_hzTries] : 0;
         m_hzRetryAt = w ? now + std::chrono::seconds(w) : std::chrono::steady_clock::time_point::max();
@@ -1342,17 +1511,21 @@ private:
     {   // on the GL thread between jobs, only while paused
         const auto now = std::chrono::steady_clock::now();
         const bool menu = ts2gs::GpuGs::menuHint().load(std::memory_order_relaxed);
-        if (menu != m_hzMenuAt) { m_hzMenuAt = menu; m_hzTries = 0; m_hzRetryAt = now + std::chrono::seconds(10); }
+        if (menu != m_hzMenuAt)
+        {
+            m_hzMenuAt = menu; m_hzTries = m_hzVers[menu]; static const int warte[4] = {10, 30, 90, 300};
+            m_hzRetryAt = now + std::chrono::seconds(warte[std::min(m_hzTries, 3)]);
+        }
         if (now < m_hzRetryAt) return;
         m_ifCur = IFrame{}; m_ifPrev.reset(); m_haveSnap = false; m_job.active = false;
-        m_cadence = 0; m_period = 1.0 / 60.0; m_drawEma = 0; m_hzSlowN = 0; m_lastBoundary = now; m_hzNutzlos = false; m_fensterN = 0; m_ibFenster = 0; m_dropStand = m_dropAll.load(std::memory_order_relaxed);
+        m_cadence = 0; m_rasterPos = 0; m_period = 1.0 / 60.0; m_drawEma = 0; m_drawRoh = 0; m_hzSlowN = 0; m_verlN = 0; m_verlMs = 0; m_ueberN = m_ueberF = 0; m_teiler = 1; m_teilerN = 0; m_teilerF = 0; m_teilerSchlecht = 0; m_teilerRuhe = 0; m_lastBoundary = now; m_hzNutzlos = false; m_fensterN = 0; m_ibFenster = 0; m_dropStand = m_dropAll.load(std::memory_order_relaxed);
         // 22 Dec 2026 (code review): while paused the big direct path ran (2x and up, FSR, effects) and left a shared slot and
         // two read-back slots pending. The 1x branch that runs from now on never looks at them, so at the NEXT pause the direct
         // path found them again and handed a picture from before this retry to the window for one frame. Dropped here; the
         // direct path starts its ring from scratch (same state as at the very first frame).
         m_shSlot = -1; m_pres[0] = m_pres[1] = -1; m_presDim[0] = m_presDim[1] = m_presDim[2] = m_presDim[3] = 0; m_bigPtr = nullptr; m_bigBytes = 0;
         m_hzSkipFirst = true;   // recording starts in the middle of a logic frame: that first, incomplete one is not used for in-betweens
-        m_hz = m_hzWant; hzState().store(1); interpOn().store(true);
+        m_hz = m_hzWant; hzState().store(1); interpOn().store(true); m_hzSeit = now;
         std::fprintf(stderr, "[ts2gs] in-between frames: trying again (try %d)\n", m_hzTries + 1);
     }
 public:

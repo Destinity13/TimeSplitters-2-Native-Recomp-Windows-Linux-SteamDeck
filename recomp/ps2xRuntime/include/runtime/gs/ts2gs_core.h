@@ -3532,7 +3532,13 @@ public:
             m_repl.sh.counter = std::max(m_repl.sh.counter, o.m_repl.sh.counter) + 1u; m_repl.sh.clutGen = std::max(m_repl.sh.clutGen, o.m_repl.sh.clutGen) + 1u;
             m_replMarked.clear();
         }
-        m_dtc.clear(); m_dtcC.clear(); m_dtcUsed = 0; ++m_dtcEpoch;   // generations of the copied memory are not this renderer's
+        // generations of the copied memory are not this renderer's: the entries by place go. 24 Dec 2026 (p76, measured alone at 165 and 240 Hz: an
+        // in-between picture decoded its ~45 textures again, enlarged them and made GPU textures of them, 2.4 ms each on a fast PC, more than half of
+        // the whole picture): the entries by CONTENT hold in any memory and stay. A part of the pool is enough here (a picture shows 30 to 60 MB of
+        // them); when it is used up, everything starts over as before. TS2_GS_MIDTEX=0 = all of them again for every picture (tests).
+        m_dtc.clear();
+        static const uint32_t behalten = [] { const char *e = std::getenv("TS2_GS_MIDTEX"); return uint32_t(std::clamp(e && *e ? std::atoi(e) : 160, 0, 1024)) << 18; }();   // MB -> words
+        if (!behalten || !shadowData() || m_dtcUsed > behalten) { m_dtcC.clear(); m_dtcUsed = 0; ++m_dtcEpoch; }
     }
     void reset()
     {

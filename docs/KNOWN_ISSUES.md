@@ -18,7 +18,7 @@ An honest list, as of 24 December 2026 (release 1.6.6). Found something else? Pl
 ## Being looked at
 
 - **Weapons above 60 Hz:** the flicker we know of is fixed in 1.6.6. If one still flickers for you, tell us which weapon, which map and your display rate.
-- **Widescreen effects** in Chicago and Notre Dame (liquid from barrels and hydrants, candle flames) are still missing or in the wrong place (#59). Next on the list.
+- **Widescreen effects** in Chicago and Notre Dame (#59): candle flames, the water of the hydrants and the whisky of the barrels sit right in 16:9 in 1.6.6. If one is still off for you, a screenshot and your settings help.
 
 ## Online
 

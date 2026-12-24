@@ -761,14 +761,17 @@ static void ts2Teleport(uint8_t *rdram, uint64_t t)
         // into another room also needs the room index (pad word 2 >> 16) in the player (p) / camera (c) fields named here.
         if (const char *rm = std::getenv("TS2_TP_RAUM"); rm && *rm)
         {
-            const uint16_t raum = static_cast<uint16_t>(std::strtoul(rm, nullptr, 0));
+            uint16_t raum = static_cast<uint16_t>(std::strtoul(rm, nullptr, 0));
+            // "merk" (24 Dec): the rooms the player was in before the first jump are kept and written back by all later ones (there and back again)
+            const bool merk = std::strcmp(rm, "merk") == 0; static std::vector<uint16_t> alt; const bool erster = merk && alt.empty(); size_t nr = 0;
             uint32_t cam = 0; std::memcpy(&cam, rdram + 0x59DB7Cu, 4); cam &= PS2_RAM_MASK;
             const char *lst = std::getenv("TS2_TP_RAUMOFF"); std::string q = lst && *lst ? lst : "p8a0,p8a4,c294,c298";
             size_t p = 0;
             while (p < q.size()) { const char b = q[p]; const uint32_t o = static_cast<uint32_t>(std::strtoul(q.c_str() + p + 1, nullptr, 16));
                 uint32_t prop = 0; if (pl + 0x1C0u < PS2_RAM_SIZE) { std::memcpy(&prop, rdram + pl + 0x1BC, 4); prop &= PS2_RAM_MASK; }
                 const uint32_t basis = b == 'c' ? cam : b == 'o' ? prop : pl;   // o = the player's prop (info +0x1BC), kb/48
-                if (basis && basis + o + 2u < PS2_RAM_SIZE) std::memcpy(rdram + basis + o, &raum, 2);
+                if (merk && basis && basis + o + 2u < PS2_RAM_SIZE) { if (erster) { uint16_t w = 0; std::memcpy(&w, rdram + basis + o, 2); alt.push_back(w); } else if (nr < alt.size()) raum = alt[nr]; ++nr; }
+                if (!erster && basis && basis + o + 2u < PS2_RAM_SIZE) std::memcpy(rdram + basis + o, &raum, 2);
                 p = q.find(',', p); if (p == std::string::npos) break; ++p; }
             std::fprintf(stderr, "[jump] room %u written (%s)\n", raum, q.c_str());
         }
