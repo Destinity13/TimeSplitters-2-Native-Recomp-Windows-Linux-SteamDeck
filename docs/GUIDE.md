@@ -125,6 +125,7 @@ we want to fix.
 | Problem | What to do |
 |---|---|
 | The setup stops at "Recompiling" on Windows 11 | Smart App Control, see [Windows](#windows) |
+| The setup stands still at 93 % on Windows | Since 1.6.7 it tries two other ways by itself. If all of them get stuck: restart the PC, keep the game folder out of OneDrive, put it on the exclusion list of your virus scanner for the setup, then try again. If that does not help, send `app/build/setup.log` |
 | "Disc not recognized" | Only the USA and PAL discs work, as a plain `.iso`. Compressed images (`.chd`, `.cso`) have to be converted back to `.iso` first |
 | Black window or no picture | Update your graphics driver, then open an issue with `app/build/bridge.log` |
 | No sound on Linux | Check that PipeWire or PulseAudio is running |

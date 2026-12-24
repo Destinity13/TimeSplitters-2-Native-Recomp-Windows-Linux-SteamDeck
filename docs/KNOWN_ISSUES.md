@@ -2,7 +2,7 @@
 
 # Known issues
 
-An honest list, as of 24 December 2026 (release 1.6.6). Found something else? Please report it on [GitHub](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/issues) or in #send-logs on our [Discord](https://discord.gg/2pG9a8HNSh) with a screenshot and `app/build/play.log`.
+An honest list, as of 24 December 2026 (release 1.6.7). Found something else? Please report it on [GitHub](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/issues) or in #send-logs on our [Discord](https://discord.gg/2pG9a8HNSh) with a screenshot and `app/build/play.log`.
 
 ## The new renderer
 
@@ -18,12 +18,13 @@ An honest list, as of 24 December 2026 (release 1.6.6). Found something else? Pl
 ## Being looked at
 
 - **Weapons above 60 Hz:** the flicker we know of is fixed in 1.6.6. If one still flickers for you, tell us which weapon, which map and your display rate.
+- **Setup stuck at the last step (93 %) on some Windows PCs.** 1.6.7 notices it after 3 minutes and tries two other ways. We do not know yet what holds it up on those PCs, so a `setup.log` helps.
 - **Widescreen effects** in Chicago and Notre Dame (#59): candle flames, the water of the hydrants and the whisky of the barrels sit right in 16:9 in 1.6.6. If one is still off for you, a screenshot and your settings help.
 
 ## Online
 
 - **Arcade online with a bad connection.** With about 5 % packet loss and more the match may not start for everybody. 1 to 2 % is fine. Story co-op is not affected.
-- **Story co-op needs the same version on every PC** (1.6.6), and USA and PAL discs do not share a story lobby.
+- **Story co-op needs the same version on every PC** (1.6.6 and 1.6.7 work together), and USA and PAL discs do not share a story lobby.
 - **The official gateway is in Europe.** Players far from Europe see a higher ping. Community servers and your own gateway help: [How to host](../server/README.md).
 
 ## Wishes on the list

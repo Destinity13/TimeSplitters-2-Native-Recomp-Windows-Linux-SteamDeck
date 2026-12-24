@@ -5,6 +5,17 @@
 Every runtime build gets a number (`pcNNN`). Only builds that changed something visible are listed; the bug details
 are in [FINDINGS](FINDINGS.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md).
 
+## 24 December 2026: 1.6.7 setup fix for Windows
+
+Only files of the setup changed. Game, renderer, bridge and launcher are byte for byte those of 1.6.6.
+
+| Area | What changed | Checked |
+|---|---|---|
+| **Setup, last step** | on a few Windows PCs the linker stands still at 0 % CPU for ever (#4). A job object counts CPU time and file work of the linker and everything it starts; no movement for 180 s means stuck and the next way starts. Before, only time limits of 15, 40 and 40 minutes ended it. The limits stay for the case that something spins | GTX 1050 laptop, compiler processes frozen by hand in way 1: noticed after 180 s, way 2 finished the game, last step 437 s |
+| **Setup, messages** | the launcher shows which way is running; after the third one it says what to do. `setup.log` names the program that stands still, its CPU time and the virus scanner; the log before is kept as `setup_before.log`. A failed build on Linux ended without its message | Linux: message shown after all three ways |
+| **Update without a new build** | after an update the setup checks whether the game on the PC is made of exactly the files of the package (finished setup, same disc region, library mark, nothing newer than the game) and keeps it | from 1.6.6: 0 s instead of 139 s, game untouched; from 1.6.5: built again; any doubt builds again |
+| **Same game** | one install built with the setup files of 1.6.6 and with the new ones | Linux: same SHA-256 |
+
 ## 24 December 2026: 1.6.6 renderer, online co-op, launcher
 
 | Area | What changed | Checked |
