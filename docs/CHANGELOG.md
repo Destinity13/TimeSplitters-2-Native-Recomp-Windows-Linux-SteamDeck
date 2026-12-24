@@ -5,6 +5,17 @@
 Every runtime build gets a number (`pcNNN`). Only builds that changed something visible are listed; the bug details
 are in [FINDINGS](FINDINGS.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md).
 
+## Next release: RecompLauncher sets the game up by itself
+
+Files of the setup, the start scripts and the launcher changed. Game, renderer and bridge are byte for byte those of 1.6.7.
+
+| Area | What changed |
+|---|---|
+| **RecompLauncher** | `recomplauncher.json` in every package: pick the disc image, it is checked, built and started without our launcher; 18 settings on the game's page; saves are backed up; updates run the setup by themselves. [How it works](RECOMPLAUNCHER.md) |
+| **Our updater** | is off when RecompLauncher started the game or our launcher. RecompLauncher does not notice an update it did not install and kept showing the old version |
+| **Settings of RecompLauncher players** | now live in the game's folder there (`recompdata/config/ts2-recomp`), so settings, Online+ statistics and rank start fresh once. Saves stay where they are. The old files are not touched, [how to take them along](RECOMPLAUNCHER.md#for-players) |
+| **Changing the disc** | a USA setup first and the PAL disc later in the same folder: the setup took the PAL disc for the USA one and kept the USA game. It now builds the PAL game (old fault, in 1.5.5 already) |
+
 ## 24 December 2026: 1.6.7 setup fix for Windows
 
 Only files of the setup changed. Game, renderer, bridge and launcher are byte for byte those of 1.6.6.

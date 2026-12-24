@@ -9,9 +9,10 @@ Windows, Linux and Steam Deck · USA and PAL disc · online co-op for 4 PCs · c
 [![Downloads](https://img.shields.io/github/downloads/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/total?style=for-the-badge&label=downloads&color=2ea44f)](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases)
 [![Discord](https://img.shields.io/badge/Discord-join%20us-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/2pG9a8HNSh)
 [![Steam Deck](https://img.shields.io/badge/Steam%20Deck-60%20fps-1a9fff?style=for-the-badge&logo=steamdeck&logoColor=white)](#play-it)
-[![Play on RecompLauncher](https://img.shields.io/badge/play%20on-RecompLauncher-8a2be2?style=for-the-badge)](https://recomplauncher.com)
 [![Achievements](https://img.shields.io/badge/achievements-98-f2c230?style=for-the-badge)](docs/ACHIEVEMENTS.md)
 [![1.6](https://img.shields.io/badge/1.6-own%20renderer-e05d44?style=for-the-badge)](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/tag/v1.6.7)
+
+<a href="https://recomplauncher.com/game/timesplitters-2-native-recomp-windows-linux-steamdeck"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
 [![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4?logo=windows&logoColor=white)](#play-it)
 [![Linux](https://img.shields.io/badge/Linux-any%20distro-fcc624?logo=linux&logoColor=black)](#play-it)
@@ -120,7 +121,7 @@ The renderer is its own project now: **[Crystal Engine](https://github.com/Desti
 Nothing to install. Each package brings its own compiler and prebuilt libraries. Every step with pictures: **[the guide](docs/GUIDE.md)**.
 
 > [!TIP]
-> **Prefer one launcher for all your recompiled games?** Crystal Cut is on **[RecompLauncher](https://recomplauncher.com)**. Install and start it from there and your achievements are synced to your RecompLauncher profile.
+> **Prefer one launcher for all your recompiled games?** Crystal Cut is on **[RecompLauncher](https://recomplauncher.com/game/timesplitters-2-native-recomp-windows-linux-steamdeck)**. Pick your disc image there, it sets the game up, shows the settings, updates it, backs up your saves and syncs your achievements. [How it works](docs/RECOMPLAUNCHER.md)
 
 <table>
 <tr><th width="33%">🪟 Windows 10 / 11</th><th width="33%">🐧 Linux</th><th width="33%">🎮 Steam Deck</th></tr>
