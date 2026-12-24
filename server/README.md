@@ -31,13 +31,14 @@ give your friends your address. They add it under Gateways in the launcher or in
 | `--motd` | | message shown to players when they join |
 | `--password` | | private gateway: players need this password |
 | `--stats` | | file for Online+ profiles and ranks |
+| `--no-update-check` | | once a day the gateway asks GitHub for the newest release and says so in its log, nothing is downloaded. This turns it off |
 
 Open the port for **TCP and UDP** in your router or firewall.
 
 ### Build it yourself
 
 ```sh
-g++ -O2 -std=c++17 -o ts2-server ts2_server.cpp                                        # Linux
+g++ -O2 -std=c++17 -pthread -o ts2-server ts2_server.cpp                               # Linux
 x86_64-w64-mingw32-g++ -O2 -std=c++17 -o ts2-server.exe ts2_server.cpp -lws2_32        # Windows
 ```
 

@@ -37,8 +37,8 @@ Windows, Linux and Steam Deck · USA and PAL disc · online co-op for 4 PCs · c
 
 <table>
 <tr>
-<td width="50%" valign="top"><a href="news/2026-12-20-patch-notes-1-6-0.md"><img src="news/img/2026-12-17-chart-gpu-work.png" width="100%" alt=""></a><br><sub>2026-12-20 · Release</sub><br><b><a href="news/2026-12-20-patch-notes-1-6-0.md">Crystal Cut 1.6.3: The Renderer Update</a></b></td>
-<td width="50%" valign="top"><a href="news/2026-12-17-devlog-new-renderer-1-6-beta-1.md"><img src="docs/img/by-the-numbers.png" width="100%" alt=""></a><br><sub>2026-12-17 · Devlog</sub><br><b><a href="news/2026-12-17-devlog-new-renderer-1-6-beta-1.md">The new renderer, all the way down</a></b></td>
+<td width="50%" valign="top"><a href="news/2026-12-24-patch-notes-1-6-6.md"><img src="news/img/2026-12-24-chart-steam-deck.png" width="100%" alt="Steam Deck: pictures per second in 1.5.5, 1.6.5 and 1.6.6"></a><br><sub>2026-12-24 · Release</sub><br><b><a href="news/2026-12-24-patch-notes-1-6-6.md">1.6.6: the Christmas update</a></b></td>
+<td width="50%" valign="top"><a href="news/2026-12-20-patch-notes-1-6-0.md"><img src="news/img/2026-12-17-chart-gpu-work.png" width="100%" alt="GPU work of our first own renderer and the new renderer"></a><br><sub>2026-12-20 · Release</sub><br><b><a href="news/2026-12-20-patch-notes-1-6-0.md">Crystal Cut 1.6: The Renderer Update</a></b></td>
 </tr>
 </table>
 

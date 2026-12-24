@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <csignal>
 #include <cstdarg>
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -25,6 +26,8 @@
 #include <map>
 #include <string>
 #include <vector>
+#include <thread>
+#include <chrono>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX   // windows.h min/max macros break std::max (MSVC build)
@@ -141,6 +144,10 @@ namespace
         std::time_t rateSek = 0;   // Sekunde, fuer die pakete/bytes zaehlen
         uint32_t pakete = 0, bytes = 0;
         uint32_t verstoesse = 0;
+        bool gedrosselt = false;   // over the limit in the running second
+        int abgelehnt = 0;         // refused logins on this connection
+        std::time_t seit = 0;      // logged in at
+        uint32_t meldungen = 0;    // Online+ reports taken
     };
 
     struct Strom
@@ -185,6 +192,16 @@ namespace
                 std::fclose(f);
             }
         }
+        // the finished temporary file takes the place of the old one, only when everything was written
+        static bool dateiFertig(FILE *f, const std::string &tmp, const std::string &ziel)
+        {
+            const bool gut = std::fflush(f) == 0 && !std::ferror(f); const bool zu = std::fclose(f) == 0;
+            if (!gut || !zu) { logf("could not write %s (disk full?), the old file stays", ziel.c_str()); std::remove(tmp.c_str()); return false; }
+#ifdef _WIN32
+            std::remove(ziel.c_str());   // (rename does not replace an existing file on Windows)
+#endif
+            return std::rename(tmp.c_str(), ziel.c_str()) == 0;
+        }
         void profileSpeichern()
         {
             const std::string tmp = profilDatei + ".tmp";
@@ -192,9 +209,7 @@ namespace
             {
                 for (const auto &kv : profile)
                     std::fprintf(f, "%s\t%s\t%s\t%lld\t%lld\t%lld\n", kv.first.c_str(), kv.second.schluessel.c_str(), kv.second.name.c_str(), kv.second.st.xp, kv.second.st.kills, kv.second.st.hits);
-                std::fclose(f);
-                std::remove(profilDatei.c_str());
-                std::rename(tmp.c_str(), profilDatei.c_str());
+                dateiFertig(f, tmp, profilDatei);
             }
         }
         static std::string hexAus(const uint8_t *p, size_t n) { static const char *h = "0123456789abcdef"; std::string r; for (size_t i = 0; i < n; ++i) { r.push_back(h[p[i] >> 4]); r.push_back(h[p[i] & 15]); } return r; }
@@ -227,9 +242,7 @@ namespace
             if (FILE *f = std::fopen(tmp.c_str(), "w"))
             {
                 for (const auto &kv : opStats) std::fprintf(f, "%s\t%lld\t%lld\t%lld\n", kv.first.c_str(), kv.second.xp, kv.second.kills, kv.second.hits);
-                std::fclose(f);
-                std::remove(statsDatei.c_str());
-                std::rename(tmp.c_str(), statsDatei.c_str());
+                dateiFertig(f, tmp, statsDatei);
             }
             profileSpeichern();
             opGeaendert = false; opGespeichert = jetzt;
@@ -256,9 +269,10 @@ namespace
         bool rateOk(Spieler &s, size_t n)
         {
             const std::time_t jetzt = std::time(nullptr);
-            if (s.rateSek != jetzt) { s.rateSek = jetzt; s.pakete = 0; s.bytes = 0; }
+            if (s.rateSek != jetzt) { s.rateSek = jetzt; s.pakete = 0; s.bytes = 0; if (!s.gedrosselt) s.verstoesse = 0; s.gedrosselt = false; }   // a second within the limit forgives the peaks before
             s.pakete++; s.bytes += uint32_t(n);
             if (s.pakete <= kMaxPaketeJeS && s.bytes <= kMaxBytesJeS) return true;
+            s.gedrosselt = true;
             return ++s.verstoesse < 3000; // kurze Spitzen verwerfen, Dauerflut trennen
         }
 
@@ -391,6 +405,7 @@ namespace
                 std::string pw = rest.find('\0') != std::string::npos ? rest.substr(rest.find('\0') + 1) : "";
                 if (name.empty()) name = "Player";
                 if (name.size() > 24) name.resize(24);
+                for (char &ch : name) if (static_cast<unsigned char>(ch) < 32u || ch == 127) ch = ' ';   // no tabs or line breaks: the name goes into text files and lists
                 std::string grund;
                 if (proto != kProtokoll) grund = "Wrong version (server " + std::to_string(kProtokoll) + ", game " + std::to_string(proto) + ") - please update";
                 else if (!passwort.empty() && pw != passwort) grund = "Wrong password";
@@ -401,11 +416,13 @@ namespace
                 {
                     senden(s, M_REJECT, grund);
                     logf("Rejected: %s (%s) - %s", name.c_str(), s.adresse.c_str(), grund.c_str());
+                    if (++s.abgelehnt >= 5) trennen(s.fd, "too many refused logins");
                     return; // Verbindung wird nach dem Senden vom Client geschlossen
                 }
                 s.vip = vip;
                 s.name = name;
                 s.angemeldet = true;
+                s.seit = std::time(nullptr);
                 s.token = zufall32();
                 nachVip[vip] = s.fd;
                 std::string w;
@@ -429,6 +446,7 @@ namespace
             case M_SCONNECT:
             {
                 if (n < 12) break;
+                if (!rateOk(s, n)) { trennen(s.fd, "packet flood"); return; }
                 const uint32_t cid = get32(p);
                 const uint16_t srcport = get16(p + 4);
                 const uint32_t dstvip = get32(p + 6);
@@ -490,6 +508,7 @@ namespace
             case M_PING:
             {
                 if (n < 11) break;
+                if (!rateOk(s, n)) { trennen(s.fd, "packet flood"); return; }
                 auto z = nachVip.find(get32(p));
                 if (z == nachVip.end()) break;
                 std::string r;
@@ -504,10 +523,12 @@ namespace
             case M_OPPROFIL:
             {
                 if (n < 32) break;
+                if (!rateOk(s, n)) { trennen(s.fd, "packet flood"); return; }
+                if (!s.profil.empty()) break;   // one profile per connection (the game sends it once after login)
                 const std::string id = hexAus(p, 16), sl = hexAus(p + 16, 16);
                 auto it = profile.find(id);
                 if (it == profile.end()) { Profil neu; neu.schluessel = sl; neu.name = s.name; it = profile.emplace(id, neu).first; opGeaendert = true; logf("New Online+ profile for %s", s.name.c_str()); }
-                else if (!gleich(it->second.schluessel, sl)) { logf("Online+ profile: wrong key (%s)", s.name.c_str()); break; }
+                else if (!gleich(it->second.schluessel, sl)) { if (++s.abgelehnt >= 5) { trennen(s.fd, "too many wrong profile keys"); return; } logf("Online+ profile: wrong key (%s)", s.name.c_str()); break; }
                 s.profil = id;
                 std::string r;
                 const uint64_t xp = uint64_t(std::max<long long>(0, it->second.st.xp));
@@ -519,6 +540,10 @@ namespace
             case M_OPSTAT:
             {
                 if (n < 8) break;
+                // the game reports every 5 s; late ones may arrive together, but never more than the time since login allows
+                if (!rateOk(s, n)) { trennen(s.fd, "packet flood"); return; }
+                if (std::time_t(s.meldungen) > (std::time(nullptr) - s.seit) / 4 + 3) break;
+                ++s.meldungen;
                 // plausibility limits per report (sent every 5 s): at most 120 hits and 25 kills
                 const long long h = std::min<uint32_t>(get32(p), 120u), k = std::min<uint32_t>(get32(p + 4), 25u);
                 std::string key = s.name; for (char &ch : key) if (ch == '\t' || ch == '\n' || ch == '\r') ch = ' ';
@@ -753,9 +778,48 @@ namespace
     };
 }
 
+#ifndef TS2_SERVER_VERSION
+#define TS2_SERVER_VERSION "dev"
+#endif
+// 9 Dec (idea from a community host): the server checks the newest GitHub release at start and once a day and says so in
+// its log when a newer version exists. It only reads the public release info (curl, no download, nothing is run);
+// updating stays the host's decision. --no-update-check turns it off.
+static void versionPruefen()
+{
+#ifdef _WIN32
+    FILE *p = _popen("curl -s -m 10 https://api.github.com/repos/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/latest 2>NUL", "r");
+#else
+    FILE *p = popen("curl -s -m 10 https://api.github.com/repos/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/latest 2>/dev/null", "r");
+#endif
+    if (!p) return;
+    std::string t; char b[4096]; size_t n;
+    while ((n = std::fread(b, 1, sizeof b, p)) > 0 && t.size() < 400000) t.append(b, n);
+#ifdef _WIN32
+    _pclose(p);
+#else
+    pclose(p);
+#endif
+    const size_t k = t.find("\"tag_name\"");
+    if (k == std::string::npos) return;
+    const size_t a = t.find('"', t.find(':', k) + 1), e = a == std::string::npos ? a : t.find('"', a + 1);
+    if (a == std::string::npos || e == std::string::npos || e - a > 40) return;
+    std::string tag = t.substr(a + 1, e - a - 1);
+    for (char c : tag) if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-')) return;   // only a plain version text
+    const std::string ich = TS2_SERVER_VERSION, ohneV = (!tag.empty() && tag[0] == 'v') ? tag.substr(1) : tag;
+    // compare numerically: 1.5.10 > 1.5.9, and a release beats a beta of the same number (1.5.5 > 1.5.5-beta4)
+    auto teile = [](const std::string &v) { std::vector<long> n; size_t i = 0; while (i < v.size() && (std::isdigit(static_cast<unsigned char>(v[i])) || v[i] == '.')) { if (v[i] == '.') { ++i; continue; } long x = 0; while (i < v.size() && std::isdigit(static_cast<unsigned char>(v[i]))) x = x * 10 + (v[i++] - '0'); n.push_back(x); } return std::make_pair(n, i < v.size()); };
+    const auto va = teile(ohneV), vb = teile(ich);
+    const bool neuer = va.first != vb.first ? va.first > vb.first : (!va.second && vb.second);
+    if (ich == "dev") std::printf("[update] newest release on GitHub: %s (this server is a development build, it does not compare)\n", tag.c_str());
+    else if (neuer) std::printf("[update] a newer release is available: %s (this server: %s). Download the package from GitHub releases and replace ts2-server.\n", tag.c_str(), ich.c_str());
+    else std::printf("[update] server is up to date (%s)\n", ich.c_str());
+    std::fflush(stdout);
+}
+
 int main(int argc, char **argv)
 {
     Server srv;
+    bool updateCheck = true;
     for (int i = 1; i < argc; ++i)
     {
         const std::string a = argv[i];
@@ -766,10 +830,11 @@ int main(int argc, char **argv)
         else if (a == "--max") srv.max = (std::max)(2, std::atoi(wert().c_str()));
         else if (a == "--password") srv.passwort = wert();
         else if (a == "--stats") srv.statsDatei = wert();
+        else if (a == "--no-update-check") updateCheck = false;
         else
         {
             std::printf("TimeSplitters 2 Native - online server\n\n"
-                        "  %s [--port 27713] [--name \"My Server\"] [--max 16] [--motd \"Text\"] [--password secret] [--stats file]\n\n"
+                        "  %s [--port 27713] [--name \"My Server\"] [--max 16] [--motd \"Text\"] [--password secret] [--stats file] [--no-update-check]\n\n"
                         "Online+: the players' XP/kills are stored in onlineplus_stats.txt (or --stats).\n"
                         "Open the port for TCP and UDP (router/firewall). Players enter this computer's address\n"
                         "in the game (ESC menu > Online).\n",
@@ -789,6 +854,7 @@ int main(int argc, char **argv)
     srv.opLaden();
     srv.profileLaden();
     if (!srv.starten()) return 1;
+    if (updateCheck) std::thread([] { for (;;) { versionPruefen(); std::this_thread::sleep_for(std::chrono::hours(24)); } }).detach();
     srv.lauf();
     srv.opSpeichern(true);
     return 0;
