@@ -226,7 +226,8 @@
     "3": "The game's graphics could not start. It needs a graphics card and driver with OpenGL 4.5.",
     "4": "It couldn't find your disc image. Pick it again on the game's page.",
     "5": "The game can't write to its folder. Move it to a folder you may write to.",
-    "6": "TimeSplitters 2 is already running. Close it first."
+    "6": "TimeSplitters 2 is already running. Close it first.",
+    "7": "Windows did not let the game start. It can be an antivirus: look into its quarantine and allow the game's folder. The reason is in the log."
   },
   "looks": { "allowed": false, "reason": "The game brings its own: TV Look in the settings, and more in its own menu (F1)." },
   "system": {

@@ -742,6 +742,17 @@ public:
             return false; }();
         return deck;
     }
+    static bool kleinOn()
+    {
+        if (const char *e = std::getenv("TS2_GS_KLEIN"); e && *e) return *e == '1';
+#ifdef _WIN32
+        const GLubyte *v = glGetString ? glGetString(0x1F00 /* GL_VENDOR */) : nullptr;
+        const std::string t = v ? reinterpret_cast<const char *>(v) : "";
+        return t.compare(0, 3, "ATI") == 0 || t.compare(0, 3, "AMD") == 0 || t.compare(0, 14, "Advanced Micro") == 0;
+#else
+        return false;
+#endif
+    }
     static int maxSkala()
     {   // 6x/8x only on the OpenGL path of the new renderer (the Vulkan path ships SPIR-V for 2x-4x only)
         const char *e = std::getenv("TS2_GS_HWRT"), *api = std::getenv("TS2_GS_API");
@@ -933,6 +944,12 @@ public:
         // 13 Dec: sub-pixels keep half a texel inside the primitive's texture range (seams at 2x-4x); TS2_GS_UVCLAMP=0 off (tests, OpenGL)
         if (const char *e = std::getenv("TS2_GS_UVCLAMP"); e && *e == '0' && !vk) common = "#define NO_UVCLAMP\n" + common;   // research: switch parts of the sub-pixel work off (OpenGL)
         if (common.empty()) { std::fprintf(stderr, "[ts2gs] shaders not found in %s\n", dir.c_str()); return false; }
+        // 28 Dec 2026 (GitHub #66, RX 580: black screen at the first picture; RecompLauncher, RX 6700 XT: memory full, no start; 222102, RX 7900 XTX:
+        // "only 1x works"; all AMD on Windows): that driver copies every function to every place that calls it, the first time a program draws. At 2x
+        // and more the compute program grew to 1.29 million instructions, the full draw program to 368,000. With KLEIN every large step has one
+        // place that calls it (gs_raster.comp, gs_hw_frag.glsl): 25,000 and 20,000, the same picture. Other drivers keep the old order of
+        // things. TS2_GS_KLEIN=1/0 decides by hand.
+        if (kleinOn() && !vk && (hires > 1u || ssk == 1u)) { common = "#define KLEIN\n" + common; std::fprintf(stderr, "[ts2gs] small shader programs (AMD on Windows)\n"); }
         vk = VkDev::get();
         const std::string spv = dir + "/spv/", sk = "_s" + std::to_string(ssk) + (hires > 1u ? "h" : "") + ".spv";
         m_shaderDir = dir;

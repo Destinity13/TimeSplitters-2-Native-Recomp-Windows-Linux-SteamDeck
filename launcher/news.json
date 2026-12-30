@@ -1,5 +1,11 @@
 [
   {
+    "date": "2026-12-30T08:00:00Z",
+    "title": "1.6.8: zoom, online and AMD fixes",
+    "tag": "Release",
+    "body": "- **Zoom:** no more zooming in and out while you pick up or switch a weapon, on the turrets and while reloading the sniper rifle. The zoom key works on the Soviet S47 with the mouse and modern gamepad aiming\n- **Online:** joining a match that is about to start no longer freezes the game\n- **AMD cards on Windows:** much smaller graphics programs against the black screen at the start. Tell us if it works for you\n- Texture packs on Nvidia cards are right again\n- The launcher shows why the game doesn't start, and starts it even if PowerShell is locked on your PC\n- Resolution: you get what you pick in the launcher\n- RecompLauncher can set the game up by itself\n- Online story co-op: everybody needs 1.6.8\n\n[Full patch notes](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/blob/main/news/2026-12-30-patch-notes-1-6-8.md)"
+  },
+  {
     "date": "2026-12-24T14:00:00Z",
     "title": "1.6.7: setup fix for Windows",
     "tag": "Hotfix",

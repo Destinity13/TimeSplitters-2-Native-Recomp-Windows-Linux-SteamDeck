@@ -45,6 +45,7 @@ are not touched. To take everything along, copy that `ts2-recomp` folder into `r
 | 4 | the disc image is not there |
 | 5 | the game's folder cannot be written to |
 | 6 | the game is already running from this folder |
+| 7 | Windows did not let the game start (an antivirus for example). The reason is in `app/build/play.log` |
 
 What is different when `RECOMPLAUNCHER=1` is set: settings, caches and screenshots go to `RECOMPLAUNCHER_DATA`, our updater is off, and with
 `RECOMPLAUNCHER_MODE=bigpicture` the game starts full screen. Without these variables and without the calls above nothing changes.

@@ -126,6 +126,7 @@ we want to fix.
 |---|---|
 | The setup stops at "Recompiling" on Windows 11 | Smart App Control, see [Windows](#windows) |
 | The setup stands still at 93 % on Windows | Since 1.6.7 it tries two other ways by itself. If all of them get stuck: restart the PC, keep the game folder out of OneDrive, put it on the exclusion list of your virus scanner for the setup, then try again. If that does not help, send `app/build/setup.log` |
+| The game does not start on Windows, "exited (code 1)" | Since 1.6.8 the launcher shows the reason and starts the game even when PowerShell is locked on your PC. If Windows or a virus scanner blocks it, put the game folder on the exclusion list |
 | "Disc not recognized" | Only the USA and PAL discs work, as a plain `.iso`. Compressed images (`.chd`, `.cso`) have to be converted back to `.iso` first |
 | Black window or no picture | Update your graphics driver, then open an issue with `app/build/bridge.log` |
 | No sound on Linux | Check that PipeWire or PulseAudio is running |

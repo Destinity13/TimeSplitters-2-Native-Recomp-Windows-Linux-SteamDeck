@@ -51,7 +51,7 @@ const L = {
     "su.title": "Ersteinrichtung", "su.intro": "Dieser Port enthält keine Spieldaten. Der Spielcode wird einmalig aus deiner eigenen Disc gebaut.",
     "su.1": "Disc-Abbild wählen: TimeSplitters 2, USA, SLUS-20314", "su.2": "Prüfen und entpacken (die ISO wird nur gelesen)", "su.3": "Rekompilieren und bauen, ca. 5–20 Minuten",
     "su.pick": "ISO auswählen", "su.run": "Baue", "su.done": "Fertig! Viel Spaß.", "su.fail": "Einrichtung fehlgeschlagen", "su.close": "Schließen",
-    "toast.saved": "Einstellungen gespeichert", "toast.exit": "Das Spiel hat sich beendet (Code {c}). Protokoll: app/build/play.log",
+    "toast.saved": "Einstellungen gespeichert", "toast.exit": "Das Spiel hat sich beendet (Code {c}). Protokoll: app/build/play.log", "nostart.t": "Windows hat das Spiel nicht starten lassen", "nostart.p": "Das Spiel ist gar nicht erst losgelaufen. Das kann ein Virenschutz sein: schau in seine Quarantäne und trag den Spielordner als Ausnahme ein. Das hier hat Windows gemeldet, es steht auch in app/build/play.log:",
     "toast.join": "Server gesetzt: {s}. Spiel startet …", "toast.noName": "Bitte erst einen Spielernamen eingeben.",
     "sb.ready": "Bereit", "sb.setup": "Einrichtung nötig", "sb.running": "Spiel läuft", cancel: "Abbrechen",
     "ticker": "Willkommen zurück, Timesplitter!  ·  Online: Server Browser oder Co-op Story im Hauptmenü  ·  ESC/F1 im Spiel öffnet das Menü  ·  Eigene Server: ts2-server liegt im Paket  ·  ",
@@ -104,7 +104,7 @@ const L = {
     "su.title": "First-time setup", "su.intro": "This port contains no game data. The game code is built once from your own disc.",
     "su.1": "Select your disc image: TimeSplitters 2, USA, SLUS-20314", "su.2": "Verify and extract (the ISO is only read)", "su.3": "Recompile and build, about 5–20 minutes",
     "su.pick": "Choose ISO", "su.run": "Building", "su.done": "Done! Have fun.", "su.fail": "Setup failed", "su.close": "Close",
-    "toast.saved": "Settings saved", "toast.exit": "The game exited (code {c}). Log: app/build/play.log",
+    "toast.saved": "Settings saved", "toast.exit": "The game exited (code {c}). Log: app/build/play.log", "nostart.t": "Windows did not let the game start", "nostart.p": "The game never got to run. It can be an antivirus: look into its quarantine and add the game folder as an exception. This is what Windows reported, it is in app/build/play.log too:",
     "toast.join": "Server set: {s}. Launching …", "toast.noName": "Please enter a player name first.",
     "sb.ready": "Ready", "sb.setup": "Setup needed", "sb.running": "Game running", cancel: "Cancel",
     "ticker": "Welcome back, Timesplitter!  ·  Online: Server Browser or Co-op Story in the main menu  ·  ESC/F1 in game opens the menu  ·  Host your own: ts2-server ships in the package  ·  ",
@@ -505,6 +505,9 @@ function zielAnwenden() {
   const st = zielStufe(z);
   S.ini.eigene_aufloesung = String(f && st > 1 ? st - 1 : st);
   S.ini.fsr = f && st > 1 ? "2" : "0";
+  // 28 Dec 2026 (GitHub #66: "Original" chosen, the game still drew 3x): the file has two resolution keys and the renderer takes the
+  // higher one. The game's own menu writes both, the launcher wrote only this one, so a lower choice here did nothing. 9 = not set.
+  S.ini.aufloesung = "9";
 }
 const CC_KEYS = ["more_arcade_maps", "planet_x_arcade", "chicago_spawns", "more_characters", "restored_names", "more_modes", "thief_teams", "virus_until_all", "skating", "gothic_tileset", "deagle_texture", "story_enemies", "mapmaker_story_coop"];
 const getV = (k) => (k === "@ziel" ? (iv("ziel_aufloesung") || "auto") : k === "@fsr" ? (iv("fsr_leistung") === "1" ? "1" : "0") : k === "@cc_all" ? (CC_KEYS.every((x) => iv(x) === "1") ? "1" : "0") : k[0] === "@" ? S.start[k.slice(1)] : iv(k));
@@ -650,7 +653,7 @@ function wire() {
     S.running = g.state === "running"; renderHome();
     if (g.state === "exited") nachSpielNeuLaden();
     if (g.state === "exited" && g.code && g.tail) {
-      $("#setupBox").innerHTML = `<h3 class="err">${t("toast.exit", { c: g.code })}</h3><div class="logbox" style="max-height:260px">${esc(g.tail)}</div>
+      $("#setupBox").innerHTML = `<h3 class="err">${g.not_started ? t("nostart.t") : t("toast.exit", { c: g.code })}</h3>${g.not_started ? `<p>${esc(t("nostart.p"))}</p>` : ""}<div class="logbox" style="max-height:260px">${esc(g.tail)}</div>
         <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px"><button class="btn" data-act="log">${t("s.log")}</button><button class="btn hot" id="exOk">OK</button></div>`;
       $("#setup").classList.add("on"); $("#exOk").onclick = () => $("#setup").classList.remove("on");
     } else if (g.state === "exited" && g.code) toast(t("toast.exit", { c: g.code }), 6000);
@@ -714,6 +717,9 @@ function zielHerleiten() {
   S.ini.ziel_aufloesung = stufeZiel(perf ? ist + 1 : ist); S.ini.fsr_leistung = perf ? "1" : "0"; zielAnwenden();
 }
 function zielAbgleich() {
+  // both resolution keys in the file (see zielAnwenden): what the game really draws is the higher one, so that is what the launcher shows
+  const zwei = parseInt(S.ini.aufloesung, 10);
+  if (zwei >= 1 && zwei <= 4) { if (zwei > (parseInt(S.ini.eigene_aufloesung, 10) || 0)) S.ini.eigene_aufloesung = String(zwei); S.ini.aufloesung = "9"; }
   if (!S.ini.ziel_aufloesung) { zielHerleiten(); return; }
   if (!S.ini.eigene_aufloesung) return;
   const ist = parseInt(S.ini.eigene_aufloesung, 10) || 1, fsrIst = parseInt(S.ini.fsr || "0", 10) >= 2;

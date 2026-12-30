@@ -5,9 +5,21 @@
 Every runtime build gets a number (`pcNNN`). Only builds that changed something visible are listed; the bug details
 are in [FINDINGS](FINDINGS.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md).
 
-## Next release: RecompLauncher sets the game up by itself
+## 30 December 2026: 1.6.8 zoom, online join, AMD on Windows, start errors, RecompLauncher
 
-Files of the setup, the start scripts and the launcher changed. Game, renderer and bridge are byte for byte those of 1.6.7.
+| Area | What changed | Checked |
+|---|---|---|
+| **Zoom while a weapon changes** | with the aim key held while a weapon came up, during a reload through the scope and on mounted guns the view zoomed in and out all the time. The rule of 1.6.5 (let go of the aim during a change) ran whenever no weapon was held steady (player +0x574 != 1: 5/6 raising, 7 reloading, 0 on a mounted gun). It now only runs while the old weapon goes down (2/3), once per change | view turned round while the key was held: pick-up 6 to 0, reload 10 to 0, turret 21 to 0; classic pad, modern gamepad aiming and mouse, USA and PAL |
+| **Zoom of weapons with their own aim view** (Soviet S47, laser, machine pistol, crossbow) with the mouse and modern gamepad aiming | the zoom key did nothing, or the view stayed zoomed until the next weapon change. The game copies the aim view into the camera only when a weapon is equipped (0x2E4620, camera +0x32C), the port changed it in the weapon table alone. Now in both, online in the lockstep step so every PC computes the same | S47 60 to 40 degrees and back, degree for degree like the classic pad; story co-op with two PCs: 0 desyncs. Story lobbies have a new number (5), 1.6.7 does not compute this |
+| **Twitch after a weapon change** | 0.75 s after a change or a reload the view jumped 6 degrees while zooming with the mouse or modern gamepad aiming | gone |
+| **AMD cards on Windows: black screen at the first picture** (#66) | AMD's driver copies every function to every place that calls it. At 2x and higher the compute program grew to 1.29 million lines, the full draw program to 368,000. With this driver both are now built with one place per step: 25,000 and 20,000 lines. Other drivers keep the old programs. `TS2_GS_KLEIN=1/0` decides by hand; `play.log` says when the game waits for the graphics card | 588 of 588 pictures of 14 recordings the same byte for byte, 1x to 4x; GTX 1050 on Windows with these programs switched on by hand: 61 fps at 1x, 2x and 3x; not tried on a Windows PC with an AMD card |
+| **Windows: start on PCs where PowerShell is locked down** | "exited (code 1)" and no `play.log`: with PowerShell in Constrained Language Mode, or scripts forbidden by a policy, the start script ends before the game runs. The launcher notices that and starts the game with the bundled Python (`start_game.py`), `play.log` ends with a note about it. Everybody else starts as before | same settings for the game from both ways in 16 of 16 cases |
+| **Online: freeze while joining** ("Setting up the match") | a scheduler checkpoint could end a menu function of the game half-way inside one of our hooks; the picture drawn after it then used the stack that function still needed. While a hook calls the game no checkpoint is reported (limit 0.1 s of game time), 13 places | joins that got stuck: 18 of 36 before, 0 of 36 now |
+| **Texture packs on Nvidia, Windows** (#65) | the place of a replaced texture in the pool arrived as 0 in the shader with the Windows driver of a GTX 1050, so every replaced picture came from the start of the pool. It is read where it is needed now | GTX 1050 at 1x and 2x with a pack of 3,703 files; other drivers: 41 of 41 recordings the same |
+| **Launcher: "Original" and lower resolutions did nothing** (#66) | the settings file has two resolution keys and the renderer takes the higher one; the launcher only wrote one of them. It writes both now and shows what the game really draws | 2,856 combinations of old settings and choices |
+| **Windows: the game did not start and nobody said why** | "exited (code 1)" without a `play.log` when Windows stopped the game or the start script. The launcher shows the reason now and `play.log` holds it; `--play` answers with exit code 7 | start script: blocked, missing, normal, graphics error |
+
+## In the same release: RecompLauncher sets the game up by itself
 
 | Area | What changed |
 |---|---|

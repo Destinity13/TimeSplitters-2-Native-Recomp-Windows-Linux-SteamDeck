@@ -70,7 +70,8 @@ bool ps2xGsBridgePad(uint16_t &pressed, uint8_t axes[4]);   // gs_frontend.cpp
 
 // 11 Dec 2026 (match-end hang): guard for game calls from C++ with a made-up return address (see EeScheduler.cpp)
 extern int g_ps2xHostRuf;
-struct Ts2HostRuf { Ts2HostRuf() { ++g_ps2xHostRuf; } ~Ts2HostRuf() { if (g_ps2xHostRuf > 0) --g_ps2xHostRuf; } Ts2HostRuf(const Ts2HostRuf &) = delete; };
+extern uint64_t g_ps2xHostRufSeit;   // 24 Dec 2026: when the outermost guard began (limit in checkpointDue)
+struct Ts2HostRuf { Ts2HostRuf() { if (g_ps2xHostRuf++ <= 0) g_ps2xHostRufSeit = 0; } ~Ts2HostRuf() { if (g_ps2xHostRuf > 0) --g_ps2xHostRuf; } Ts2HostRuf(const Ts2HostRuf &) = delete; };
 #define TS2_HR_CAT2(a, b) a##b
 #define TS2_HR_CAT(a, b) TS2_HR_CAT2(a, b)
 #define TS2_HOSTRUF Ts2HostRuf TS2_HR_CAT(ts2Hr_, __COUNTER__)
@@ -748,6 +749,9 @@ static void ts2Teleport(uint8_t *rdram, uint64_t t)
         return r; }();
     if (v.empty()) return;
     uint32_t pl; std::memcpy(&pl, rdram + 0x59DC0Cu, 4); pl &= PS2_RAM_MASK;
+    // TS2_TP_SPIELER=1: the second player's record (test scenes of an online match, on the guest's PC)
+    static const uint32_t spieler = [] { const char *e = std::getenv("TS2_TP_SPIELER"); return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 10)) & 7u : 0u; }();
+    if (pl) pl += spieler * 0xD60u;
     if (!pl || pl > (PS2_RAM_SIZE - 0x1000u)) return;
     for (T &x : v)
     {
@@ -4207,6 +4211,17 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
                                     ts2impact::wf(r, kTab + kGross * e + 0x54, soll);
                                     static int lg = 12; if (lg > 0) { --lg; std::fprintf(stderr, "[maus] aim field of view of weapon %u: %.1f (original %.1f)\n", modell, soll, orig[e]); }
                                 }
+                                // 28 Dec 2026 (S47 with the mouse / modern gamepad aiming: the zoom key did nothing, or the view stayed zoomed when the
+                                // gun came up with the key held): the game reads the table only when a weapon is equipped, gunSetPlayerZoom
+                                // 0x2E4620 copies +0x54 into the camera's +0x32C, and the aim mode takes its view from there. The value of the
+                                // held weapon is changed there too, but only when it is one of the two this layer uses. TS2_ZIEL_KAM=0 = old.
+                                static const bool kamAn = [] { const char *k = std::getenv("TS2_ZIEL_KAM"); return !(k && *k == '0'); }();
+                                const uint32_t cz = kamera(r) & PS2_RAM_MASK;
+                                if (kamAn && !ts2netplay::aktiv() && cz >= 0x100000u && cz < (PS2_RAM_SIZE - 0x1000u))   // online: the lockstep block writes it, the same on every PC
+                                {
+                                    const float ist = ts2impact::rf(r, cz + 0x32C);
+                                    if (std::fabs(ist - soll) > 0.01f && (std::fabs(ist - orig[e]) < 0.01f || std::fabs(ist - fovWunsch) < 0.01f)) ts2impact::wf(r, cz + 0x32C, soll);
+                                }
                             }
                             altE = e;
                         }
@@ -4247,22 +4262,62 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
                 static bool altZoom = false, altL2 = false, altGehalten = false; static int loslassen = 0;
                 const bool roh = ((g_skriptPadDa ? g_skriptPadRoh : static_cast<uint16_t>(g_ps2xPadRoh.load(std::memory_order_relaxed))) & 0x0100u) != 0;
                 if (altGehalten && ((zoomt && !altZoom) || (roh && !altL2))) loslassen = 3;
+                // 28 Dec 2026 (measured, S47 with the mouse and with modern gamepad aiming, also in 1.6.7; DowseS 21 Dec: "the SMG keeps the zoom
+                // until the next change"): the game takes the view of the aim mode only at an L2 press. When the zoom key was let go the port
+                // kept L2 held for the permanent aim mode, so the view stayed at the weapon's zoom (40 degrees) for good. Letting the zoom key
+                // go gives a new press edge as well, the game then takes the 60 degrees set for the permanent aim mode (TS2_ZIEL_FOV).
+                // TS2_ZOOM_ENDE=0 = old behaviour.
+                {
+                    static const bool zeAn = [] { const char *e = std::getenv("TS2_ZOOM_ENDE"); return !(e && *e == '0'); }();
+                    if (zeAn && dauer && altZoom && !zoomt)
+                    {
+                        const uint32_t cam = kamera(r) & PS2_RAM_MASK; float fv = 0.f;
+                        if (cam >= 0x100000u && cam < (PS2_RAM_SIZE - 0x1000u)) std::memcpy(&fv, r + cam + 0x324, 4);
+                        if (fv > 1.f && fv < 59.5f) loslassen = 3;
+                    }
+                }
                 // 21 Dec 2026 (DowseS video: sniper zoomed in fully, weapon changed while still zooming -> the SMG aimed with the sniper's
                 // zoom until the next change): the zoom key kept L2 held through the change, so the game never left its aim mode and
                 // kept the scope's field of view for the new weapon. While a weapon change is running and the view is still zoomed,
                 // L2 is let go; the game leaves the aim mode, the view goes back to normal, then the held key aims again with the new
                 // weapon's own zoom. TS2_WECHSEL_ZOOM=0 = old behaviour.
+                // 28 Dec 2026 (DowseS, 1.6.7: "aim while a weapon is being equipped and it zooms in and out rapidly", the same all the time on the
+                // Siberia turrets; RecompLauncher report 238278: the sniper zooms out by itself): the rule above ran for 45 VBlanks after EVERY
+                // moment without a steady weapon (+0x574 != 1), also while the new weapon came up and on a mounted gun (no weapon in hand at
+                // all). The view went back to normal, the held key aimed again, the rule let go again. Now it only runs while the OLD weapon
+                // goes down (state 2/3) with the view zoomed, once per change: L2 stays up until the old weapon is gone and the view is back
+                // to normal. While the new weapon comes up (5/6), on a mounted gun and with a steady weapon the aim key belongs to the game.
+                // TS2_WECHSEL_ZOOM=0 = no rule, 2 = the rule of 1.6.5 to 1.6.7 (tests).
                 {
-                    static const bool wzAn = [] { const char *e = std::getenv("TS2_WECHSEL_ZOOM"); return !(e && *e == '0'); }();
-                    if (wzAn && ego && tick - g_ts2WechselTick < 45u)
+                    static const int wzArt = [] { const char *e = std::getenv("TS2_WECHSEL_ZOOM"); return e && *e ? std::atoi(e) : 1; }();
+                    static bool wz = false; static uint64_t wzSeit = 0; static uint32_t wzPb = 0;
+                    const uint32_t cam = kamera(r) & PS2_RAM_MASK; float fv = 0.f;
+                    if (cam >= 0x100000u && cam < (PS2_RAM_SIZE - 0x1000u)) std::memcpy(&fv, r + cam + 0x324, 4);
+                    const bool gezoomt = fv > 1.f && fv < 59.5f;
+                    const uint32_t zustand = (ego && pb) ? ts2impact::ru(r, pb + 0x574) : 1u;
+                    const bool amGeschuetz = g_ts2Geschuetz.load(std::memory_order_relaxed);
+                    if (wzArt == 1)
                     {
-                        const uint32_t cam = kamera(r) & PS2_RAM_MASK; float fv = 0.f;
-                        if (cam >= 0x100000u && cam < (PS2_RAM_SIZE - 0x1000u)) std::memcpy(&fv, r + cam + 0x324, 4);
-                        if (fv > 1.f && fv < 59.5f && altGehalten)
+                        const bool geht = zustand == 2u || zustand == 3u;   // the old weapon goes down / is down
+                        if (!ego || pb != wzPb || amGeschuetz) wz = false;
+                        else if (!wz && geht && gezoomt && altGehalten)
                         {
-                            loslassen = std::max(loslassen, 2);
-                            static int lg = 20; if (lg > 0) { --lg; std::fprintf(stderr, "[maus] weapon change while zoomed (fov %.1f): aim let go\n", fv); }
+                            wz = true; wzSeit = tick;
+                            static int lg = 20; if (lg > 0) { --lg; std::fprintf(stderr, "[maus] weapon change while zoomed (fov %.1f): aim let go until the new weapon\n", fv); }
                         }
+                        else if (wz && ((!geht && !gezoomt) || tick - wzSeit > 120u)) wz = false;
+                        wzPb = pb;
+                        if (wz) loslassen = std::max(loslassen, 2);
+                    }
+                    else if (wzArt == 2 && ego && tick - g_ts2WechselTick < 45u && gezoomt && altGehalten) loslassen = std::max(loslassen, 2);
+                    // TS2_WECHSELLOG=1 (tests): one line per VBlank in which the switch state, the held model, the view or the aim key changes
+                    static const bool wlog2 = [] { const char *e = std::getenv("TS2_WECHSELLOG"); return e && *e == '1'; }();
+                    if (wlog2 && ego && pb)
+                    {
+                        const uint32_t go = ts2impact::ru(r, pb + 0x584) & PS2_RAM_MASK; const uint32_t mo = (go >= 0x100000u && go < (PS2_RAM_SIZE - 0x100u)) ? ts2impact::ru(r, go + 8u) : 0u;
+                        static uint32_t aZ = ~0u, aM = ~0u; static float aF = -1.f; static int aL = -1, aH = -1; const int l = loslassen > 0 ? 1 : 0, h = (zoomt || roh) ? 1 : 0;
+                        if (zustand != aZ || mo != aM || std::fabs(fv - aF) > 0.01f || l != aL || h != aH)
+                        { std::fprintf(stderr, "[wechsel] t=%llu state %u model %u fov %.1f key %d let-go %d gun %d aim %.1f %.1f %.1f\n", (unsigned long long)tick, zustand, mo, fv, h, l, amGeschuetz ? 1 : 0, ts2impact::rf(r, cam + 0x32C), ts2impact::rf(r, cam + 0x330), ts2impact::rf(r, cam + 0x334)); aZ = zustand; aM = mo; aF = fv; aL = l; aH = h; }
                     }
                 }
                 // The permanent aim mode needs a press edge too: L2 held from the first tick of a life was not taken by the
@@ -4275,7 +4330,11 @@ static std::atomic<int> g_ts2FovWunsch{60};   // field of view chosen in the men
                     // L2 comes back and needs its press edge like at a level start
                     { static bool altPause = false; const bool pj = g_ps2xSpielPause.load(std::memory_order_relaxed) != 0;
                       if (altPause && !pj && dauer) { loslassen = 3; nochmal = tick + 90; } altPause = pj; }
-                    if (dauer && (!altDauer || pb != altDauerPb)) { loslassen = 3; nochmal = tick + 90; }
+                    // 28 Dec 2026 (measured with [wechsel], mouse and modern gamepad): 45 VBlanks after every weapon change or reload the permanent
+                    // aim mode comes back; with the zoom key held the game is aiming already, letting go made the view twitch (40 -> 46 -> 40
+                    // degrees). The press edge is only given when the player does not zoom; a new life still gets it. TS2_WECHSEL_ZOOM=2 = old.
+                    static const bool ruckAlt = [] { const char *e = std::getenv("TS2_WECHSEL_ZOOM"); return e && *e == '2'; }();
+                    if (dauer && (!altDauer || pb != altDauerPb)) { if (!zoomt || pb != altDauerPb || ruckAlt) loslassen = 3; nochmal = tick + 90; }
                     else if (dauer && nochmal && tick >= nochmal) { if (!zoomt) loslassen = 3; nochmal = 0; }
                     if (!dauer) nochmal = 0;
                     altDauer = dauer; altDauerPb = pb;
@@ -7194,8 +7253,8 @@ static void ts2KoopPosLog(const uint8_t *r, uint64_t t)
     uint32_t feld = 0, anz = 0; std::memcpy(&feld, r + 0x0059DC0Cu, 4); std::memcpy(&anz, r + ts2G(0x2ABCu), 4); feld &= PS2_RAM_MASK;
     if (feld < 0x100000u || feld + 2u * 0xD60u >= PS2_RAM_SIZE) return;
     auto f = [&](uint32_t a) { float v; std::memcpy(&v, r + a, 4); return v; };
-    std::fprintf(stderr, "[koppos] t=%llu n=%u p1 %.2f %.2f %.2f yaw %.1f pitch %.1f | p2 %.2f %.2f %.2f yaw %.1f pitch %.1f | own %d\n", (unsigned long long)t, anz,
-                 f(feld + 0x1A0), f(feld + 0x1A4), f(feld + 0x1A8), f(feld + 0x148), f(feld + 0x14C), f(feld + 0xD60 + 0x1A0), f(feld + 0xD60 + 0x1A4), f(feld + 0xD60 + 0x1A8), f(feld + 0xD60 + 0x148), f(feld + 0xD60 + 0x14C), g_ts2EigenerK.load());
+    std::fprintf(stderr, "[koppos] t=%llu n=%u p1 %.2f %.2f %.2f yaw %.1f pitch %.1f | p2 %.2f %.2f %.2f yaw %.1f pitch %.1f | own %d | rooms %u %u\n", (unsigned long long)t, anz,
+                 f(feld + 0x1A0), f(feld + 0x1A4), f(feld + 0x1A8), f(feld + 0x148), f(feld + 0x14C), f(feld + 0xD60 + 0x1A0), f(feld + 0xD60 + 0x1A4), f(feld + 0xD60 + 0x1A8), f(feld + 0xD60 + 0x148), f(feld + 0xD60 + 0x14C), g_ts2EigenerK.load(), r[feld + 0x8A0u] + 256u * r[feld + 0x8A1u], r[feld + 0xD60u + 0x8A0u] + 256u * r[feld + 0xD60u + 0x8A1u]);
     if (t % 1200u == 0u)
     {   // 8 Dec (3 PC co-op: players 2/3 do not react, j3623): the game's player -> pad table 0x4A28C0 (pad structs 0x4A04C0 + i * 0x180,
         // read by 0x207548/0x207218) and gp-0x2140 (other struct set when set)
@@ -8888,7 +8947,7 @@ namespace
             constexpr uint32_t kText = 0x000F0000u, kHandler = 0x003F392Cu, kKoopHandler = 0x003E6D4Cu;   // kKoopHandler: padding word after jr ra (never executed), the Co-op Story entry
             if (s_origMenu && s_origLayout && s_neuItem && s_breite)
             {
-                runtime.registerFunction(0x003F35F0u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) { s_baue = true; s_origMenu(r, c, rt); s_baue = false; });
+                runtime.registerFunction(0x003F35F0u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) { s_baue = true; { TS2_HOSTRUF; s_origMenu(r, c, rt); } s_baue = false; });
                 runtime.registerFunction(0x00253498u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
                     if (s_lobbyBau && s_lobbyModus == 5 && s_lobbyItems.size() >= 3)
                     {
@@ -9751,7 +9810,7 @@ namespace
                 static PS2Runtime::RecompiledFunction s_optFinde = runtime.lookupFunction(0x0024CF10u);
                 runtime.registerFunction(0x003E4EC0u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
                     const uint32_t menu = GPR_U32(c, 4) & PS2_RAM_MASK;
-                    s_optLaden(r, c, rt);
+                    { TS2_HOSTRUF; s_optLaden(r, c, rt); }
                     if (menu && menu < PS2_RAM_SIZE - 0x400u)
                     {
                         // online lobby: the host's match settings go into the screen's rows (the screen stores its rows
@@ -9930,7 +9989,11 @@ namespace
                                 if (tp && tp < PS2_RAM_SIZE - 0x40u) { const uint32_t neuT = 0x000F3FC0u; std::memcpy(r + o + 0x828u, &neuT, 4); }
                             }
                         }
-                        const R5900Context vor = *c; c->pc = 0x00248390u; s_alleOrig(r, c, rt);
+                        const R5900Context vor = *c; c->pc = 0x00248390u;
+                        // 24 Dec 2026 (freeze on the Deck while joining over Dallas): the game's function has to be finished before the picture
+                        // is drawn. Left half-way (network thread's turn) in the middle of the text SEARCHING, our drawing overwrote the return
+                        // addresses it had on the stack: one letter without end, the whole game memory full of it.
+                        if (an) { TS2_HOSTRUF; s_alleOrig(r, c, rt); } else s_alleOrig(r, c, rt);
                         if (an && ts2fig::ladeAb.load()) { R5900Context nach = *c; *c = vor; s_lade(r, c, rt); *c = nach; }
                     });
                     // texts of the screens behind (Searching LAN, "1 Player", hints) come through any panel (the game sorts its text
@@ -10177,7 +10240,7 @@ namespace
                 runtime.registerFunction(0x00252F48u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
                     const uint32_t m = GPR_U32(c, 4) & PS2_RAM_MASK;
                     const R5900Context save = *c;
-                    s_menuGlanzOrig(r, c, rt);
+                    { TS2_HOSTRUF; s_menuGlanzOrig(r, c, rt); }
                     const bool aktiv = g_ps2xInputTick.load(std::memory_order_relaxed) <= g_lobbyScreenTick.load() + 3u;
                     if (!aktiv || m != s_vollMenu || !s_rahmenLinie || !s_rahmenGlanz) return;
                     { static const bool aus = [] { const char *e = std::getenv("TS2_LOBBY_PANELS"); return e && *e == 'g'; }(); if (aus) return; }   // research 11 Dec
@@ -10225,7 +10288,7 @@ namespace
                     const uint32_t screen = GPR_U32(c, 4) & PS2_RAM_MASK;
                     s_lobbyItems.clear(); s_lobbyBau = true; s_lobbyModus = 1;
                     ::ps2xGsBridgeOption(28, 1);   // fetch the server list in the background (Quick Match / browser)
-                    c->pc = 0x003E9C90u; s_arcadeBau(r, c, rt);
+                    c->pc = 0x003E9C90u; { TS2_HOSTRUF; s_arcadeBau(r, c, rt); }
                     s_lobbyBau = false;
                     // ---- right panel: profile (name, level/rank, XP, kills) as a second, non-selectable menu ----
                     {
@@ -10328,7 +10391,7 @@ namespace
                     const uint32_t screen = GPR_U32(c, 4) & PS2_RAM_MASK;
                     ::ps2xGsBridgeOption(28, 1);
                     s_lobbyItems.clear(); s_lobbyBau = true; s_lobbyModus = 2; s_seite = 2;
-                    c->pc = 0x003E9C90u; s_arcadeBau(r, c, rt);
+                    c->pc = 0x003E9C90u; { TS2_HOSTRUF; s_arcadeBau(r, c, rt); }
                     s_lobbyBau = false; s_lobbyModus = 1;
                     const char titel[] = "Gateways";
                     std::memcpy(r + kLobbyText + 0x10, titel, sizeof titel);
@@ -10351,7 +10414,7 @@ namespace
                                       rg < 10 ? "Next rank: " + std::string(kRang[rg + 1]) + " (Lv " + std::to_string((rg + 1) * 5) + ")" : std::string("Top rank reached"),
                                       " ", "Back"};
                     s_lobbyItems.clear(); s_lobbyBau = true; s_lobbyModus = 3; s_seite = 3;
-                    c->pc = 0x003E9C90u; s_arcadeBau(r, c, rt);
+                    c->pc = 0x003E9C90u; { TS2_HOSTRUF; s_arcadeBau(r, c, rt); }
                     s_lobbyBau = false; s_lobbyModus = 1;
                     // info rows are not selectable: only "Back" (last row)
                     for (int i = 0; i < kBrowserN - 1; ++i) { const uint32_t it = s_browserItem[i]; if (it && it < (PS2_RAM_SIZE - 0x1000u)) { uint32_t f; std::memcpy(&f, r + it + 0x28, 4); f |= 1u; std::memcpy(r + it + 0x28, &f, 4); } }
@@ -10372,7 +10435,7 @@ namespace
                     if (ts2fig::artGesetzt) { ts2fig::cursorZurueck = true; std::memcpy(r + 0x01FB4EDCu, &ts2fig::artAlt[0], 4); std::memcpy(r + ((GPR_U32(c, 28) - 10944u) & PS2_RAM_MASK), &ts2fig::artAlt[3], 4); ts2fig::artGesetzt = false; r[(GPR_U32(c, 28) - 4616u) & PS2_RAM_MASK] = 0u; }
                     const uint32_t screen = GPR_U32(c, 4) & PS2_RAM_MASK;
                     s_lobbyItems.clear(); s_lobbyBau = true; s_lobbyModus = 5; s_seite = 5; s_vollStruktur = ts2lobby::struktur();
-                    c->pc = 0x003E9C90u; s_arcadeBau(r, c, rt);
+                    c->pc = 0x003E9C90u; { TS2_HOSTRUF; s_arcadeBau(r, c, rt); }
                     s_lobbyBau = false; s_lobbyModus = 1;
                     // ---- right column (Halo / MW2 style): map panel on top, the party below; both are menus of the game
                     // that get a glowing frame through the panel hooks; the left box keeps the options and the cursor ----
@@ -10521,7 +10584,7 @@ namespace
                             if (!it || it >= (PS2_RAM_SIZE - 0x1000u)) return;
                             if (std::strncmp(reinterpret_cast<const char *>(r + ta), t.c_str(), 0x3F) == 0) return;
                             std::memcpy(r + ta, t.c_str(), std::min<size_t>(t.size() + 1, 0x3F)); r[ta + 0x3F] = 0;
-                            if (breite) { SET_GPR_U32(c, 4, it); SET_GPR_U32(c, 31, kVollUpd); c->pc = 0x002533F8u; s_breite(r, c, rt); const uint32_t w = GPR_U32(c, 2); std::memcpy(r + ((it + 0x34) & (PS2_RAM_SIZE - 4u)), &w, 4); *c = save; }
+                            if (breite) { SET_GPR_U32(c, 4, it); SET_GPR_U32(c, 31, kVollUpd); c->pc = 0x002533F8u; { TS2_HOSTRUF; s_breite(r, c, rt); } const uint32_t w = GPR_U32(c, 2); std::memcpy(r + ((it + 0x34) & (PS2_RAM_SIZE - 4u)), &w, 4); *c = save; }
                         };
                         const std::vector<ts2lobby::LZ> lz = ts2lobby::links();
                         for (size_t i = 0; i < lz.size() && i < 16; ++i)
@@ -10543,7 +10606,7 @@ namespace
                             if (std::strncmp(reinterpret_cast<const char *>(r + kBrowserText + 0x380u), t.c_str(), 0x3F) != 0) { std::memcpy(r + kBrowserText + 0x380u, t.c_str(), t.size() + 1); }
                         }
                     }
-                    c->pc = 0x003E9F40u; s_updGen(r, c, rt);
+                    c->pc = 0x003E9F40u; { TS2_HOSTRUF; s_updGen(r, c, rt); }
                     // stand-in menus for the panels (see the draw hooks): left box copied, side menu's rect, outline moved
                     s_panelZiel[0] = s_vollMitte; s_panelZiel[1] = s_vollRoster;
                     for (int p = 0; p < 2; ++p)
@@ -10598,7 +10661,7 @@ namespace
                 runtime.registerFunction(kKoopBau, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
                     const uint32_t screen = GPR_U32(c, 4) & PS2_RAM_MASK;
                     s_lobbyItems.clear(); s_lobbyBau = true; s_lobbyModus = 4; s_seite = 4;
-                    c->pc = 0x003E9C90u; s_arcadeBau(r, c, rt);
+                    c->pc = 0x003E9C90u; { TS2_HOSTRUF; s_arcadeBau(r, c, rt); }
                     s_lobbyBau = false; s_lobbyModus = 1;
                     // ---- right panel (preview, Halo/MW2 style): a second, non-selectable menu beside the roster ----
                     {
@@ -10663,7 +10726,7 @@ namespace
                             const uint32_t ta = kBrowserText + static_cast<uint32_t>(i) * 0x40u; const std::string &t = bz[static_cast<size_t>(i)];
                             if (std::strncmp(reinterpret_cast<const char *>(r + ta), t.c_str(), 0x3F) == 0) continue;
                             std::memcpy(r + ta, t.c_str(), std::min<size_t>(t.size() + 1, 0x3F)); r[ta + 0x3F] = 0;
-                            SET_GPR_U32(c, 4, it); SET_GPR_U32(c, 31, kBrowserUpd); c->pc = 0x002533F8u; s_breite(r, c, rt);
+                            SET_GPR_U32(c, 4, it); SET_GPR_U32(c, 31, kBrowserUpd); c->pc = 0x002533F8u; { TS2_HOSTRUF; s_breite(r, c, rt); }
                             const uint32_t w = GPR_U32(c, 2); std::memcpy(r + ((it + 0x34) & (PS2_RAM_SIZE - 4u)), &w, 4);
                             *c = save;
                         }
@@ -10677,7 +10740,7 @@ namespace
                             const uint32_t ta = kKoopVorschauText + static_cast<uint32_t>(i) * 0x40u; const std::string &t = vz[static_cast<size_t>(i)];
                             if (std::strncmp(reinterpret_cast<const char *>(r + ta), t.c_str(), 0x3F) == 0) continue;
                             std::memcpy(r + ta, t.c_str(), std::min<size_t>(t.size() + 1, 0x3F)); r[ta + 0x3F] = 0;
-                            SET_GPR_U32(c, 4, it); SET_GPR_U32(c, 31, kBrowserUpd); c->pc = 0x002533F8u; s_breite(r, c, rt);
+                            SET_GPR_U32(c, 4, it); SET_GPR_U32(c, 31, kBrowserUpd); c->pc = 0x002533F8u; { TS2_HOSTRUF; s_breite(r, c, rt); }
                             const uint32_t w = GPR_U32(c, 2); std::memcpy(r + ((it + 0x34) & (PS2_RAM_SIZE - 4u)), &w, 4);
                             *c = save;
                         }
@@ -12153,7 +12216,8 @@ namespace ts2lobby
     // 23 Dec 2026 (code check): story co-op computes the same game on every PC. 1.6.6 changes what is computed (weather on its own
     // random numbers, the host's switches for all, 16:9 in memory), so a 1.6.5 player would run apart: story lobbies have their own
     // number. Arcade lobbies use the game's own network code and stay open for both versions.
-    constexpr uint8_t kBauKoop = 4;
+    // 5 since 1.6.8 (30 Dec 2026): the aim view of every player's weapon is written into his camera on every PC (+0x32C, zoom fix), 1.6.7 does not.
+    constexpr uint8_t kBauKoop = 5;
     constexpr uint8_t bauFuer(int modus) { return modus == 0 ? kBauKoop : kBau; }
     static uint8_t s_beitrittBau = kBau;   // the number of the lobby this PC joined
     // Region byte after kBau (3 Dec, user + Lukas test: PAL host, USA guest in story co-op -> desync from the first second).
@@ -14170,6 +14234,27 @@ namespace ts2netplay
                     for (int k = s_n - 1; k >= 0; --k) { const Eingabe &e = ein(k, te); if (e.fovIdx == i && std::isfinite(e.fovWert) && e.fovWert > 1.f && e.fovWert <= 120.f) soll = e.fovWert; }
                     float ist; std::memcpy(&ist, rdram + kTab + kGross * uint32_t(i) + 0x54u, 4);
                     if (ist != soll) std::memcpy(rdram + kTab + kGross * uint32_t(i) + 0x54u, &soll, 4);
+                }
+                // 28 Dec 2026: the game copies that value into a player's camera (+0x32C) only when the weapon is equipped (gunSetPlayerZoom 0x2E4620),
+                // so the zoom key did nothing or stayed (see the mouse layer). Every player's camera gets the value of the weapon he holds:
+                // his own wish when his layer sent one, the original otherwise (the table is one for all players: with the same weapon in two
+                // hands the mouse player's 60 degrees reached the other one too). Same inputs, same writes on every PC. TS2_ZIEL_KAM=0 = off.
+                static const bool kamAn = [] { const char *k2 = std::getenv("TS2_ZIEL_KAM"); return !(k2 && *k2 == '0'); }();
+                if (kamAn && origDa && feld >= 0x100000u && anz >= 1u && anz <= 4u) for (int k = 0; k < s_n && k < static_cast<int>(anz); ++k)
+                {
+                    const uint32_t pr = feld + uint32_t(k) * 0xD60u; if (pr + 0xD60u >= PS2_RAM_SIZE) break;
+                    uint32_t cam = 0, gun = 0, model = 0; std::memcpy(&cam, rdram + pr + 8u, 4); std::memcpy(&gun, rdram + pr + 0x584u, 4); cam &= PS2_RAM_MASK; gun &= PS2_RAM_MASK;
+                    if (cam < 0x100000u || cam >= PS2_RAM_SIZE - 0x1000u || gun < 0x100000u || gun >= PS2_RAM_SIZE - 0x100u) continue;
+                    std::memcpy(&model, rdram + gun + 8u, 4); if (model < 200u || model >= 2000u) continue;
+                    for (int i = 0; i < kAnz; ++i)
+                    {
+                        uint32_t mt = 0; std::memcpy(&mt, rdram + kTab + kGross * uint32_t(i), 4); if (mt != model) continue;
+                        const Eingabe &e = ein(k, te); float soll = orig[i], ist = 0.f;
+                        if (e.fovIdx == i && std::isfinite(e.fovWert) && e.fovWert > 1.f && e.fovWert <= 120.f) soll = e.fovWert;
+                        std::memcpy(&ist, rdram + cam + 0x32Cu, 4);
+                        if (std::fabs(ist - soll) > 0.01f && (std::fabs(ist - orig[i]) < 0.01f || std::fabs(ist - 60.f) < 0.01f)) std::memcpy(rdram + cam + 0x32Cu, &soll, 4);
+                        break;
+                    }
                 }
             }
             {   // Every player's own look setting in the fresh co-op profiles (8 Dec, BIG T / CaptinLipscJam "controls inverted"): the

@@ -945,6 +945,7 @@ struct GameEv {
     state: &'static str,
     code: i32,
     tail: String,
+    not_started: bool,   // Windows: the game never ran, tail says why
 }
 
 fn log_tail(p: &Path, n: usize) -> String {
@@ -953,10 +954,69 @@ fn log_tail(p: &Path, n: usize) -> String {
     v[v.len().saturating_sub(n)..].join("\n")
 }
 
-fn play_command(root: &Path) -> Command {
+// ---- a start that Windows stopped before the game ran (28 Dec 2026) ----
+fn fresh(p: &Path, since: std::time::SystemTime) -> bool {
+    // two seconds of slack: FAT and network drives keep coarse file times
+    std::fs::metadata(p).and_then(|m| m.modified()).map(|t| t + Duration::from_secs(2) >= since).unwrap_or(false)
+}
+// the start script writes "[launcher] the game did not start" into play.log when it could not start the game
+fn never_ran(log: &Path, since: std::time::SystemTime) -> bool {
+    !fresh(log, since) || std::fs::read_to_string(log).map(|t| t.trim_start_matches('\u{feff}').starts_with("[launcher] the game did not start")).unwrap_or(false)
+}
+// what PowerShell wrote as its error, without the lines about the place in the script
+fn start_error_text(raw: &[u8], code: i32) -> String {
+    let t = String::from_utf8_lossy(raw).replace('\r', "");
+    let v: Vec<&str> = t.lines().map(str::trim_end).filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('+')).collect();
+    if v.is_empty() { return format!("Windows ended the start script without a message (code {code})."); }
+    v[..v.len().min(12)].join("\n")
+}
+// players post play.log: no Windows user name in it
+fn hide_names(t: &str) -> String {
+    let mut o = t.to_string();
+    for v in ["USERNAME", "COMPUTERNAME"] {
+        if let Ok(n) = std::env::var(v) { if n.len() >= 3 { o = o.replace(&n, if v == "USERNAME" { "<user>" } else { "<pc>" }); } }
+    }
+    o
+}
+
+fn keep_start_error(root: &Path, c: &mut Command) -> std::time::SystemTime {
+    if cfg!(windows) { if let Ok(f) = std::fs::File::create(root.join("build").join("start_error.txt")) { c.stderr(Stdio::from(f)); } }
+    std::time::SystemTime::now()
+}
+// the reason when Windows stopped the start and the game never ran: no play.log from this start, or the script's own note in it.
+// play.log gets the reason too, that is the file players send.
+fn start_error(root: &Path, since: std::time::SystemTime, code: i32) -> Option<String> {
+    let (log, err) = (root.join("build").join("play.log"), root.join("build").join("start_error.txt"));
+    let raw = std::fs::read(&err).unwrap_or_default();
+    let _ = std::fs::remove_file(&err);
+    if !cfg!(windows) || code == 0 || !never_ran(&log, since) { return None; }
+    if fresh(&log, since) { return Some(log_tail(&log, 14)); }
+    let t = hide_names(&start_error_text(&raw, code));
+    let _ = std::fs::write(&log, format!("[launcher] the game did not start (code {code})\n{t}\n"));
+    Some(t)
+}
+
+// 29 Dec 2026 (Discord RH_Reaper: "Definition of new types is not supported in this language mode"): some PCs lock PowerShell down
+// (Constrained Language Mode, a policy against scripts, no PowerShell at all) and the start script ends before the game runs. Then
+// the game is started by start_game.py with the Python that also does the setup. A game that ran, or that Windows itself stopped,
+// leaves a new play.log, and 4, 5, 6 are the script's own answers: no second try in these cases.
+fn locked_powershell(root: &Path, since: std::time::SystemTime, code: i32) -> Option<String> {
+    let dir = root.join("build");
+    if [0, 4, 5, 6].contains(&code) || fresh(&dir.join("play.log"), since) { return None; }
+    if !root.join("tools").join("release").join("start_game.py").is_file() { return None; }
+    if code == 8 { return Some("PowerShell is in Constrained Language Mode on this PC".into()); }   // the script's own check
+    let t = start_error_text(&std::fs::read(dir.join("start_error.txt")).unwrap_or_default(), code);
+    Some(hide_names(t.lines().next().unwrap_or("")).chars().take(200).collect())
+}
+fn play_command(root: &Path) -> Command { play_command_with(root, None) }
+fn play_command_with(root: &Path, no_powershell: Option<&str>) -> Command {
     let start = read_start(root);
     let b = |x: bool| if x { "1" } else { "0" };
-    let mut c = if cfg!(windows) {
+    let mut c = if let Some(why) = no_powershell {
+        let mut c = Command::new(root.join("toolchain").join("python").join(exe_name("python")));
+        c.arg(root.join("tools").join("release").join("start_game.py")).env("TS2_NO_POWERSHELL", why);
+        c
+    } else if cfg!(windows) {
         let mut c = powershell_cmd();
         c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"])
             .arg(root.join("tools").join("release").join("TS2-Recomp.ps1"))
@@ -988,7 +1048,7 @@ fn play_command(root: &Path) -> Command {
 fn headless_play(root: &Path, iso: &str) -> i32 {
     if !Path::new(iso).is_file() { eprintln!("The disc image was not found: {iso}"); return 4; }
     let _ = std::fs::write(cfg_dir().join("iso_path"), format!("{iso}\n"));
-    let mut c = play_command(root);
+    let direct = |c: &mut Command| {
     c.env("TS2_ISO", iso).env("TS2_DIRECT", "1");
     // the settings file says whether the game fills the screen; from Big Picture mode it always does
     let big = std::env::var("RECOMPLAUNCHER_MODE").map(|v| v == "bigpicture").unwrap_or(false);
@@ -996,7 +1056,20 @@ fn headless_play(root: &Path, iso: &str) -> i32 {
     let four_three = read_kv(&ini_read_path(root)).get("bildformat").map(|v| v.trim() == "2").unwrap_or(false);
     c.env("TS2_WIDESCREEN", if four_three { "0" } else { "1" });
     match std::env::var("PS2XGS_FULLSCREEN") { Ok(v) if !v.is_empty() => { c.env("PS2XGS_FULLSCREEN", v); } _ if big => { c.env("PS2XGS_FULLSCREEN", "1"); } _ => { c.env_remove("PS2XGS_FULLSCREEN"); } }
-    match c.status() { Ok(s) => s.code().unwrap_or(1), Err(e) => { eprintln!("The game could not be started: {e}"); 1 } }
+    };
+    let mut c = play_command(root);
+    direct(&mut c);
+    let mut started = keep_start_error(root, &mut c);
+    let mut code = match c.status() { Ok(s) => s.code().unwrap_or(1), Err(e) => { eprintln!("The game could not be started: {e}"); 1 } };
+    if cfg!(windows) { if let Some(why) = locked_powershell(root, started, code) {
+        let mut c = play_command_with(root, Some(&why));
+        direct(&mut c);
+        started = keep_start_error(root, &mut c);
+        code = match c.status() { Ok(s) => s.code().unwrap_or(1), Err(e) => { eprintln!("The game could not be started: {e}"); 1 } };
+    } }
+    if [4, 5, 6].contains(&code) { let _ = std::fs::remove_file(root.join("build").join("start_error.txt")); return code; }   // the script's own answers
+    if let Some(t) = start_error(root, started, code) { eprintln!("Windows did not let the game start:\n{t}"); return 7; }
+    code
 }
 
 #[tauri::command]
@@ -1012,25 +1085,37 @@ fn play(app: AppHandle, st: State<Launcher>) -> Result<(), String> {
     }
     let root = st.root.clone();
     let mut c = play_command(&root);
-    let mut child = match c.spawn() {
+    // 28 Dec 2026 (Discord RH_Reaper: "exited (code 1)" in two seconds and no play.log): when Windows stops the game or the start
+    // script before the game runs, nobody saw the reason. The script's error output goes to this file and is shown below.
+    let mut started = keep_start_error(&root, &mut c);
+    let mut child = match c.spawn().or_else(|e| if cfg!(windows) { play_command_with(&root, Some("PowerShell could not be started")).spawn() } else { Err(e) }) {
         Ok(ch) => ch,
         Err(e) => {
             *st.game.lock().unwrap() = false;
             return Err(e.to_string());
         }
     };
-    let _ = app.emit("game", GameEv { state: "running", code: 0, tail: String::new() });
+    let _ = app.emit("game", GameEv { state: "running", code: 0, tail: String::new(), not_started: false });
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.minimize();
     }
     std::thread::spawn(move || {
         let t0 = Instant::now();
-        let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
-        // Unter Windows zeigt TS2-Recomp.ps1 einen Sofortabbruch selbst an; unter Linux hier das Protokollende
-        let tail = if code != 0 && t0.elapsed() < Duration::from_secs(20) && !cfg!(windows) {
-            log_tail(&root.join("build").join("play.log"), 14)
-        } else {
-            String::new()
+        let mut code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+        if cfg!(windows) { if let Some(why) = locked_powershell(&root, started, code) {
+            let mut c = play_command_with(&root, Some(&why));
+            started = keep_start_error(&root, &mut c);
+            code = c.status().ok().and_then(|s| s.code()).unwrap_or(-1);
+        } }
+        // Windows: the start script shows a game that ended at once by itself. Here only the case that the game never ran.
+        // Linux: the end of the log.
+        let own = cfg!(windows) && [4, 5, 6].contains(&code);   // the script has said why in its own window
+        let reason = if own { let _ = std::fs::remove_file(root.join("build").join("start_error.txt")); None } else { start_error(&root, started, code) };
+        let not_started = reason.is_some();
+        let tail = match reason {
+            Some(t) => t,
+            None if code != 0 && t0.elapsed() < Duration::from_secs(20) && !cfg!(windows) => log_tail(&root.join("build").join("play.log"), 14),
+            None => String::new(),
         };
         *app.state::<Launcher>().game.lock().unwrap() = false;
         if let Some(w) = app.get_webview_window("main") {
@@ -1038,7 +1123,7 @@ fn play(app: AppHandle, st: State<Launcher>) -> Result<(), String> {
             let _ = w.show();
             let _ = w.set_focus();
         }
-        let _ = app.emit("game", GameEv { state: "exited", code, tail });
+        let _ = app.emit("game", GameEv { state: "exited", code, tail, not_started });
     });
     Ok(())
 }
@@ -1389,6 +1474,43 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn start_error_is_readable() {
+        use super::*;
+        let raw = b"C:\\Games\\TS2\\app\\tools\\release\\TS2-Recomp.ps1 : Operation did not complete successfully because the file contains a virus\r\nAt C:\\x.ps1:248 char:5\r\n+     try { $p = 1 }\r\n+     ~~~~\r\n    + CategoryInfo : x\r\n";
+        let t = start_error_text(raw, 1);
+        assert!(t.contains("contains a virus") && !t.contains("CategoryInfo") && !t.contains('\r'));
+        assert_eq!(start_error_text(b"", 1), "Windows ended the start script without a message (code 1).");
+    }
+    #[test]
+    fn a_locked_powershell_is_noticed() {
+        use super::*;
+        let d = std::env::temp_dir().join(format!("ts2_lockedps_{}", std::process::id())); let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("build")).unwrap(); std::fs::create_dir_all(d.join("tools").join("release")).unwrap();
+        let since = std::time::SystemTime::now();
+        assert!(locked_powershell(&d, since, 8).is_none());   // an older package without start_game.py
+        std::fs::write(d.join("tools").join("release").join("start_game.py"), "").unwrap();
+        std::fs::write(d.join("build").join("start_error.txt"), "Add-Type : Cannot add type. Definition of new types is not supported in this language mode.\r\nAt C:\\x.ps1:45 char:1\r\n+ Add-Type\r\n").unwrap();
+        assert!(locked_powershell(&d, since, 1).unwrap().starts_with("Add-Type : Cannot add type"));
+        assert!(locked_powershell(&d, since, 8).unwrap().contains("Constrained"));
+        for own in [0, 4, 5, 6] { assert!(locked_powershell(&d, since, own).is_none()); }
+        std::fs::write(d.join("build").join("play.log"), "[launcher] the game did not start\nvirus\n").unwrap();
+        assert!(locked_powershell(&d, since, 7).is_none());   // Windows stopped the game itself: no second try
+        let _ = std::fs::remove_dir_all(&d);
+    }
+    #[test]
+    fn a_start_without_a_new_log_never_ran() {
+        use super::*;
+        let d = std::env::temp_dir().join(format!("ts2_neverran_{}", std::process::id())); let _ = std::fs::create_dir_all(&d);
+        let l = d.join("play.log"); let now = std::time::SystemTime::now();
+        assert!(never_ran(&l, now));                                              // no log at all
+        std::fs::write(&l, "Using argv boot path\n").unwrap();
+        assert!(!never_ran(&l, now));                                             // the game wrote its log
+        assert!(never_ran(&l, now + Duration::from_secs(60)));                    // only the log of an earlier game
+        std::fs::write(&l, "\u{feff}[launcher] the game did not start (code 7)\n").unwrap();
+        assert!(never_ran(&l, now));                                              // the script's own note
+        let _ = std::fs::remove_dir_all(&d);
+    }
     #[test]
     fn target_survives_the_game_menu() {
         use super::*;

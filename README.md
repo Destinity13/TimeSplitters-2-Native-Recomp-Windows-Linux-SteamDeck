@@ -10,7 +10,7 @@ Windows, Linux and Steam Deck · USA and PAL disc · online co-op for 4 PCs · c
 [![Discord](https://img.shields.io/badge/Discord-join%20us-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/2pG9a8HNSh)
 [![Steam Deck](https://img.shields.io/badge/Steam%20Deck-60%20fps-1a9fff?style=for-the-badge&logo=steamdeck&logoColor=white)](#play-it)
 [![Achievements](https://img.shields.io/badge/achievements-98-f2c230?style=for-the-badge)](docs/ACHIEVEMENTS.md)
-[![1.6](https://img.shields.io/badge/1.6-own%20renderer-e05d44?style=for-the-badge)](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/tag/v1.6.7)
+[![1.6](https://img.shields.io/badge/1.6-own%20renderer-e05d44?style=for-the-badge)](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/tag/v1.6.8)
 
 <a href="https://recomplauncher.com/game/timesplitters-2-native-recomp-windows-linux-steamdeck"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
@@ -28,8 +28,8 @@ Windows, Linux and Steam Deck · USA and PAL disc · online co-op for 4 PCs · c
 </div>
 
 > [!IMPORTANT]
-> **New: 1.6.6** much faster on the Steam Deck and older graphics cards, online story co-op that stays together even with a high ping, online in all five PAL languages, and a long list of launcher fixes. [Patch notes](news/2026-12-24-patch-notes-1-6-6.md) · 1.6.7 fixes the setup getting stuck at 93 % on some Windows PCs ([notes](news/2026-12-24-patch-notes-1-6-7.md))<br>
-> **Crystal Cut 1.6 is out: The Renderer Update.** The PCSX2 graphics are gone, every pixel now comes from our own native renderer. 4x at a locked 60 fps, 69 to 89 % less GPU work, up to 6x resolution, Steam Deck at 60, micro stutter fixed. [Download](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/tag/v1.6.7) · [Patch notes](news/2026-12-20-patch-notes-1-6-0.md)<br>
+> **New: 1.6.8** no more jumping zoom, no more freeze when you join a match, fixes for AMD cards on Windows and for PCs where the game did not start. [Patch notes](news/2026-12-30-patch-notes-1-6-8.md) · Before that: [1.6.6](news/2026-12-24-patch-notes-1-6-6.md), a lot faster on the Steam Deck and older graphics cards<br>
+> **Crystal Cut 1.6 is out: The Renderer Update.** The PCSX2 graphics are gone, every pixel now comes from our own native renderer. 4x at a locked 60 fps, 69 to 89 % less GPU work, up to 6x resolution, Steam Deck at 60, micro stutter fixed. [Download](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/tag/v1.6.8) · [Patch notes](news/2026-12-20-patch-notes-1-6-0.md)<br>
 > **Play it on [RecompLauncher](https://recomplauncher.com)** and your unlocks show up on your RecompLauncher profile too.<br>
 > **[Join the Discord](https://discord.gg/2pG9a8HNSh)** for test builds, quick help and people to play online with.
 

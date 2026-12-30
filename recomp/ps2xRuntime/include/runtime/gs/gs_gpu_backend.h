@@ -891,6 +891,18 @@ private:
         std::promise<void> done;
         auto fut = done.get_future();
         push([&f, &done] { f(); done.set_value(); }, false, true);
+        // 28 Dec 2026 (GitHub #66: the log ended at the first wait for the graphics card, nobody could see for how long): the driver turns the
+        // drawing programs into its own code when they are used for the first time. The first waits say in the log when they take long.
+        static std::atomic<int> erste{200};
+        if (erste.load(std::memory_order_relaxed) > 0 && erste.fetch_sub(1) > 0)
+        {
+            const auto t0 = std::chrono::steady_clock::now(); int naechste = 5;
+            const auto sek = [&t0] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
+            while (fut.wait_for(std::chrono::seconds(1)) != std::future_status::ready)
+                if (sek() >= naechste) { std::fprintf(stderr, "[ts2gs] waiting for the graphics card for %d s: its driver prepares the drawing programs\n", naechste); std::fflush(stderr); naechste *= 2; }
+            if (naechste > 5) std::fprintf(stderr, "[ts2gs] the graphics card answered after %.1f s\n", sek());
+            return;
+        }
         fut.wait();
     }
     void readBack()

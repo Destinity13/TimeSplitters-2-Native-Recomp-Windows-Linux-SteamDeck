@@ -19,6 +19,7 @@
 #include <atomic>
 std::atomic<uint64_t> g_eeThrowCount[8];
 int g_ps2xHostRuf = 0;   // see transferIfRequested (11 Dec 2026)
+uint64_t g_ps2xHostRufSeit = 0;   // see checkpointDue (24 Dec 2026)
 #include <cstdio>
 #include <thread>
 #include "runtime/ee_scheduler.h"
@@ -458,6 +459,16 @@ static uint64_t ps2xDlZyklen();
 bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
 {
     accountCycles(cycles);
+
+    // 24 Dec 2026 (game froze while joining an online match): a checkpoint makes every game function on the way return
+    // half-way, the rest runs later. Inside a hook's own game call that left the call undone, and a hook that draws after the
+    // game's function (loading picture) then used the stack the unfinished function still needed. So while such a hook works
+    // no checkpoint is reported, the pending event waits for the next one. Limit 0.1 s of game time, for loops that wait.
+    if (__builtin_expect(g_ps2xHostRuf > 0, 0) && !m_stopRequested.load(std::memory_order_acquire))
+    {
+        if (g_ps2xHostRufSeit == 0u) g_ps2xHostRufSeit = m_eeCycle + 1u;
+        if (m_eeCycle < g_ps2xHostRufSeit + 29'491'200u) return false;
+    }
 
     if (m_checkpointPending.load(std::memory_order_acquire) ||
         m_stopRequested.load(std::memory_order_acquire))
