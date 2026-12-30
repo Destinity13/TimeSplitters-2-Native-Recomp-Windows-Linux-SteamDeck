@@ -134,8 +134,18 @@ const KEYMAP: &[(&str, &str)] = &[
 ];
 const FXMAP: &[(&str, &str)] = &[("aus", "off"), ("klar", "clear"), ("filmisch", "cinematic")];
 
+// 30 Dec 2026 (GitHub #68: the options of the launcher did nothing, F1 in the game worked): the packages 1.1.0 to 1.3.3 had the marker,
+// later ones do not, and an update never deletes a file. With the old marker the launcher went on writing settings.ini while the game
+// reads einstellungen.ini. The start script decides now: only when it tells the game to use settings.ini the marker counts.
 fn english(root: &Path) -> bool {
     root.join("SETTINGS_EN").is_file()
+        && [root.join("tools").join("release").join("TS2-Recomp.ps1"), root.join("tools").join("ts2_run.sh"), root.join("tools").join("ts2_starten.sh")]
+            .iter().any(|p| std::fs::read_to_string(p).map(|t| t.contains("PS2XGS_CFG_EN")).unwrap_or(false))
+}
+// the old marker goes away, so that no older launcher falls for it again
+fn drop_old_marker(root: &Path) {
+    let m = root.join("SETTINGS_EN");
+    if m.is_file() && !english(root) && std::fs::remove_file(&m).is_ok() { note(root, "old marker SETTINGS_EN removed (GitHub #68): the options go into the file the game reads"); }
 }
 
 fn to_internal(k: &str, v: &str) -> (String, String) {
@@ -1527,6 +1537,7 @@ fn main() {
             return;
         }
     }
+    drop_old_marker(&root);
     note(&root, &format!("launcher {} opened, {}, files {}, game {}", env!("CARGO_PKG_VERSION"), platform(), game_version(&root),
         if current_build(&root).is_none() { "not built" } else if relink_marker(&root).is_file() || built_for_another_package(&root) { "has to be built again" } else { "ready" }));
     let app = tauri::Builder::default()
@@ -1557,6 +1568,20 @@ mod tests {
         let t = start_error_text(raw, 1);
         assert!(t.contains("contains a virus") && !t.contains("CategoryInfo") && !t.contains('\r'));
         assert_eq!(start_error_text(b"", 1), "Windows ended the start script without a message (code 1).");
+    }
+    #[test]
+    fn an_old_marker_does_not_choose_the_settings_file() {
+        use super::*;
+        let d = std::env::temp_dir().join(format!("ts2_marker_{}", std::process::id())); let _ = std::fs::remove_dir_all(&d);
+        let s = d.join("tools").join("release"); std::fs::create_dir_all(&s).unwrap();
+        std::fs::write(s.join("TS2-Recomp.ps1"), "'PS2XGS_ONLINE' = '1'").unwrap();
+        assert!(!english(&d));
+        std::fs::write(d.join("SETTINGS_EN"), "x").unwrap(); assert!(!english(&d));                // left over from 1.3.3
+        drop_old_marker(&d); assert!(!d.join("SETTINGS_EN").exists());
+        std::fs::write(d.join("SETTINGS_EN"), "x").unwrap();
+        std::fs::write(s.join("TS2-Recomp.ps1"), "'PS2XGS_ONLINE' = '1'; 'PS2XGS_CFG_EN' = '1'").unwrap();
+        assert!(english(&d)); drop_old_marker(&d); assert!(d.join("SETTINGS_EN").exists());          // a package that really uses it
+        let _ = std::fs::remove_dir_all(&d);
     }
     #[test]
     fn a_game_of_other_files_is_noticed() {

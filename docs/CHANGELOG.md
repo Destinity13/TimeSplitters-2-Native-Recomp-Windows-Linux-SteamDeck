@@ -5,6 +5,12 @@
 Every runtime build gets a number (`pcNNN`). Only builds that changed something visible are listed; the bug details
 are in [FINDINGS](FINDINGS.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md).
 
+## Next version (not released yet)
+
+| Area | What changed | Checked |
+|---|---|---|
+| **Options in the launcher do nothing, F1 in the game works** (#68) | folders that were first installed with 1.1.0 to 1.3.3 still have the file `app/SETTINGS_EN`. It told the launcher to write `settings.ini`, the game has read `einstellungen.ini` since 1.4.3. The launcher looks at the start script now and removes the old file | real launcher, Linux: 1.6.9 with the old file writes the wrong settings file, the new one the right one |
+
 ## 30 December 2026: 1.6.9 a launcher that says what happens, reports with logs
 
 | Area | What changed | Checked |
