@@ -16,6 +16,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
+mod report;
+use report::note;
+
 const REPO_RAW: &str = "https://raw.githubusercontent.com/Destinity13/";
 const REPO_API: &str = "https://api.github.com/repos/Destinity13/";
 const DEFAULT_PORT: &str = "27713";
@@ -220,11 +223,13 @@ fn disc_region(root: &Path) -> String {
 // times; the marker cannot be fooled by a copied folder).
 fn relink_marker(root: &Path) -> PathBuf { root.join("build").join("relink_needed.txt") }
 
-// RecompLauncher replaced the files of the package (an update): the game was built from the ones before. first_setup writes
-// build/ts2/BUILT_FOR = "<BUILD_ID of the package> <SHA-1 of the disc's program>" when a build has finished.
+// Somebody else replaced the files of the package (RecompLauncher, QuiverLauncher, a new package copied over the old folder): the game was
+// built from the ones before. first_setup writes build/ts2/BUILT_FOR = "<BUILD_ID of the package> <SHA-1 of the disc's program>" when a
+// build has finished. No BUILT_FOR next to a BUILD_ID = built by a version before 1.6.8 (30 Dec 2026, GitHub #66: a 1.5.5 game with the
+// files of 1.6.8, nobody noticed). A folder without BUILD_ID (development) is never checked.
 fn built_for_another_package(root: &Path) -> bool {
     let first = |p: PathBuf| std::fs::read_to_string(p).ok().and_then(|s| s.split_whitespace().next().map(str::to_string));
-    match (first(root.join("BUILD_ID")), first(root.join("build").join("ts2").join("BUILT_FOR"))) { (Some(a), Some(b)) => a != b, _ => false }
+    match (first(root.join("BUILD_ID")), first(root.join("build").join("ts2").join("BUILT_FOR"))) { (Some(a), b) => b.as_ref() != Some(&a), _ => false }
 }
 
 fn platform() -> String {
@@ -273,7 +278,7 @@ fn status(st: State<Launcher>) -> Status {
         build: b.unwrap_or_default(),
         launcher: env!("CARGO_PKG_VERSION").into(),
         region: disc_region(&st.root),
-        stale: relink_marker(&st.root).is_file() || (managed() && built_for_another_package(&st.root)),
+        stale: relink_marker(&st.root).is_file() || built_for_another_package(&st.root),
         managed: managed(),
     }
 }
@@ -572,6 +577,8 @@ fn setup_start(app: AppHandle, st: State<Launcher>, iso: String) -> Result<(), S
             c.env("TS2_FRESH", "1");
         }
         let (mut ok, mut err) = (false, String::new());
+        let t0 = Instant::now();
+        note(&root, &format!("setup: start{}", if again { " (the game is built again)" } else { "" }));
         match c.spawn() {
             Ok(mut ch) => {
                 if let Some(out) = ch.stdout.take() {
@@ -580,6 +587,7 @@ fn setup_start(app: AppHandle, st: State<Launcher>, iso: String) -> Result<(), S
                         if let Some(v) = l.strip_prefix("PROGRESS ") {
                             emit("pct", v.trim().into());
                         } else if let Some(v) = l.strip_prefix("STEP ") {
+                            note(&root, &format!("setup: {v} (after {} s)", t0.elapsed().as_secs()));
                             emit("step", v.into());
                         } else if let Some(v) = l.strip_prefix("ERROR ") {
                             err = v.into();
@@ -600,9 +608,12 @@ fn setup_start(app: AppHandle, st: State<Launcher>, iso: String) -> Result<(), S
         }
         if ok {
             let _ = std::fs::remove_file(relink_marker(&root));
+            note(&root, &format!("setup: finished after {} s", t0.elapsed().as_secs()));
             emit("done", String::new());
         } else {
-            emit("error", format!("{err} (app/build/setup.log)"));
+            note(&root, &format!("setup: FAILED after {} s: {err}", t0.elapsed().as_secs()));
+            emit("tail", report::clean(&log_tail(&root.join("build").join("setup.log"), 30), &[]));
+            emit("error", err);
         }
         *app.state::<Launcher>().setup.lock().unwrap() = false;
     });
@@ -758,6 +769,7 @@ fn pkg_dir(root: &Path) -> PathBuf { root.parent().map(Path::to_path_buf).unwrap
 async fn update_check(st: State<'_, Launcher>) -> Result<UpdInfo, String> {
     let root = st.root.clone();
     if managed() { return Ok(UpdInfo::default()); }   // RecompLauncher installs the updates
+    let log_root = root.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut info = UpdInfo::default();
         // 18 Dec 2026 (user: the next updates come through the beta client by themselves): a beta installation looks at the
@@ -808,7 +820,10 @@ async fn update_check(st: State<'_, Launcher>) -> Result<UpdInfo, String> {
         if delta_reicht { info.bytes = info.bytes.min(changed.iter().map(|f| f.size).sum()); }
         u.manifest = Some(m); u.zip_url = if delta_reicht { delta_url } else { zip_url }; u.delta_url = String::new(); u.changed = changed;
         info
-    }).await.map_err(|e| e.to_string())
+    }).await.map_err(|e| e.to_string()).map(|i| {
+        note(&log_root, &if !i.error.is_empty() { format!("update check failed: {}", i.error) } else if i.available { format!("update {} found, {} files, {:.1} MB", i.version, i.changed, i.bytes as f64 / 1048576.0) } else { "update check: up to date".into() });
+        i
+    })
 }
 
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -861,20 +876,25 @@ fn update_install(app: AppHandle, st: State<Launcher>) -> Result<(), String> {
     };
     if UPDATING.swap(true, std::sync::atomic::Ordering::SeqCst) { return Err("update already running".into()); }
     std::thread::spawn(move || {
-        let emit = |kind: &'static str, value: String| { let _ = app.emit("update", UpdEv { kind, value }); };
+        let emit = |kind: &'static str, value: String| {
+            if kind == "step" { note(&root, &format!("update to {}: {value}", m.version)); }
+            let _ = app.emit("update", UpdEv { kind, value });
+        };
         let r = (|| -> Result<bool, String> {
             emit("step", "backup".into());
             backup_saves(&root)?;
             emit("step", "download".into());
             let data = http_get_cb(&zip_url, 2_000_000_000, &|done, total| {
-                if total > 0 { emit("pct", format!("{}", 5 + 55 * done.min(total) / total)); }
+                if total > 0 { emit("pct", format!("{}", 5 + 55 * done.min(total) / total)); emit("bytes", format!("{done}/{total}")); }
             })?;
             emit("pct", "60".into());
+            emit("step", "check".into());
             let neu = install_core(&pkg_dir(&root), &m, data, &changed, &|k, v| emit(k, v))?;
             if (m.rebuild || m.critical) && current_build(&root).is_some() { let _ = std::fs::write(relink_marker(&root), format!("{}\n", m.version)); }
             Ok(neu)
         })();
         UPDATING.store(false, std::sync::atomic::Ordering::SeqCst);
+        note(&root, &match &r { Ok(_) => format!("update to {}: finished", m.version), Err(e) => format!("update to {}: FAILED: {e}", m.version) });
         match r {
             Ok(neu) => emit("done", format!("{}{}", if m.rebuild || m.critical { "rebuild" } else { "" }, if neu { ",restart" } else { "" })),
             Err(e) => emit("error", e),
@@ -907,20 +927,46 @@ fn install_core(pkg: &Path, m: &UpdManifest, data: Vec<u8>, changed: &[UpdFile],
         }
         emit("pct", format!("{}", 60 + 30 * (i + 1) / changed.len().max(1)));
     }
+    // 30 Dec 2026: every file that is replaced is kept until all of them are in place. If one cannot be replaced (in use, a virus
+    // scanner, disk full) everything goes back: before, the update stopped half-way with old and new files mixed.
+    emit("step", "install".into());
     let exe = self_exe();
     let mut launcher_neu = false;
-    for f in changed {
-        let src = stage.join(&f.path);
-        let dst = pkg.join(&f.path);
-        if let Some(d) = dst.parent() { std::fs::create_dir_all(d).map_err(|e| e.to_string())?; }
-        if exe.is_some() && dst.canonicalize().ok() == exe {
-            let old = dst.with_extension("old");
-            let _ = std::fs::remove_file(&old);
-            std::fs::rename(&dst, &old).map_err(|e| e.to_string())?;
-            launcher_neu = true;
+    let keep = pkg.join(".update_before");
+    let _ = std::fs::remove_dir_all(&keep);
+    let mv = |a: &Path, b: &Path| -> Result<(), String> {
+        if let Some(d) = b.parent() { std::fs::create_dir_all(d).map_err(|e| e.to_string())?; }
+        std::fs::rename(a, b).or_else(|_| std::fs::copy(a, b).and_then(|_| std::fs::remove_file(a))).map_err(|e| e.to_string())
+    };
+    let mut done: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();   // (file in place, where the old one is)
+    let mut put = |f: &UpdFile, done: &mut Vec<(PathBuf, Option<PathBuf>)>| -> Result<(), String> {
+        let (src, dst) = (stage.join(&f.path), pkg.join(&f.path));
+        let me = exe.is_some() && dst.canonicalize().ok() == exe;
+        let mut before = None;
+        if dst.exists() {
+            let old = if me { dst.with_extension("old") } else { keep.join(&f.path) };
+            if me { let _ = std::fs::remove_file(&old); }
+            mv(&dst, &old)?;
+            before = Some(old);
         }
-        std::fs::rename(&src, &dst).or_else(|_| std::fs::copy(&src, &dst).map(|_| ())).map_err(|e| format!("{}: {e}", f.path))?;
+        done.push((dst.clone(), before));
+        mv(&src, &dst)?;
+        if me { launcher_neu = true; }
+        Ok(())
+    };
+    for f in changed {
+        if let Err(e) = put(f, &mut done) {
+            let mut back = true;
+            for (dst, before) in done.iter().rev() {
+                let _ = std::fs::remove_file(dst);
+                if let Some(b) = before { back &= mv(b, dst).is_ok(); }
+            }
+            let _ = std::fs::remove_dir_all(&stage);
+            if back { let _ = std::fs::remove_dir_all(&keep); }
+            return Err(format!("{}: {e}{}", f.path, if back { "" } else { " (and not every old file could be put back, please download the full package)" }));
+        }
     }
+    let _ = std::fs::remove_dir_all(&keep);
     let _ = std::fs::write(pkg.join("VERSION"), format!("{}\n", m.version));
     let _ = std::fs::remove_dir_all(&stage);
     emit("pct", "100".into());
@@ -933,6 +979,9 @@ fn iso_merken(iso: &str) { let _ = std::fs::write(cfg_dir().join("disc_image.txt
 fn last_iso() -> String {
     let p = std::fs::read_to_string(cfg_dir().join("disc_image.txt")).unwrap_or_default();
     let p = p.trim().to_string();
+    if Path::new(&p).is_file() { return p; }
+    // the one the last setup used (setups without this launcher)
+    let p = std::fs::read_to_string(cfg_dir().join("iso_path")).unwrap_or_default().trim().to_string();
     if Path::new(&p).is_file() { p } else { String::new() }
 }
 #[tauri::command]
@@ -946,6 +995,8 @@ struct GameEv {
     code: i32,
     tail: String,
     not_started: bool,   // Windows: the game never ran, tail says why
+    own: bool,           // the start script has told the player why in its own window
+    secs: u64,
 }
 
 fn log_tail(p: &Path, n: usize) -> String {
@@ -1047,6 +1098,12 @@ fn play_command_with(root: &Path, no_powershell: Option<&str>) -> Command {
 // code is the one of the game, 4 = the disc image is not there.
 fn headless_play(root: &Path, iso: &str) -> i32 {
     if !Path::new(iso).is_file() { eprintln!("The disc image was not found: {iso}"); return 4; }
+    // the files were replaced and nobody called --prepare: never the old game with the new files
+    if current_build(root).is_some() && built_for_another_package(root) {
+        eprintln!("The game files were updated, building the game again once. This takes a few minutes.");
+        let rc = headless_prepare(root, iso);
+        if rc != 0 { return rc; }
+    }
     let _ = std::fs::write(cfg_dir().join("iso_path"), format!("{iso}\n"));
     let direct = |c: &mut Command| {
     c.env("TS2_ISO", iso).env("TS2_DIRECT", "1");
@@ -1095,7 +1152,8 @@ fn play(app: AppHandle, st: State<Launcher>) -> Result<(), String> {
             return Err(e.to_string());
         }
     };
-    let _ = app.emit("game", GameEv { state: "running", code: 0, tail: String::new(), not_started: false });
+    note(&root, &format!("game: start, version {}, {}", game_version(&root), if built_for_another_package(&root) { "built from OTHER files" } else { "fits the files" }));
+    let _ = app.emit("game", GameEv { state: "running", code: 0, tail: String::new(), not_started: false, own: false, secs: 0 });
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.minimize();
     }
@@ -1114,16 +1172,17 @@ fn play(app: AppHandle, st: State<Launcher>) -> Result<(), String> {
         let not_started = reason.is_some();
         let tail = match reason {
             Some(t) => t,
-            None if code != 0 && t0.elapsed() < Duration::from_secs(20) && !cfg!(windows) => log_tail(&root.join("build").join("play.log"), 14),
+            None if code != 0 && !own => report::clean(&log_tail(&root.join("build").join("play.log"), 30), &[]),
             None => String::new(),
         };
+        note(&root, &format!("game: ended after {} s, code {code}{}", t0.elapsed().as_secs(), if not_started { ", it never ran" } else { "" }));
         *app.state::<Launcher>().game.lock().unwrap() = false;
         if let Some(w) = app.get_webview_window("main") {
             let _ = w.unminimize();
             let _ = w.show();
             let _ = w.set_focus();
         }
-        let _ = app.emit("game", GameEv { state: "exited", code, tail, not_started });
+        let _ = app.emit("game", GameEv { state: "exited", code, tail, not_started, own, secs: t0.elapsed().as_secs() });
     });
     Ok(())
 }
@@ -1396,6 +1455,21 @@ fn open_url(app: AppHandle, url: String) -> Result<(), String> {
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
+// "Report a problem": the zip with the cleaned logs and the texts; opening the page and the folder are the player's clicks
+#[tauri::command]
+async fn report_make(st: State<'_, Launcher>, kind: String, title: String, step: String, error: String) -> Result<report::Report, String> {
+    let root = st.root.clone();
+    tauri::async_runtime::spawn_blocking(move || report::make(&root, &kind, &title, &step, &error)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+fn report_show(app: AppHandle, st: State<Launcher>, name: String) -> Result<(), String> {
+    if name.contains(['/', '\\']) || !name.starts_with("ts2-report-") { return Err("unknown".into()); }
+    let d = report::dir(&st.root);
+    if !cfg!(target_os = "linux") && app.opener().reveal_item_in_dir(d.join(&name)).is_ok() { return Ok(()); }
+    if xdg_open(&d.to_string_lossy()) { return Ok(()); }
+    app.opener().open_path(d.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn make_shortcut(st: State<Launcher>) -> Result<(), String> {
     let mut c = if cfg!(windows) {
@@ -1453,13 +1527,15 @@ fn main() {
             return;
         }
     }
+    note(&root, &format!("launcher {} opened, {}, files {}, game {}", env!("CARGO_PKG_VERSION"), platform(), game_version(&root),
+        if current_build(&root).is_none() { "not built" } else if relink_marker(&root).is_file() || built_for_another_package(&root) { "has to be built again" } else { "ready" }));
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(Launcher { root, host: Mutex::new(None), game: Mutex::new(false), setup: Mutex::new(false) })
         .invoke_handler(tauri::generate_handler![
             status, settings_load, settings_save, pick_iso, setup_start, play, query_servers, query_board, fetch_text,
-            host_start, host_stop, host_running, open_path, open_url, make_shortcut,
+            host_start, host_stop, host_running, open_path, open_url, make_shortcut, report_make, report_show,
             update_check, update_install, last_iso, restart_launcher, quit_launcher,
             profile_list, profile_save, profile_load, profile_delete
         ])
@@ -1481,6 +1557,20 @@ mod tests {
         let t = start_error_text(raw, 1);
         assert!(t.contains("contains a virus") && !t.contains("CategoryInfo") && !t.contains('\r'));
         assert_eq!(start_error_text(b"", 1), "Windows ended the start script without a message (code 1).");
+    }
+    #[test]
+    fn a_game_of_other_files_is_noticed() {
+        use super::*;
+        let d = std::env::temp_dir().join(format!("ts2_stale_{}", std::process::id())); let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("build").join("ts2")).unwrap();
+        let (id, stamp) = (d.join("BUILD_ID"), d.join("build").join("ts2").join("BUILT_FOR"));
+        assert!(!built_for_another_package(&d));                                                   // development folder
+        std::fs::write(&stamp, "aaaa 1234\n").unwrap(); assert!(!built_for_another_package(&d));
+        std::fs::write(&id, "aaaa\n").unwrap(); assert!(!built_for_another_package(&d));           // the same package
+        std::fs::write(&id, "bbbb\n").unwrap(); assert!(built_for_another_package(&d));            // files replaced
+        std::fs::remove_file(&stamp).unwrap(); assert!(built_for_another_package(&d));             // built before 1.6.8 (#66)
+        std::fs::write(&stamp, "").unwrap(); assert!(built_for_another_package(&d));
+        let _ = std::fs::remove_dir_all(&d);
     }
     #[test]
     fn a_locked_powershell_is_noticed() {
@@ -1555,6 +1645,14 @@ mod tests {
         let mut falsch = m.files.clone(); falsch[0].sha256 = "00".into();
         assert!(super::install_core(&d, &m, zb.clone(), &falsch, &|_, _| {}).is_err());
         assert_eq!(std::fs::read(d.join("app/gs/lib.so")).unwrap(), b"alt");
+        // a file that cannot be replaced -> everything goes back
+        std::fs::write(d.join("app/neu"), b"in the way").unwrap();   // the second file has no folder to go to
+        let r = super::install_core(&d, &m, zb.clone(), &m.files, &|_, _| {});
+        assert!(r.is_err(), "{r:?}");
+        assert_eq!(std::fs::read(d.join("app/gs/lib.so")).unwrap(), b"alt");
+        assert_eq!(std::fs::read_to_string(d.join("VERSION")).unwrap(), "1.0.0\n");
+        assert!(!d.join(".update_before").exists() && !d.join(".update_staging").exists());
+        std::fs::remove_file(d.join("app/neu")).unwrap();
         // forbidden path
         let bad = vec![f("savedata/Mcd001.ps2", b"x")];
         assert!(super::install_core(&d, &m, zb.clone(), &bad, &|_, _| {}).is_err());

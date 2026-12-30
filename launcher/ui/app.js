@@ -7,7 +7,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 // ---------------- Texte ----------------
 const L = {
   de: {
-    "nav.play": "Start", "play.sub": "Spiel ist aktuell", "setup.sub": "Disc-Abbild wählen", "stat.srv": "Server",
+    "nav.play": "Start", "play.sub": "Spiel ist aktuell", "stale.btn": "Neu bauen", "stale.sub": "Einmalig, ein paar Minuten", "stale.head": "Die Spieldateien sind neu. Das Spiel muss einmal neu gebaut werden, Spielstände und Einstellungen bleiben.", "setup.sub": "Disc-Abbild wählen", "stat.srv": "Server",
     "pg.building": "Bitte warten, das Spiel wird gebaut …", "pg.step": "Schritt", "pg.total": "Gesamtfortschritt", "pg.elapsed": "Vergangen", "pg.remain": "Verbleibend",
     "pg.ready": "Spiel ist bereit.", "pg.needSetup": "Ersteinrichtung nötig: Der Spielcode wird einmalig aus deiner Disc gebaut.", "pg.verified": "geprüft", "nav.online": "Online", "nav.news": "News", "nav.settings": "Optionen",
     play: "Spielen", running: "Läuft", setupNeeded: "Einrichten",
@@ -32,7 +32,7 @@ const L = {
     "news.title": "News", "news.sub": "Updates, Releases und Ankündigungen direkt aus dem Projekt.", "news.offline": "News konnten nicht geladen werden (offline?).",
     "news.open": "Auf GitHub ansehen", "news.update": "Update verfügbar", "upd.managed": "RecompLauncher hält das Spiel aktuell", "news.latest": "Neueste Meldung", "upd.run": "Update wird installiert …", "upd.done": "Update auf {v} installiert. Spielstände wurden vorher gesichert.", "upd.fail": "Update fehlgeschlagen: {e} – nichts wurde verändert.",
     "upd.crit": "Großes Update {v}: Das Spiel muss neu eingerichtet werden (dauert ein paar Minuten). Spielstände bleiben erhalten und werden vorher gesichert.", "upd.now": "Jetzt aktualisieren", "upd.later": "Später",
-    "upd.rebuild": "Update installiert – das Spiel wird jetzt neu verknüpft …", "upd.restart": "Launcher wurde aktualisiert und startet neu …",
+    "upd.rebuild": "Die Spieldateien sind neu, das Spiel wird einmal neu gebaut. Das dauert ein paar Minuten …", "upd.restart": "Launcher wurde aktualisiert und startet neu …",
     "set.title": "Optionen", "set.sub": "Alles, was das Spielmenü auch kann, schon vor dem Start. Änderungen gelten beim nächsten Spielstart.",
     "set.save": "Speichern", "set.reset": "Standard", "set.saved": "Gespeichert ✓", "set.unsaved": "Ungespeicherte Änderungen",
     "tab.gfx": "Grafik", "tab.fx": "Bild", "tab.audio": "Sound & Pad", "tab.input": "Steuerung", "tab.launch": "Start & System",
@@ -58,9 +58,21 @@ const L = {
     "s.mkey": "Spielmenü: zusätzliche Taste neben F1", "s.mkey.s": "ESC schließt ein offenes Menü immer", "tab.cc": "Crystal Cut", "s.cc.pre": "Voreinstellungen", "s.cc.pre.s": "Ändert nur die Einstellungen, um die es geht. Alles lässt sich danach anpassen", "s.cc.p0": "Crystal Cut (alles an)", "s.cc.p1": "Original (PS2)", "s.cc.p2": "Steam Deck 60 fps", "s.cc.p3": "Leistung", "s.cc.p4": "Reizarm", "s.cc.all": "Alle wiederhergestellten Inhalte", "s.cc.all.s": "Aus dem Spiel geschnittene Inhalte, auf der Disc gefunden und zurückgeholt", "s.lp": "Erweiterter Leicht-Modus", "s.lp.s": "Volle Level auf Leicht, Normal und Schwer bleiben gleich", "s.fs": "Frühere Sprachaufnahmen", "s.fs.s": "Louie Bignose spricht mit seiner zuerst aufgenommenen Stimme", "s.mmb": "Großer MapMaker-Speicher", "s.mmb.s": "Vierfaches MapMaker-Budget und die zusätzlichen Arcade-Karten, die es brauchen. Aus = originale Speicheraufteilung", "s.mmg": "MapMaker-Gegnerspawns (0 = Original 10)", "s.cc.more_arcade_maps": "Mehr Arcade-Karten", "s.cc.more_arcade_maps.s": "Chicago, Atom Smasher, NeoTokyo, Spacestation und Robot Factory in der Arcade-Kartenliste", "s.cc.planet_x_arcade": "Planet X im Arcade", "s.cc.planet_x_arcade.s": "Planet X in den Deathmatch-Modi", "s.cc.chicago_spawns": "Chicago-Spawnpunkte", "s.cc.chicago_spawns.s": "19 Spawnpunkte aus dem Story-Aufbau im Arcade", "s.cc.more_characters": "Mehr Figuren", "s.cc.more_characters.s": "25 zusätzliche Figuren, John Vattic eingeschlossen", "s.cc.restored_names": "Wiederhergestellte Namen", "s.cc.restored_names.s": "Gestrichene Figuren und Gegenstände mit richtigen Namen", "s.cc.more_modes": "Mehr Modi", "s.cc.more_modes.s": "One on One, Dam und Wild West in Flame Tag und Virus", "s.cc.thief_teams": "Thief mit Teams", "s.cc.thief_teams.s": "Thief geht mit oder ohne Teams", "s.cc.virus_until_all": "Virus bis alle infiziert sind", "s.cc.virus_until_all.s": "Die Runde endet erst, wenn alle infiziert sind, nicht schon beim letzten Überlebenden", "s.cc.skating": "Skating-Cheat", "s.cc.skating.s": "Der gestrichene Skating-Cheat ist wieder freischaltbar", "s.cc.gothic_tileset": "Gothic-Kachelsatz", "s.cc.gothic_tileset.s": "Der gestrichene Gothic-Kachelsatz im MapMaker", "s.cc.deagle_texture": "Desert-Eagle-Textur", "s.cc.deagle_texture.s": "Fehlende Textur wird nachgeliefert, keine weiße Waffe mehr", "s.cc.story_enemies": "Gestrichene Story-Gegner", "s.cc.story_enemies.s": "Lean Molly und Ample Sally in Wild West, Marco und der Reaper Splitter in Notre Dame", "s.cc.mapmaker_story_coop": "MapMaker-Story-Koop", "s.cc.mapmaker_story_coop.s": "Jeder angeschlossene Controller spielt MapMaker-Storykarten mit (2 bis 4)", "s.chp": "Cheat: unendlich Leben", "s.chp.s": "Nur Einzelspieler und Splitscreen. Aus in Online+ und Online-Partien", "s.car": "Cheat: unendlich Rüstung", "s.car.s": "Nur Einzelspieler und Splitscreen", "s.cam": "Cheat: unendlich Munition", "s.cam.s": "Der Vorrat sinkt beim Nachladen nicht", "s.steady": "Ruhiges Fadenkreuz", "s.xalways": "Fadenkreuz immer an (Gamepad klassisch)", "s.xalways.s": "Fadenkreuz auch ohne Zielen in der Mitte. Aus = wie auf der PS2", "s.steady.s": "Kein Wackeln beim Zielen (Maus und modernes Gamepad-Zielen). Aus = wie im Original", "s.aaim": "Zielhilfe (Maus)", "s.aaim.s": "Zieht das Ziel wie auf der PS2 zu Gegnern. Aus = Schüsse gehen genau aufs Fadenkreuz", "s.cuts": "Weiche Szenenwechsel", "s.cuts.s": "Harte Kameraschnitte blenden kurz aus dem Dunklen ein (reizarm)", "s.arc": "Lebensbogen bei Treffern", "s.muzzle": "Mündungsfeuer", "s.expl": "Explosionen", "s.arc.s": "Deckkraft des gelb-roten Bogens links, der bei Treffern aufploppt (100 % = Original)", "s.tint": "Rote Tönung bei Treffern", "s.tint.s": "0 % = kein roter Schleier bei Treffern (reizarm), 100 % = Original",
     "s.prof": "Profile", "s.prof.s": "Ein Profil merkt sich alle Einstellungen. Gleiche Profile wie im Spielmenü (ESC/F1)", "s.prof.name": "Profilname", "s.prof.save": "Als Profil speichern", "s.prof.load": "Laden", "s.prof.del": "Löschen", "s.prof.none": "Noch keine Profile", "toast.prof": "Profil gespeichert", "toast.profl": "Profil geladen", "s.gamelang": "Spielsprache (PAL-Disc, ab dem nächsten Start)",
     "s.texq": "Texturqualität", "s.texq.s": "Rechnet jede Spieltextur einmal scharf hoch (nur mit 720p und mehr). Kostet keine Leistung pro Bild.",
+    // 30 Dec 2026: errors that say what to do, reports with the logs
+    "act.setup": "Das Spiel wird gebaut", "act.update": "Update wird installiert", "act.upd": "Update", "act.done.setup": "Spiel gebaut in {t}", "act.done.update": "Update auf {v} installiert in {t}", "act.tag.ok": "Fertig", "act.tag.bad": "Fehler", "act.open": "Ansehen und melden",
+    "us.backup": "Spielstände sichern", "us.download": "Update herunterladen", "us.check": "Dateien entpacken und prüfen", "us.install": "Dateien austauschen", "upd.nocheck": "Updates konnten nicht geprüft werden", "upd.retry": "Nochmal",
+    "pr.setup": "Das Spiel konnte nicht gebaut werden", "pr.update": "Das Update hat nicht geklappt", "pr.game": "Das Spiel ist abgestürzt", "pr.quick": "Das Spiel ist gleich wieder ausgegangen", "pr.other": "Problem melden", "pr.other.s": "Bild, Ton, Steuerung, Tempo, Online: Beschreib kurz, was los ist. Die Logs packt der Launcher dazu.",
+    "pr.step": "Beim Schritt", "pr.after": "nach {t}", "pr.do": "Das kannst du tun", "pr.log": "Protokoll ansehen", "pr.rep": "Uns Bescheid geben", "pr.rep.s": "Alle Logs sind schon in einer Zip. Namen, IP-Adressen und Ordner sind entfernt. Veröffentlicht wird erst etwas, wenn du es selbst abschickst.",
+    "pr.gh": "Auf GitHub melden", "pr.gh.s": "Öffnet eine fertig ausgefüllte Seite", "pr.dc": "In Discord melden", "pr.dc.s": "Kopiert den Text und öffnet den Server", "pr.again": "Nochmal versuchen", "pr.close": "Schließen", "pr.wait": "Logs werden gepackt …", "pr.what": "Das ist drin", "pr.nozip": "Die Logs konnten nicht gepackt werden: {e}",
+    "pr.n1": "Logs gepackt", "pr.n2.gh": "GitHub ist offen und ausgefüllt", "pr.n3.gh": "Zieh die Zip in das Textfeld und drück auf „Create“", "pr.n2.dc": "Discord ist offen, der Text ist kopiert", "pr.n3.dc": "Füge den Text in #bug-reports ein (Strg+V) und zieh die Zip dazu", "pr.show": "Zip zeigen", "pr.copy": "Text kopieren", "pr.copied": "Text kopiert", "pr.page": "Seite nochmal öffnen", "pr.back": "Zurück",
+    "pr.sys": "System", "pr.gfx": "Grafikkarte", "pr.ver": "Version", "pr.game.v": "Spiel", "pr.deck": "Im Gaming-Modus geht der Browser nicht auf. Wechsle dafür in den Desktop-Modus, die Zip bleibt liegen.", "pr.newer": "Es gibt schon {v}. Vielleicht ist das dort behoben, probier das Update zuerst.",
+    "h.space": "Auf der Festplatte ist kein Platz mehr. Mach etwa 10 GB frei und versuch es nochmal.", "h.av.win": "Ein Virenschutz hält wahrscheinlich Dateien fest. Trag den Spielordner dort als Ausnahme ein und versuch es nochmal.", "h.rights": "Der Launcher darf in diesen Ordner nicht schreiben. Schieb den Spielordner an einen Ort, an dem du schreiben darfst.", "h.progs": "Der Ordner sollte nicht unter „C:\\Programme“ liegen, zum Beispiel besser unter C:\\Games\\TS2.",
+    "h.disc": "Dieses Abbild passt nicht. Es muss TimeSplitters 2 für die PS2 sein (USA SLUS-20314 oder Europa SLES-50877), direkt von der Disc und unverändert.", "h.iso": "Das Disc-Abbild liegt nicht mehr dort. Wähl es über „Neu einrichten“ neu aus.", "h.pack": "Im Paket fehlt etwas. Lade es neu herunter und entpack es komplett, deine Spielstände kannst du behalten.", "h.net": "Die Verbindung ist abgerissen. Prüf dein Internet und versuch es nochmal.", "h.mem": "Der Arbeitsspeicher war voll. Schließ andere Programme und versuch es nochmal.",
+    "h.retry": "Versuch es einmal neu. Manchmal reicht das schon.", "h.report": "Kommt der Fehler wieder, melde ihn unten. Mit den Logs sehen wir, woran es liegt.", "h.drv.win": "Installiere den neuesten Treiber deiner Grafikkarte, direkt von AMD, Nvidia oder Intel.", "h.drv.lin": "Bring dein System und Mesa bzw. den Nvidia-Treiber auf den neuesten Stand.", "h.res": "Stell unter Optionen, Grafik die Auflösung auf „PS2 (1x)“ und starte nochmal.", "h.deck.game": "Starte das Steam Deck einmal neu und versuch es nochmal.", "h.cache": "Windows lässt den Compiler seine eigenen Dateien nicht verschieben. Trag den Spielordner im Virenschutz als Ausnahme ein oder schieb ihn auf Laufwerk C, zum Beispiel nach C:\\Games\\TS2.", "h.sac": "Schalte Smart App Control aus: Windows-Sicherheit, App- und Browsersteuerung, Smart App Control, Aus. Danach startest du das Spiel nochmal.", "h.unchanged": "Am Spiel wurde nichts verändert, du kannst normal weiterspielen.", "h.inuse": "Eine Datei war gerade in Benutzung. Beende das Spiel und andere Launcher, dann versuch es nochmal.",
+    "s.report": "Problem melden", "ver.report": "Problem melden", "run.since": "Spiel läuft seit {t}",
   },
   en: {
-    "nav.play": "Home", "play.sub": "Game is up to date", "setup.sub": "Choose disc image", "stat.srv": "Servers",
+    "nav.play": "Home", "play.sub": "Game is up to date", "stale.btn": "Build again", "stale.sub": "Once, takes a few minutes", "stale.head": "The game files are new. The game has to be built again once, saves and settings stay.", "setup.sub": "Choose disc image", "stat.srv": "Servers",
     "pg.building": "Please wait, the game is being built …", "pg.step": "Step", "pg.total": "Total progress", "pg.elapsed": "Elapsed", "pg.remain": "Remaining",
     "pg.ready": "Game is ready.", "pg.needSetup": "First-time setup needed: the game code is built once from your disc.", "pg.verified": "verified", "nav.online": "Online", "nav.news": "News", "nav.settings": "Options",
     play: "Start Game", running: "Running", setupNeeded: "Set up",
@@ -85,7 +97,7 @@ const L = {
     "news.title": "News", "news.sub": "Updates, releases and announcements straight from the project.", "news.offline": "Could not load news (offline?).",
     "news.open": "View on GitHub", "news.update": "Update available", "upd.managed": "RecompLauncher keeps this up to date", "news.latest": "Latest", "upd.run": "Installing update …", "upd.done": "Updated to {v}. Your saves were backed up first.", "upd.fail": "Update failed: {e} – nothing was changed.",
     "upd.crit": "Major update {v}: the game has to be set up again (takes a few minutes). Saves are kept and backed up first.", "upd.now": "Update now", "upd.later": "Later",
-    "upd.rebuild": "Update installed – relinking the game …", "upd.restart": "The launcher was updated and restarts …",
+    "upd.rebuild": "The game files are new, building the game again once. This takes a few minutes …", "upd.restart": "The launcher was updated and restarts …",
     "set.title": "Options", "set.sub": "Everything the in-game menu can do, before you launch. Changes apply on the next launch.",
     "set.save": "Save", "set.reset": "Defaults", "set.saved": "Saved ✓", "set.unsaved": "Unsaved changes",
     "tab.gfx": "Graphics", "tab.fx": "Picture", "tab.audio": "Sound & pad", "tab.input": "Controls", "tab.launch": "Launch & system",
@@ -111,6 +123,18 @@ const L = {
     "s.mkey": "Game menu: extra key besides F1", "s.mkey.s": "ESC always closes an open menu", "tab.cc": "Crystal Cut", "s.cc.pre": "Presets", "s.cc.pre.s": "Changes only the settings it is about. Everything can be changed afterwards", "s.cc.p0": "Crystal Cut (everything on)", "s.cc.p1": "Original (PS2)", "s.cc.p2": "Steam Deck 60 fps", "s.cc.p3": "Performance", "s.cc.p4": "Low stimulus", "s.cc.all": "All restored content", "s.cc.all.s": "Content cut from the game, found on the disc and brought back", "s.lp": "Extended Easy Mode", "s.lp.s": "Full levels on Easy, Normal and Hard do not change", "s.fs": "Earlier voice takes", "s.fs.s": "Louie Bignose uses the voice recorded for him first", "s.mmb": "Big MapMaker memory", "s.mmb.s": "Four times the MapMaker budget and the extra arcade maps that need it. Off = original memory layout", "s.mmg": "MapMaker enemy spawns (0 = original 10)", "s.cc.more_arcade_maps": "More arcade maps", "s.cc.more_arcade_maps.s": "Chicago, Atom Smasher, NeoTokyo, Spacestation and Robot Factory in the arcade map list", "s.cc.planet_x_arcade": "Planet X in arcade", "s.cc.planet_x_arcade.s": "Planet X in the Deathmatch modes", "s.cc.chicago_spawns": "Chicago spawn points", "s.cc.chicago_spawns.s": "19 spawn points from the story setup in arcade", "s.cc.more_characters": "More characters", "s.cc.more_characters.s": "25 extra characters, John Vattic included", "s.cc.restored_names": "Restored names", "s.cc.restored_names.s": "Cut characters and items get their proper names", "s.cc.more_modes": "More modes", "s.cc.more_modes.s": "One on One, Dam and Wild West in Flame Tag and Virus", "s.cc.thief_teams": "Thief with teams", "s.cc.thief_teams.s": "Thief with or without teams", "s.cc.virus_until_all": "Virus until all are infected", "s.cc.virus_until_all.s": "The round only ends when everyone is infected, not at the last survivor", "s.cc.skating": "Skating cheat", "s.cc.skating.s": "The cut Skating cheat can be unlocked again", "s.cc.gothic_tileset": "Gothic tile set", "s.cc.gothic_tileset.s": "The cut Gothic tile set in the MapMaker", "s.cc.deagle_texture": "Desert Eagle texture", "s.cc.deagle_texture.s": "The missing texture is delivered, no more white gun", "s.cc.story_enemies": "Cut story enemies", "s.cc.story_enemies.s": "Lean Molly and Ample Sally in Wild West, Marco and the Reaper Splitter in Notre Dame", "s.cc.mapmaker_story_coop": "MapMaker Story co-op", "s.cc.mapmaker_story_coop.s": "Every connected controller plays MapMaker story maps (2 to 4)", "s.chp": "Cheat: infinite health", "s.chp.s": "Single player and split screen only. Off in Online+ and online matches", "s.car": "Cheat: infinite armor", "s.car.s": "Single player and split screen only", "s.cam": "Cheat: infinite ammo", "s.cam.s": "The reserve does not go down when you reload", "s.steady": "Steady crosshair", "s.xalways": "Crosshair always on (classic gamepad)", "s.xalways.s": "Crosshair in the centre also when not aiming. Off = as on the PS2", "s.steady.s": "No aim sway (mouse and modern gamepad aiming). Off = like the original", "s.aaim": "Auto-aim (mouse)", "s.aaim.s": "Pulls the aim to enemies like on the PS2. Off = shots go exactly to the crosshair", "s.cuts": "Soft scene cuts", "s.cuts.s": "Hard camera cuts fade in from dark for a moment (low stimulus)", "s.arc": "Health arc when hit", "s.muzzle": "Muzzle flash", "s.expl": "Explosions", "s.arc.s": "Opacity of the yellow/red arc on the left that pops up when you get hit (100 % = original)", "s.tint": "Red tint when hit", "s.tint.s": "0 % = no red flash when you get hit (low stimulus), 100 % = original",
     "s.prof": "Profiles", "s.prof.s": "A profile keeps every setting. The same profiles as in the game menu (ESC/F1)", "s.prof.name": "Profile name", "s.prof.save": "Save as profile", "s.prof.load": "Load", "s.prof.del": "Delete", "s.prof.none": "No profiles yet", "toast.prof": "Profile saved", "toast.profl": "Profile loaded", "s.gamelang": "Game language (PAL disc, from the next start)",
     "s.texq": "Texture quality", "s.texq.s": "Sharpens and upscales every game texture once (720p and up). No cost per frame.",
+    // 30 Dec 2026: errors that say what to do, reports with the logs
+    "act.setup": "Building the game", "act.update": "Installing the update", "act.upd": "Update", "act.done.setup": "Game built in {t}", "act.done.update": "Updated to {v} in {t}", "act.tag.ok": "Done", "act.tag.bad": "Error", "act.open": "Show and report",
+    "us.backup": "Backing up your saves", "us.download": "Downloading the update", "us.check": "Unpacking and checking the files", "us.install": "Replacing the files", "upd.nocheck": "Could not check for updates", "upd.retry": "Try again",
+    "pr.setup": "The game could not be built", "pr.update": "The update did not work", "pr.game": "The game crashed", "pr.quick": "The game closed right after the start", "pr.other": "Report a problem", "pr.other.s": "Picture, sound, controls, speed, online: tell us in a few words what is wrong. The launcher adds the logs.",
+    "pr.step": "At the step", "pr.after": "after {t}", "pr.do": "What you can do", "pr.log": "Show the log", "pr.rep": "Let us know", "pr.rep.s": "All logs are already packed into one zip. Names, IP addresses and folders are taken out. Nothing is posted until you send it yourself.",
+    "pr.gh": "Report on GitHub", "pr.gh.s": "Opens a page that is already filled in", "pr.dc": "Report on Discord", "pr.dc.s": "Copies the text and opens the server", "pr.again": "Try again", "pr.close": "Close", "pr.wait": "Packing the logs …", "pr.what": "What is in it", "pr.nozip": "The logs could not be packed: {e}",
+    "pr.n1": "Logs packed", "pr.n2.gh": "GitHub is open and filled in", "pr.n3.gh": "Drag the zip into the text box and press \"Create\"", "pr.n2.dc": "Discord is open, the text is copied", "pr.n3.dc": "Paste the text into #bug-reports (Ctrl+V) and drag the zip in too", "pr.show": "Show the zip", "pr.copy": "Copy the text", "pr.copied": "Text copied", "pr.page": "Open the page again", "pr.back": "Back",
+    "pr.sys": "System", "pr.gfx": "Graphics card", "pr.ver": "Version", "pr.game.v": "Game", "pr.deck": "The browser does not open in Gaming Mode. Switch to Desktop Mode for this, the zip stays where it is.", "pr.newer": "{v} is already out. It may be fixed there, try the update first.",
+    "h.space": "The drive is full. Free about 10 GB and try again.", "h.av.win": "An antivirus is probably holding files back. Add the game folder as an exception there and try again.", "h.rights": "The launcher may not write to this folder. Move the game folder to a place you can write to.", "h.progs": "The folder should not be inside \"C:\\Program Files\", better use something like C:\\Games\\TS2.",
+    "h.disc": "This image does not fit. It has to be TimeSplitters 2 for the PS2 (USA SLUS-20314 or Europe SLES-50877), straight from the disc and unchanged.", "h.iso": "The disc image is no longer there. Choose it again with \"Set up again\".", "h.pack": "Something is missing in the package. Download it again and extract all of it, you can keep your saves.", "h.net": "The connection broke off. Check your internet and try again.", "h.mem": "The memory was full. Close other programs and try again.",
+    "h.retry": "Try it once more. Sometimes that is enough.", "h.report": "If it happens again, report it below. The logs show us what is wrong.", "h.drv.win": "Install the newest driver for your graphics card, straight from AMD, Nvidia or Intel.", "h.drv.lin": "Update your system and Mesa or the Nvidia driver.", "h.res": "Set the resolution to \"PS2 (1x)\" under Options, Graphics and start again.", "h.deck.game": "Restart the Steam Deck once and try again.", "h.cache": "Windows does not let the compiler move its own files. Add the game folder as an exception in your antivirus, or move it to drive C, for example C:\\Games\\TS2.", "h.sac": "Turn Smart App Control off: Windows Security, App & browser control, Smart App Control, Off. Then start the game again.", "h.unchanged": "Nothing was changed in the game, you can keep playing.", "h.inuse": "A file was in use. Close the game and other launchers, then try again.",
+    "s.report": "Report a problem", "ver.report": "Report a problem", "run.since": "Game running for {t}",
   },
 };
 let lang = "en";
@@ -158,7 +182,30 @@ function go(v) {
 }
 
 // ---------------- Start ----------------
-const P = { active: false, pct: 0, step: "", t0: 0, stepT0: 0, stepPct0: 0, failed: "" };
+const P = { active: false, kind: "setup", pct: 0, step: "", t0: 0, stepT0: 0, steps: [], line: "", bytes: "", failed: "", log: "", last: null };
+// 30 Dec 2026: one way for everything that takes time (setup, update): the steps with their times, nothing hidden in a short note
+function begin(kind) {
+  Object.assign(P, { active: true, kind, pct: 0, step: "", t0: Date.now(), stepT0: Date.now(), steps: [], line: "", bytes: "", failed: "", log: "", last: null });
+  S.problem = null; clearInterval(P.timer); P.timer = setInterval(renderHome, 500); go("home"); renderHome();
+}
+// the setup's steps come in English from its script
+const STEP_DE = { "Checking tools": "Werkzeuge prüfen", "Verifying disc image": "Disc-Abbild prüfen", "Extracting disc": "Disc entpacken", "Recompiling game code (MIPS -> C++)": "Spielcode umwandeln (MIPS nach C++)", "Decoding VU1 microcode": "VU1-Programme lesen",
+  "Reading the IOP modules": "IOP-Module lesen", "Translating VU1 microcode to C++": "VU1-Programme umwandeln", "Compiling game code (pass 1 of 2, takes longest)": "Spielcode bauen (1 von 2, dauert am längsten)", "Final build": "Spiel fertig bauen", "Final build (pass 2 of 2)": "Spiel fertig bauen (2 von 2)", "The compiler could not use its folder, trying another way (2 of 3)": "Der Compiler kam nicht an seinen Ordner, neuer Versuch (2 von 3)", "The compiler could not use its folder, trying another way (3 of 3)": "Der Compiler kam nicht an seinen Ordner, neuer Versuch (3 von 3)", "The last step got stuck, trying another way (2 of 3)": "Der letzte Schritt hing, neuer Versuch (2 von 3)", "The last step got stuck, trying another way (3 of 3)": "Der letzte Schritt hing, neuer Versuch (3 von 3)", "Already built": "Ist schon gebaut", "The game is already up to date": "Das Spiel ist schon aktuell", "Done": "Fertig" };
+const stepName = (s) => (lang === "de" && STEP_DE[s]) || s;
+function step(name) {
+  const n = Date.now(), old = P.steps[P.steps.length - 1];
+  if (old && !old.t1) old.t1 = n;
+  P.step = name; P.stepT0 = n; P.line = ""; P.bytes = ""; P.steps.push({ name, t0: n });
+}
+function finish(ok) {
+  const n = Date.now(), old = P.steps[P.steps.length - 1];
+  if (old && !old.t1) { old.t1 = n; old.bad = !ok; }
+  clearInterval(P.timer); P.active = false; P.secs = (n - P.t0) / 1000;
+}
+async function startSetup(iso) {
+  begin("setup");
+  try { await API.setup(iso); } catch (e) { setupEvent({ kind: "error", value: String(e) }); }
+}
 const mmss = (sec) => { sec = Math.max(0, Math.round(sec)); return Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0"); };
 function renderHome() {
   const st = S.status;
@@ -166,12 +213,12 @@ function renderHome() {
   const btn = $("#playBtn");
   btn.classList.toggle("busy", S.running || P.active);
   btn.classList.toggle("setup", !st.ready && !P.active);
-  $("#playLabel").textContent = P.active ? t("su.run") : S.running ? t("running") : st.ready ? t("play") : t("setupNeeded");
-  $("#playSub").textContent = P.active ? P.pct + " %" : S.running ? "" : st.ready ? (S.start.editions === "original" ? t("play.sub") : t(curEd() === "onlineplus" ? "ed.op" : "ed.orig")) : t("setup.sub");
+  $("#playLabel").textContent = P.active ? t(P.kind === "update" ? "act.upd" : "su.run") : S.running ? t("running") : st.ready ? t(st.stale ? "stale.btn" : "play") : t("setupNeeded");
+  $("#playSub").textContent = P.active ? P.pct + " %" : S.running ? "" : st.ready && st.stale ? t("stale.sub") : st.ready ? (S.start.editions === "original" ? t("play.sub") : t(curEd() === "onlineplus" ? "ed.op" : "ed.orig")) : t("setup.sub");
   const sw = $("#edSwitch");
   if (sw) { sw.style.display = S.start.editions === "both" && st.ready ? "" : "none";
     sw.innerHTML = [["original", "Original"], ["onlineplus", "Online+"]].map(([id, k]) => `<button data-edsel="${id}" class="${curEd() === id ? "on" : ""}">${k}</button>`).join(""); }
-  $("#sbVer").textContent = `v${st.version} · ${plat}` + (st.managed ? ` · ${t("upd.managed")}` : S.update ? ` · ${t("news.update")}: ${S.update}` : "");
+  $("#sbVer").innerHTML = `v${esc(st.version)} · ${plat}` + (st.managed ? ` · ${t("upd.managed")}` : S.update ? ` · ${t("news.update")}: ${esc(S.update)}` : S.updErr ? ` · ${t("upd.nocheck")} <a class="link" data-act="updcheck">${t("upd.retry")}</a>` : "");
   // Serverstatus oben rechts
   const live = S.servers.filter((s) => s.ok), pl = live.reduce((n, s) => n + s.players, 0);
   $("#srvStat").innerHTML = S.servers.length
@@ -179,29 +226,36 @@ function renderHome() {
     : `<span class="led warn"></span>${t("on.loading")}`;
   // Meldungen
   const feed = [];
+  if (S.problem) feed.push({ tag: t("act.tag.bad"), cls: "bad", title: S.problem.title, date: "", small: t("act.open"), prob: true });
+  if (P.last && !P.active) feed.push({ tag: t("act.tag.ok"), cls: "upd", title: P.last, go: "home" });
   if (S.update) feed.push({ tag: "Update", cls: "upd", title: t("news.update") + ": " + S.update, go: "news" });
   for (const n of S.news.slice(0, S.update ? 2 : 3)) feed.push({ tag: n.src === "rel" ? "Release" : n.tag || "News", cls: n.src === "rel" ? "rel" : "", title: n.title, date: fmtDate(n.date), go: "news" });
   const top = live.slice().sort((a, b) => b.players - a.players)[0];
   if (top && top.players > 0) feed.push({ tag: "Online", cls: "", title: `${top.name} · ${top.players}/${top.max}`, addr: top.addr });
-  $("#feed").innerHTML = feed.map((f) => `<div class="n" ${f.addr ? `data-srv="${esc(f.addr)}"` : `data-go="${f.go}"`}><span class="tag ${f.cls}">${esc(f.tag)}</span>
-    <span class="ti">${esc(f.title)}${f.date ? `<small>${esc(f.date)}</small>` : ""}</span><span class="ar">›</span></div>`).join("");
+  if (P.active) $("#feed").innerHTML = `<div class="act"><h4>${t("act." + P.kind)}</h4>${P.steps.slice(-7).map((s) => {
+      const run = !s.t1, sec = ((s.t1 || Date.now()) - s.t0) / 1000;
+      return `<div class="s ${run ? "run" : "done"}"><i></i><span>${esc(stepName(s.name))}${run && (P.bytes || P.line) ? `<small>${esc(P.bytes || P.line)}</small>` : ""}</span><b>${mmss(sec)}</b></div>`; }).join("")}</div>`;
+  else $("#feed").innerHTML = feed.map((f) => `<div class="n ${f.prob ? "bad" : ""}" ${f.prob ? `data-act="problem"` : f.addr ? `data-srv="${esc(f.addr)}"` : `data-go="${f.go}"`}><span class="tag ${f.cls}">${esc(f.tag)}</span>
+    <span class="ti">${esc(f.title)}${f.date || f.small ? `<small>${esc(f.date || f.small)}</small>` : ""}</span><span class="ar">›</span></div>`).join("");
   // Fortschritt / Zustand unten
   const head = $("#pgHead"), r1 = $("#pgRow1"), r2 = $("#pgRow2"), bar = $("#pgBar"), sbar = $("#pgStepBar");
   if (P.active) {
     const el = (Date.now() - P.t0) / 1000, rest = P.pct > 3 ? el * (100 - P.pct) / P.pct : null;
-    head.textContent = t("pg.building");
-    r1.innerHTML = `<span>${t("pg.step")}: <b>${esc(P.step || "…")}</b></span>`;
+    head.textContent = t(P.kind === "update" ? "upd.run" : "pg.building");
+    r1.innerHTML = `<span>${t("pg.step")}: <b>${esc(stepName(P.step) || "…")}</b></span>`;
     r2.innerHTML = `<span>${t("pg.total")}: <b>${P.pct} %</b></span><span>${t("pg.elapsed")}: <b>${mmss(el)}</b></span><span>${t("pg.remain")}: <b>${rest == null ? "…" : "~" + mmss(rest)}</b></span>`;
     sbar.style.display = "";
-    bar.classList.remove("ok"); bar.firstElementChild.style.width = P.pct + "%";
+    bar.classList.remove("ok", "bad"); bar.firstElementChild.style.width = P.pct + "%";
   } else {
     sbar.style.display = "none";
-    head.innerHTML = P.failed ? `<span class="err">${t("su.fail")}: ${esc(P.failed)}</span>` : S.running ? t("sb.running") : st.ready ? t("pg.ready") : t("pg.needSetup");
+    head.innerHTML = P.failed ? `<span class="err">${P.kind === "update" ? "" : t("su.fail") + ": "}${esc(P.failed)}</span>` : S.running ? (S.runT0 ? t("run.since", { t: mmss((Date.now() - S.runT0) / 1000) }) : t("sb.running")) : st.ready ? t(st.stale ? "stale.head" : "pg.ready") : t("pg.needSetup");
     r1.innerHTML = "";
     r2.innerHTML = st.ready
       ? `<span>${t("st.disc")}: <b>${t("pg.verified")}</b></span><span>${t("st.build")}: <b>${esc(st.build)}</b></span><span>${t("pg.total")}: <b>100 %</b></span>`
       : `<span>${t("st.disc")}: <b>${t("st.no")}</b></span><span>${t("pg.total")}: <b>0 %</b></span>`;
-    bar.classList.toggle("ok", st.ready); bar.firstElementChild.style.width = st.ready ? "100%" : "0%";
+    bar.classList.toggle("ok", st.ready && !P.failed); bar.classList.toggle("bad", !!P.failed);
+    if (P.failed) r2.innerHTML = `<span>${t("pr.step")}: <b>${esc(stepName(P.step))}</b></span><span>${t("pg.total")}: <b>${P.pct} %</b></span><a class="link" data-act="problem">${t("act.open")}</a>`;
+    bar.firstElementChild.style.width = P.failed ? P.pct + "%" : st.ready ? "100%" : "0%";
   }
   const q = [["ws", "q.ws", S.start.widescreen], ["fs", "q.fs", S.start.fullscreen], ["fps", "q.fps", iv("fps_anzeige") === "1"]];
   $("#quick").innerHTML = q.map(([id, k, on]) => `<div class="tog ${on ? "on" : ""}" data-q="${id}"><span class="t">${t(k)}</span><span class="sw"></span></div>`).join("");
@@ -226,11 +280,7 @@ async function play() {
   if (S.status.ready && S.status.stale) {
     const iso = await API.lastIso();
     if (!iso) return openSetup();
-    toast(t("upd.rebuild"), 8000); go("home");
-    Object.assign(P, { active: true, pct: 0, step: "", t0: Date.now(), stepT0: Date.now(), failed: "", log: "" });
-    clearInterval(P.timer); P.timer = setInterval(renderHome, 500); renderHome();
-    try { await API.setup(iso); } catch (er) { setupEvent({ kind: "error", value: String(er) }); }
-    return;
+    return startSetup(iso);   // the start page shows what happens
   }
   if (!S.status.ready) return openSetup();
   S.start.edition = curEd();
@@ -245,7 +295,7 @@ function openSetup() {
     <div class="edh">${t("ed.title")}</div><div class="eds">${edCard("original", "ed.orig")}${edCard("onlineplus", "ed.op")}${edCard("both", "ed.both")}</div>
     <div class="steps"><div><b>1.</b>${t("su.1")}</div><div><b>2.</b>${t("su.2")}</div><div><b>3.</b>${t("su.3")}</div></div>
     <div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn ghost" id="suCancel">${t("cancel")}</button><button class="btn hot" id="suPick">${t("su.pick")}</button></div>`;
-  $("#setup").classList.add("on");
+  dialog("");
   $("#suCancel").onclick = () => $("#setup").classList.remove("on");
   $$("#setupBox .edc").forEach((el) => el.onclick = () => {
     S.start.editions = el.dataset.ed; S.start.edition = el.dataset.ed === "onlineplus" ? "onlineplus" : S.start.edition === "onlineplus" && el.dataset.ed === "original" ? "original" : S.start.edition;
@@ -253,29 +303,99 @@ function openSetup() {
   $("#suPick").onclick = async () => {
     const iso = await API.pickIso();
     if (!iso) return;
-    $("#setup").classList.remove("on"); go("home");
-    Object.assign(P, { active: true, pct: 0, step: "", t0: Date.now(), stepT0: Date.now(), failed: "", log: "" });
-    clearInterval(P.timer); P.timer = setInterval(renderHome, 500); renderHome();
-    try { await API.setup(iso); } catch (e) { setupEvent({ kind: "error", value: String(e) }); }
+    $("#setup").classList.remove("on");
+    startSetup(iso);
   };
 }
 function setupEvent(e) {
   if (e.kind === "pct") P.pct = Math.max(0, Math.min(100, parseInt(e.value, 10) || 0));
-  else if (e.kind === "step") { P.step = e.value; P.stepT0 = Date.now(); }
-  else if (e.kind === "line") P.log = ((P.log || "") + e.value + "\n").slice(-4000);
-  else if (e.kind === "done" || e.kind === "error") {
-    clearInterval(P.timer); P.active = false;
-    if (e.kind === "done") { P.failed = ""; refreshStatus().then(() => toast(t("su.done")));
-      // 22 Dec 2026 (review): an update that replaced the launcher and relinked the game left the OLD launcher running
-      if (S.restartNachSetup) { S.restartNachSetup = false; toast(t("upd.restart"), 3000); setTimeout(() => API.restart(), 2500); } }
-    else {
-      P.failed = e.value;
-      $("#setupBox").innerHTML = `<h3 class="err">${t("su.fail")}</h3><div>${esc(e.value)}</div><div class="logbox" style="max-height:220px">${esc(P.log || "")}</div>
-        <div style="display:flex;justify-content:flex-end;margin-top:14px"><button class="btn hot" id="suOk">${t("su.close")}</button></div>`;
-      $("#setup").classList.add("on"); $("#suOk").onclick = () => $("#setup").classList.remove("on");
-    }
+  else if (e.kind === "step") step(e.value);
+  else if (e.kind === "line") { P.line = String(e.value).trim().slice(0, 90); P.log = ((P.log || "") + e.value + "\n").slice(-4000); }
+  else if (e.kind === "tail") P.log = e.value || P.log;
+  else if (e.kind === "done") {
+    finish(true); P.last = t("act.done.setup", { t: mmss(P.secs) });
+    refreshStatus().then(() => toast(t("su.done")));
+    // 22 Dec 2026 (review): an update that replaced the launcher and relinked the game left the OLD launcher running
+    if (S.restartNachSetup) { S.restartNachSetup = false; toast(t("upd.restart"), 3000); setTimeout(() => API.restart(), 2500); }
+  } else if (e.kind === "error") {
+    finish(false); P.failed = e.value.replace(/\s*\(see (app\/)?build\/[\w.]+\)/, ""); refreshStatus();
+    problem({ kind: "setup", title: t("pr.setup"), en: L.en["pr.setup"], step: P.step, secs: P.secs, msg: e.value.replace(/\s*\(see (app\/)?build\/[\w.]+\)/, ""), log: P.log, retry: async () => { const iso = await API.lastIso(); iso && !/ISO|disc/i.test(e.value) ? startSetup(iso) : openSetup(); } });
   }
   renderHome();
+}
+
+// ---------------- Fehler: was ist los, was kann man tun, wie meldet man es ----------------
+// 30 Dec 2026 (user: "Wenn Fehler kommen sollte direkt eine Verlinkung zu GitHub Issues mit angehängten Logs oder in den Discord"):
+// every error ends here. The logs are packed at once (only on this PC); sending is the player's own click.
+let PR = null;
+const DISCORD = "https://discord.gg/2pG9a8HNSh";
+function dialog(cls) { if (!cls) PR = null; $("#setupBox").className = "panel dialog " + cls; $("#setup").classList.add("on"); }
+function hints(p) {
+  const x = (p.msg || "") + "\n" + (p.log || ""), win = S.status.platform === "windows", deck = S.status.platform === "steamdeck", m = (re) => re.test(x), o = [];
+  if (m(/no space left|not enough space|disk full|os error (28|112)\b/i)) o.push("h.space");
+  if (m(/not TimeSplitters 2|Wrong disc version|Cannot read ISO/i)) return ["h.disc"];
+  if (m(/ISO not found/i)) return ["h.iso"];
+  if (m(/extract the package again|Bundled compiler missing|missing in package/i)) o.push("h.pack");
+  if (m(/out of memory|bad_alloc|\bKilled\b|LLVM ERROR: out/i)) o.push("h.mem");
+  if (win && m(/failed to rename|into (local|global) cache|move its own files/i)) o.push("h.cache");
+  if (p.kind === "update") {
+    if (m(/timed out|timeout|dns|resolve|connect|network|tls|status code|os error 1\d{3,4}\b/i)) o.push("h.net");
+    if (m(/os error (32|33)\b|being used|server is running/i)) o.push("h.inuse");
+  }
+  if (win && m(/blocked a program|virus|access is denied|os error (5|225)\b/i)) o.push("h.av.win", "h.progs");
+  else if (!win && m(/permission denied|read-only file system|os error (13|30)\b/i)) o.push("h.rights");
+  if (m(/Smart App Control/i)) return ["h.sac", "h.report"];
+  if (p.not_started) o.push("h.av.win");
+  if (p.kind === "game" && !o.length) o.push("h.retry", deck ? "h.deck.game" : win ? "h.drv.win" : "h.drv.lin", "h.res");
+  if (!o.length) o.push("h.retry");
+  if (p.kind === "update" && !/not every old file/.test(x)) o.push("h.unchanged");
+  o.push("h.report");
+  return [...new Set(o)];
+}
+function copyText(s) {
+  const a = document.createElement("textarea"); a.value = s; a.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(a); a.select();
+  let ok = false; try { ok = document.execCommand("copy"); } catch (_) {}
+  a.remove(); if (navigator.clipboard) navigator.clipboard.writeText(s).catch(() => {});
+  return ok;
+}
+
+function problem(p) {
+  PR = p; p.rep = null; p.sent = ""; if (p.kind !== "other") { S.problem = p; renderHome(); }   // stays on the start page after the window is closed
+  renderProblem(); dialog("prob" + (p.kind === "other" ? " calm" : ""));
+  const f = $("#setupBox .rbtn, #setupBox .btn.hot"); if (f) f.focus();
+  API.reportMake(p.kind, p.en || p.title, p.step || "", p.msg || "").then((r) => (p.rep = r), (e) => (p.repErr = String(e))).then(() => { if (PR === p) renderProblem(); });
+}
+function renderProblem() {
+  const p = PR, r = p.rep, other = p.kind === "other", keep = document.activeElement && document.activeElement.id;
+  const facts = r ? `<div class="facts"><div><small>${t("pr.ver")}</small>${esc(S.status.version)}</div><div><small>${t("pr.game.v")}</small>${esc(r.built)}</div><div><small>${t("pr.sys")}</small>${esc(r.system)}</div><div><small>${t("pr.gfx")}</small>${esc(r.graphics)}</div></div>` : "";
+  let mid;
+  if (p.sent) mid = `<ol class="next"><li class="ok"><b>${t("pr.n1")}</b><small>${esc(r.name)}</small></li><li class="ok"><b>${t("pr.n2." + p.sent)}</b></li><li><b>${t("pr.n3." + p.sent)}</b></li></ol>
+      ${S.status.platform === "steamdeck" ? `<p class="tip">${t("pr.deck")}</p>` : ""}
+      <div class="acts"><button class="btn hot" id="prShow">${t("pr.show")}</button><button class="btn" id="prCopy">${t("pr.copy")}</button><button class="btn" id="prPage">${t("pr.page")}</button><span class="sp"></span><button class="btn ghost" id="prBack">${t("pr.back")}</button><button class="btn ghost" id="prClose">${t("pr.close")}</button></div>`;
+  else mid = `${p.msg ? `<div class="msg">${esc(p.msg)}</div>` : ""}
+      ${S.update && !S.status.managed ? `<p class="tip">${esc(t("pr.newer", { v: S.update }))}</p>` : ""}
+      ${other ? "" : `<h4>${t("pr.do")}</h4><ul class="do">${hints(p).map((h) => `<li>${esc(t(h))}</li>`).join("")}</ul>`}
+      ${other ? facts : ""}
+      <h4>${t("pr.rep")}</h4><p class="note">${p.repErr ? `<span class="err">${esc(t("pr.nozip", { e: p.repErr }))}</span>` : t("pr.rep.s")}</p>
+      <div class="two"><button class="rbtn gh" id="prGh" ${r || p.repErr ? "" : "disabled"}><b>${t("pr.gh")}</b><small>${r || p.repErr ? t("pr.gh.s") : t("pr.wait")}</small></button>
+        <button class="rbtn dc" id="prDc" ${r || p.repErr ? "" : "disabled"}><b>${t("pr.dc")}</b><small>${r || p.repErr ? t("pr.dc.s") : t("pr.wait")}</small></button></div>
+      ${p.log ? `<details${p.logOpen ? " open" : ""} id="prLog"><summary>${t("pr.log")}</summary><div class="logbox">${esc(p.log)}</div></details>` : ""}
+      ${r ? `<details><summary>${t("pr.what")} (${r.files.length})</summary><div class="logbox">${esc(r.files.join(", "))}\n\n${esc(r.text)}</div></details>` : ""}
+      <div class="acts">${p.retry ? `<button class="btn hot" id="prAgain">${t("pr.again")}</button>` : ""}<span class="sp"></span><button class="btn ghost" id="prClose">${t("pr.close")}</button></div>`;
+  $("#setupBox").innerHTML = `<header><i></i><div><h2>${esc(p.title)}</h2><p>${other ? t("pr.other.s") : [p.step ? `${t("pr.step")}: <b>${esc(stepName(p.step))}</b>` : "", p.secs ? t("pr.after", { t: mmss(p.secs) }) : "", p.code ? `Code ${p.code < 0 ? "0x" + (p.code >>> 0).toString(16).toUpperCase() : p.code}` : ""].filter(Boolean).join(" · ")}</p></div></header><div class="in">${mid}</div>`;
+  const on = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };
+  const close = () => { $("#setup").classList.remove("on"); PR = null; };
+  const send = (to) => { const url = to === "dc" ? DISCORD : r ? r.url : API.URLS.repo + "/issues/new";
+    if (r) { copyText(to === "dc" ? r.discord : r.text); API.reportShow(r.name).catch(() => {}); }
+    setTimeout(() => API.openUrl(url), r ? 700 : 0);
+    if (r) { p.sent = to; renderProblem(); } };
+  on("#prGh", () => send("gh")); on("#prDc", () => send("dc")); on("#prClose", close);
+  on("#prAgain", () => { close(); S.problem = null; renderHome(); p.retry(); });
+  on("#prShow", () => API.reportShow(r.name).catch((e) => toast(String(e))));
+  on("#prCopy", () => { copyText(p.sent === "dc" ? r.discord : r.text); toast(t("pr.copied")); });
+  on("#prPage", () => API.openUrl(p.sent === "dc" ? DISCORD : r.url)); on("#prBack", () => { p.sent = ""; renderProblem(); });
+  const l = $("#prLog"); if (l) l.addEventListener("toggle", () => (p.logOpen = l.open));
+  if (keep && keep.startsWith("pr") && $("#" + keep)) $("#" + keep).focus();
 }
 
 // ---------------- Online ----------------
@@ -574,7 +694,7 @@ function field(f) {
   if (f.type === "note") return `<p class="note">${t(f.label)}</p>`;
   if (f.type === "actions") return `<div class="field"><div class="lab"><span>${t("s.setupAgain")}</span></div><small class="note">${t("s.setupAgain.s")}</small>
       <div class="seg" style="margin-top:10px"><button data-act="setup">${t("s.setupAgain")}</button>${S.status.platform !== "windows" ? `<button data-act="shortcut">${t("s.shortcut")}</button>` : ""}
-      <button data-act="folder">${t("s.folder")}</button><button data-act="config">${t("s.cfg")}</button><button data-act="log">${t("s.log")}</button></div></div>`;
+      <button data-act="folder">${t("s.folder")}</button><button data-act="config">${t("s.cfg")}</button><button data-act="log">${t("s.log")}</button><button data-act="report" class="on">${t("s.report")}</button></div></div>`;
   if (f.type === "tog") { const sub = L[lang][f.label + ".s"] && !f.nosub ? `<small>${t(f.label + ".s")}</small>` : "";
     return `<div class="tog ${isOn(f.k) ? "on" : ""}" data-k="${f.k}"><span class="t">${t(f.label)}${sub}</span><span class="sw"></span></div>`; }
   if (f.type === "seg") { const v = String(getV(f.k));
@@ -621,7 +741,8 @@ function wire() {
       if (k === "fenster_hz" && +sg.dataset.v > 60 && !(+getV("zwischenbilder") > 0)) setV("zwischenbilder", "1");
       if (k === "zwischenbilder" && !(+sg.dataset.v > 0)) setV("fenster_hz", "60");
       if (k === "sprache") { lang = detectLang(); applyLang(); } else renderSettings(); return; }
-    const ac = e.target.closest("[data-act]"); if (ac) { const a = ac.dataset.act; if (a === "setup") openSetup(); else if (a === "shortcut") API.shortcut().then(() => toast("✓")); else API.open(a); }
+    const ac = e.target.closest("[data-act]"); if (ac) { const a = ac.dataset.act; if (a === "setup") openSetup(); else if (a === "report") problem({ kind: "other", title: t("pr.other"), en: "Problem" });
+      else if (a === "problem") { if (S.problem) { PR = S.problem; PR.sent = ""; renderProblem(); dialog("prob"); } } else if (a === "updcheck") autoUpdate(); else if (a === "shortcut") API.shortcut().then(() => toast("✓")); else API.open(a); }
   });
   document.addEventListener("input", (e) => {
     const r = e.target.closest("#setBody input[type=range]");
@@ -646,17 +767,22 @@ function wire() {
   document.addEventListener("keydown", (e) => {
     if (e.target.closest("input")) return;
     if (e.key === "Enter" && $("#v-home").classList.contains("on") && !$(".overlay.on")) play();
-    if (e.key === "Escape") $$(".overlay.on").forEach((o) => o.id !== "setup" && o.classList.remove("on"));
+    if (e.key === "Escape") $$(".overlay.on").forEach((o) => (o.id !== "setup" || PR) && o.classList.remove("on"));
+    // arrow keys move between the buttons of an open window (Steam Deck: D-pad as arrow keys)
+    const ov = $(".overlay.on");
+    if (ov && /^Arrow/.test(e.key)) { const b = $$("button:not(:disabled), summary, .edc", ov), i = b.indexOf(document.activeElement); if (b.length) { b[(i + (/Right|Down/.test(e.key) ? 1 : -1) + b.length) % b.length].focus(); e.preventDefault(); } }
   });
   API.on("setup", setupEvent);
   API.on("game", (g) => {
-    S.running = g.state === "running"; renderHome();
-    if (g.state === "exited") nachSpielNeuLaden();
-    if (g.state === "exited" && g.code && g.tail) {
-      $("#setupBox").innerHTML = `<h3 class="err">${g.not_started ? t("nostart.t") : t("toast.exit", { c: g.code })}</h3>${g.not_started ? `<p>${esc(t("nostart.p"))}</p>` : ""}<div class="logbox" style="max-height:260px">${esc(g.tail)}</div>
-        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px"><button class="btn" data-act="log">${t("s.log")}</button><button class="btn hot" id="exOk">OK</button></div>`;
-      $("#setup").classList.add("on"); $("#exOk").onclick = () => $("#setup").classList.remove("on");
-    } else if (g.state === "exited" && g.code) toast(t("toast.exit", { c: g.code }), 6000);
+    S.running = g.state === "running"; clearInterval(S.runTimer);
+    if (S.running) { S.runT0 = Date.now(); S.problem = null; P.last = null; P.failed = ""; S.runTimer = setInterval(renderHome, 1000); } else S.runT0 = 0;
+    renderHome();
+    if (g.state !== "exited") return;
+    nachSpielNeuLaden();
+    // 4, 5, 6: the start script has said why; 130, 137, 143: ended from outside (Ctrl+C, task manager, shutdown)
+    if (!g.code || g.own || [130, 137, 143].includes(g.code)) return;
+    problem({ kind: "game", not_started: g.not_started, title: t(g.not_started ? "nostart.t" : g.secs < 20 ? "pr.quick" : "pr.game"), en: g.not_started ? L.en["nostart.t"] : g.secs < 20 ? L.en["pr.quick"] : L.en["pr.game"],
+      code: g.code, secs: g.secs, msg: g.not_started ? (g.tail || "").split("\n").filter((l) => !/^\[launcher\] the game did not start/.test(l)).slice(0, 3).join("\n") : "", log: g.tail, retry: play });
   });
 }
 
@@ -665,43 +791,46 @@ function wire() {
 // Updates that need a new setup ("critical") ask first. After a "rebuild" update the game is linked again with the
 // disc image remembered from the last setup.
 async function autoUpdate() {
-  let u; try { u = await API.updateCheck(); } catch (_) { return; }
+  let u; try { u = await API.updateCheck(); } catch (e) { u = { error: String(e) }; }
+  S.updErr = (u && u.error) || ""; renderHome();
   if (!u || !u.available || S.running || P.active) return;
   S.update = "v" + u.version; renderHome();
   if (u.critical) {
     $("#setupBox").innerHTML = `<h3>${t("news.update")}</h3><p>${esc(t("upd.crit", { v: u.version }))}</p>${u.notes ? `<div class="body">${md(u.notes)}</div>` : ""}
       <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px"><button class="btn ghost" id="updLater">${t("upd.later")}</button><button class="btn hot" id="updNow">${t("upd.now")}</button></div>`;
-    $("#setup").classList.add("on");
+    dialog("");
     $("#updLater").onclick = () => $("#setup").classList.remove("on");
     $("#updNow").onclick = () => { $("#setup").classList.remove("on"); installUpdate(u); };
     return;
   }
   installUpdate(u);
 }
+let UPDINFO = null;
 function installUpdate(u) {
-  // 22 Dec 2026 (review): the note vanished after 60 s while a big download can take minutes, and Play stayed usable while
-  // files were being replaced. The note now stays with the progress, and Play / Setup wait for the update.
-  toast(t("upd.run"), 3600000); S.updating = true; renderHome();
-  API.on("update", async (e) => {
-    if (e.kind === "pct") { toast(t("upd.run") + " " + (parseInt(e.value, 10) || 0) + " %", 3600000); return; }
-    if (e.kind === "done" || e.kind === "error") { S.updating = false; }
-    if (e.kind === "done") {
-      toast(t("upd.done", { v: u.version }), 7000);
-      S.update = ""; await refreshStatus(); renderHome();
-      const flags = String(e.value || "");
-      if (flags.includes("rebuild")) {
-        const iso = await API.lastIso();
-        S.restartNachSetup = flags.includes("restart");
-        if (iso) { toast(t("upd.rebuild"), 8000); go("home");
-          Object.assign(P, { active: true, pct: 0, step: "", t0: Date.now(), stepT0: Date.now(), failed: "", log: "" });
-          clearInterval(P.timer); P.timer = setInterval(renderHome, 500); renderHome();
-          try { await API.setup(iso); } catch (er) { setupEvent({ kind: "error", value: String(er) }); }
-        } else openSetup();
-      }
-      if (flags.includes("restart") && !flags.includes("rebuild")) { toast(t("upd.restart"), 3000); setTimeout(() => API.restart(), 2500); }
-    } else if (e.kind === "error") toast(t("upd.fail", { e: e.value }), 9000);
-  });
-  API.updateInstall().catch((er) => { S.updating = false; toast(t("upd.fail", { e: String(er) }), 9000); });
+  // 22 Dec 2026 (review): Play / Setup wait while files are replaced. 30 Dec 2026: the steps are on the start page like those of the setup.
+  UPDINFO = u; S.updating = true; begin("update");
+  if (!installUpdate.on) { installUpdate.on = true; API.on("update", updateEvent); }
+  API.updateInstall().catch((er) => updateEvent({ kind: "error", value: String(er) }));
+}
+async function updateEvent(e) {
+  const u = UPDINFO;
+  if (e.kind === "pct") P.pct = Math.max(0, Math.min(100, parseInt(e.value, 10) || 0));
+  else if (e.kind === "step") step(t("us." + e.value));
+  else if (e.kind === "bytes") { const [a, b] = String(e.value).split("/").map((x) => (+x / 1048576)); P.bytes = `${a.toFixed(0)} / ${b.toFixed(0)} MB`; }
+  else if (e.kind === "error") {
+    finish(false); S.updating = false; P.failed = t("pr.update");
+    problem({ kind: "update", title: t("pr.update"), en: L.en["pr.update"] + " (" + u.version + ")", step: P.step, secs: P.secs, msg: e.value, retry: () => installUpdate(u) });
+  } else if (e.kind === "done") {
+    finish(true); S.updating = false; P.last = t("act.done.update", { v: u.version, t: mmss(P.secs) });
+    S.update = ""; await refreshStatus();
+    const flags = String(e.value || ""), rebuild = flags.includes("rebuild") || (S.status.ready && S.status.stale);
+    if (rebuild) {
+      const iso = await API.lastIso();
+      S.restartNachSetup = flags.includes("restart");
+      if (iso) startSetup(iso); else openSetup();
+    } else if (flags.includes("restart")) { toast(t("upd.restart"), 3000); setTimeout(() => API.restart(), 2500); }
+  }
+  renderHome();
 }
 
 // 22 Dec 2026 (review): the game menu can change the render scale too (Display -> Internal resolution). The launcher kept

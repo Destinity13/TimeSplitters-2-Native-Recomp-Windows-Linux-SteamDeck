@@ -5,6 +5,18 @@
 Every runtime build gets a number (`pcNNN`). Only builds that changed something visible are listed; the bug details
 are in [FINDINGS](FINDINGS.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md).
 
+## 1.6.9 (not released yet): a launcher that says what happens, reports with logs
+
+| Area | What changed | Checked |
+|---|---|---|
+| **New files, old game** (#66) | the package carries the files, the game itself is built on the player's PC. When another launcher (QuiverLauncher) or the player copied a new package over the old folder, the old game kept running with the new files and our launcher said "Game is ready". Only updates by our launcher or RecompLauncher built it again. Now every start compares `BUILD_ID` with `BUILT_FOR`: the launcher shows "Build again", the start scripts and `--play` build it once and then start | Linux: 1.5.5 USA and 1.6.7 PAL with the new files copied over them: built once, 59.93 fps, second start without a build, saves kept. Windows script: 5 of 5 cases of the check |
+| **Launcher: what is happening** | setup and update show every step with its time, downloads their size. Before, an update was one short note | real launcher, Linux |
+| **Launcher: errors** | one window for every error: what went wrong, at which step, what you can do (own hints for Windows, Linux and Steam Deck; full drive, antivirus, wrong disc image, no connection and more are recognised in the logs). It stays on the start page until it is solved | failed setup, crash, failed update |
+| **Report a problem** | one click packs all logs into a zip, opens a GitHub issue that is already filled in (version, system, graphics card, step, the lines that matter) or our Discord with the text copied. Names, IP addresses, passwords and folders are taken out, nothing is posted by itself. The button is always there, for wrong pictures or sound too | 12 of 12 cases of private data |
+| **Setup: the last step fails with "failed to rename compilation results"** (#66) | the compiler could not move its own files in its cache folder (a known Zig problem on Windows, often an antivirus). The setup only had other ways for a last step that hangs. It takes them here too now: a fresh cache, then the temp folder of the system | failure put in on purpose, real builds |
+| **launcher.log** | the launcher keeps its own log now (`app/build/launcher.log`) | |
+| **Failed updates** | when one file could not be replaced the update stopped half-way with old and new files mixed, and the launcher said that nothing was changed. Now every old file is put back | unit test and a real package |
+
 ## 30 December 2026: 1.6.8 zoom, online join, AMD on Windows, start errors, RecompLauncher
 
 | Area | What changed | Checked |

@@ -136,6 +136,10 @@ we want to fix.
 
 ## Reporting a bug
 
+**The quick way (from 1.6.9):** press **Report a problem** in the launcher, bottom right, or in the window that opens when something fails. It packs all logs into one zip (names, IP addresses and folders are taken out), opens a GitHub issue that is already filled in and shows you the zip. Drag it into the text box and send it. The second button does the same for our Discord.
+
+By hand:
+
 Open an [issue](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/issues) with:
 
 - what happened, and where in the game

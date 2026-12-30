@@ -1,0 +1,71 @@
+name: windows-launcher
+# The launcher on a real Windows, without the game: its own tests, then every window clicked through with a small stand-in for
+# the game (launcher/tests/windows_gui.py). A push tests the launcher of the sources in the last published package, a new
+# release tests exactly the package that players download.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['launcher/src-tauri/**', 'launcher/ui/**', 'launcher/tests/**', '.github/workflows/windows-launcher.yml']
+  release:
+    types: [published]
+permissions:
+  contents: read
+jobs:
+  launcher:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests of the launcher
+        if: github.event_name != 'release'
+        working-directory: launcher/src-tauri
+        run: cargo test --release -- --skip query_local_server
+      - name: Build the launcher
+        if: github.event_name != 'release'
+        working-directory: launcher/src-tauri
+        run: cargo build --release --features tauri/custom-protocol
+      - name: Package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release download $TAG -R "$GITHUB_REPOSITORY" -p 'TS2-Recomp-*-windows-x86_64.zip' -D dl
+          7z x -bso0 -bsp0 dl/*.zip -opkg
+          P=$(dirname "$(find pkg -maxdepth 3 -name TS2-Launcher.exe | head -1)"); echo "PKG=$P" >> "$GITHUB_ENV"; cat "$P/VERSION"
+          if [ "$GITHUB_EVENT_NAME" != release ]; then
+            cp launcher/src-tauri/target/release/ts2-launcher.exe "$P/TS2-Launcher.exe"
+            # start scripts before 1.6.9 did not hand the game's exit code to the launcher
+            S="$P/app/tools/release/TS2-Recomp.ps1"
+            grep -q "TS2_DIRECT -eq '1' -or" "$S" || sed -i "s/if (\$env:TS2_DIRECT -eq '1') { exit \$script:gameCode }/if (\$env:TS2_DIRECT -eq '1' -or \$env:TS2_LAUNCHER -eq '1') { exit \$script:gameCode }/; s/    if (\$schnell) {/    if (\$schnell -and \$env:TS2_LAUNCHER -ne '1') {/" "$S"
+            grep -c "TS2_LAUNCHER -eq '1') { exit" "$S"
+          fi
+      - name: Stand-in for the game
+        run: |
+          cat > standin.rs <<'R'
+          use std::path::Path;
+          fn main() {
+              println!("[ts2gs] GL: Stand-in GPU | 4.6.0");
+              println!("[diag] Crystal Cut test | edition original");
+              let me = std::env::current_exe().unwrap();
+              let how = std::fs::read_to_string(me.parent().unwrap().parent().unwrap().join(Path::new("standin.txt"))).unwrap_or_default();
+              std::thread::sleep(std::time::Duration::from_secs(3));
+              std::process::exit(if how.trim() == "crash" { -1073741819 } else { 0 });
+          }
+          R
+          rustc -O standin.rs -o standin.exe
+          echo "TS2_STANDIN=$(cygpath -w "$PWD/standin.exe")" >> "$GITHUB_ENV"
+      - name: Click through the launcher
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          python -m pip install -q playwright
+          python launcher/tests/windows_gui.py "$PKG" shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: launcher-windows
+          path: shots
