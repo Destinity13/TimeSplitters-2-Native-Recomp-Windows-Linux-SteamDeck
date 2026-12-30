@@ -10547,8 +10547,15 @@ namespace
                     g_lobbyScreenTick.store(g_ps2xInputTick.load(std::memory_order_relaxed) + 1u);
                     if (s_vollMenu && s_vollMenu < PS2_RAM_SIZE - 0x400u)
                     {
-                        if (ts2fig::cursorOben.exchange(false)) { const int32_t null = 0; std::memcpy(r + ((s_vollMenu + 0x398u) & PS2_RAM_MASK), &null, 4); }
-                        if (ts2fig::cursorZurueck) { ts2fig::cursorZurueck = false; const int32_t fz = ts2lobby::figurZeile(); if (fz >= 0) std::memcpy(r + ((s_vollMenu + 0x398u) & PS2_RAM_MASK), &fz, 4); }
+                        // cursor onto a row like the game's own 0x2530E0: the index alone left the bar (item flag 0x10) on the old row
+                        const auto cursorAuf = [&](int32_t zeile) {
+                            auto adr = [&](uint32_t x) { return r + (x & (PS2_RAM_SIZE - 4u)); };
+                            uint32_t it; std::memcpy(&it, adr(s_vollMenu + 0x38Cu), 4); it &= PS2_RAM_MASK;
+                            for (int32_t k = 0; k < 64 && it >= 0x100000u; ++k)
+                            { uint32_t f; std::memcpy(&f, adr(it + 0x28u), 4); f = k == zeile ? (f | 0x10u) : (f & ~0x10u); std::memcpy(adr(it + 0x28u), &f, 4); std::memcpy(&it, adr(it + 4u), 4); it &= PS2_RAM_MASK; }
+                            std::memcpy(adr(s_vollMenu + 0x398u), &zeile, 4); };
+                        if (ts2fig::cursorOben.exchange(false)) cursorAuf(0);
+                        if (ts2fig::cursorZurueck) { ts2fig::cursorZurueck = false; const int32_t fz = ts2lobby::figurZeile(); if (fz >= 0) cursorAuf(fz); }
                         int32_t z; std::memcpy(&z, r + ((s_vollMenu + 0x398u) & PS2_RAM_MASK), 4); ts2lobby::cursorZeile(z);
                     }
                     if (!ts2fig::da.load())
