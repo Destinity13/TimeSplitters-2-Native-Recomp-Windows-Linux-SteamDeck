@@ -1,5 +1,11 @@
 [
   {
+    "date": "2026-12-30T14:00:00Z",
+    "title": "1.6.9: the launcher update",
+    "tag": "Release",
+    "body": "- **Every step is visible** when the game is built or updated\n- **Real error messages:** what went wrong, at which step and what you can do about it\n- **Report a problem:** one click packs your logs and opens a filled in GitHub issue or our Discord. Nothing is posted until you send it yourself\n- If another launcher swapped the files, your old game is noticed and built again\n- The setup tries another folder when Windows blocks the last step\n\n[Full patch notes](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/blob/main/news/2026-12-30-patch-notes-1-6-9.md)"
+  },
+  {
     "date": "2026-12-30T08:00:00Z",
     "title": "1.6.8: zoom, online and AMD fixes",
     "tag": "Release",

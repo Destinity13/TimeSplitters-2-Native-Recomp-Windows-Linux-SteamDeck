@@ -5,7 +5,7 @@
 Every runtime build gets a number (`pcNNN`). Only builds that changed something visible are listed; the bug details
 are in [FINDINGS](FINDINGS.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md).
 
-## 1.6.9 (not released yet): a launcher that says what happens, reports with logs
+## 30 December 2026: 1.6.9 a launcher that says what happens, reports with logs
 
 | Area | What changed | Checked |
 |---|---|---|
