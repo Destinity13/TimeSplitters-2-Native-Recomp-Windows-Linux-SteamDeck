@@ -10,7 +10,7 @@ Windows, Linux and Steam Deck · USA and PAL disc · online co-op for 4 PCs · c
 [![Discord](https://img.shields.io/badge/Discord-join%20us-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/2pG9a8HNSh)
 [![Steam Deck](https://img.shields.io/badge/Steam%20Deck-60%20fps-1a9fff?style=for-the-badge&logo=steamdeck&logoColor=white)](#play-it)
 [![Achievements](https://img.shields.io/badge/achievements-98-f2c230?style=for-the-badge)](docs/ACHIEVEMENTS.md)
-[![1.6](https://img.shields.io/badge/1.6-own%20renderer-e05d44?style=for-the-badge)](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/tag/v1.6.9)
+[![1.6](https://img.shields.io/badge/1.6-own%20renderer-e05d44?style=for-the-badge)](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/tag/v1.6.10)
 
 <a href="https://recomplauncher.com/game/timesplitters-2-native-recomp-windows-linux-steamdeck"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
@@ -28,9 +28,10 @@ Windows, Linux and Steam Deck · USA and PAL disc · online co-op for 4 PCs · c
 </div>
 
 > [!IMPORTANT]
-> **New: 1.6.9** the launcher shows every step, tells you what to do when something fails and packs your logs for a report with one click. [Patch notes](news/2026-12-30-patch-notes-1-6-9.md)<br>
+> **New: 1.6.10** LAN and online made easy: the launcher finds servers in your own network and opens Co-op Story or Arcade in the game directly. [Patch notes](news/2026-12-30-patch-notes-1-6-10.md)<br>
+> **1.6.9** the launcher shows every step, tells you what to do when something fails and packs your logs for a report with one click. [Patch notes](news/2026-12-30-patch-notes-1-6-9.md)<br>
 > **1.6.8** no more jumping zoom, no more freeze when you join a match, fixes for AMD cards on Windows and for PCs where the game did not start. [Patch notes](news/2026-12-30-patch-notes-1-6-8.md) · Before that: [1.6.6](news/2026-12-24-patch-notes-1-6-6.md), a lot faster on the Steam Deck and older graphics cards<br>
-> **Crystal Cut 1.6 is out: The Renderer Update.** The PCSX2 graphics are gone, every pixel now comes from our own native renderer. 4x at a locked 60 fps, 69 to 89 % less GPU work, up to 6x resolution, Steam Deck at 60, micro stutter fixed. [Download](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/tag/v1.6.9) · [Patch notes](news/2026-12-20-patch-notes-1-6-0.md)<br>
+> **Crystal Cut 1.6 is out: The Renderer Update.** The PCSX2 graphics are gone, every pixel now comes from our own native renderer. 4x at a locked 60 fps, 69 to 89 % less GPU work, up to 6x resolution, Steam Deck at 60, micro stutter fixed. [Download](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/tag/v1.6.10) · [Patch notes](news/2026-12-20-patch-notes-1-6-0.md)<br>
 > **Play it on [RecompLauncher](https://recomplauncher.com)** and your unlocks show up on your RecompLauncher profile too.<br>
 > **[Join the Discord](https://discord.gg/2pG9a8HNSh)** for test builds, quick help and people to play online with.
 
@@ -266,7 +267,7 @@ Everything we found, including what can't be played: [1.3.0 patch notes](news/20
 | **Do I need PCSX2?** | No. Everything the game needs is in the package. |
 | **Is it an emulator with extra steps?** | No. The game code is translated to C++ once and built for your PC, VU1 and IOP too. See [Not emulated. Recompiled.](#not-emulated-recompiled) |
 | **Why does it compile on my PC?** | The translated game code comes from your disc and must not be shared. Your PC turns your disc into your build, once. |
-| **How do I play online?** | Pick Online+ in the launcher, then Online+ in the main menu: Quick Match, Server Browser or Create Game. |
+| **How do I play online?** | Launcher, **Online**, pick a server, then **Play Co-op Story** or **Play Arcade**. [Step by step](docs/GUIDE.md#playing-online), also for two PCs in one network. |
 | **Windows blocks the launcher or the setup stops at "Recompiling"** | That is Smart App Control (Windows 11). Your build is compiled on your own PC, so it can never be signed. Turn it off: Windows Security, App & browser control, Smart App Control, Off. Then start the setup again. |
 | **My PC is old, will it run?** | Very likely. Pick the Weak PC preset in the launcher or the game menu. See the [guide](docs/GUIDE.md#weak-pcs). |
 | **Where do I get help?** | On our [Discord](https://discord.gg/2pG9a8HNSh). Bug reports go to [GitHub Issues](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/issues) with `app/build/play.log`. |

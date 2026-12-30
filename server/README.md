@@ -12,8 +12,9 @@ much better ping on a US gateway.
 
 ## The easy way
 
-In the launcher, press the button to start a gateway on your PC. Open port 27713 (TCP and UDP) on your router, then
-give your friends your address. They add it under Gateways in the launcher or in the game.
+In the launcher open **Online** and press **Start server** under *Host your own server*. PCs in the same network find it by
+themselves. For friends outside, open port 27713 (TCP and UDP) on your router and give them your public address. They add it
+under **Direct address** in the launcher or under **Gateways** in the game.
 
 ## On a server
 

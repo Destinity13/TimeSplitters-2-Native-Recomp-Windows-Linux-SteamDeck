@@ -8,14 +8,16 @@ game's own menus.
 
 ## For players
 
-1. In the launcher pick **Online+** (or install both editions and switch between them).
-2. Set your nickname in the launcher or in the game. No account, no e-mail.
-3. Start the game and pick **Online+** in the main menu:
-   - **Quick Match**: into the fullest open game
-   - **Server Browser**: every open game on the gateway with host, map, mode, players and ping
-   - **Create Game**: your own lobby
-   - **Gateways**: pick which gateway you play on
-4. In the lobby: pick your character, ready up, vote on the map. The host sets up the match and presses Start.
+1. In the launcher open **Online**, set your nickname and pick a server. No account, no e-mail.
+2. Press **Play Co-op Story** or **Play Arcade**. After the profile the game opens the matching list by itself. In the main menu
+   they are called **Co-op Story** and **Multiplayer**:
+   - **Co-op Story**: **Create Co-op Game**, or join one from the list
+   - **Multiplayer**, **Quick Match**: into the fullest open game
+   - **Multiplayer**, **Server Browser**: every open game with host, map, mode, players and ping, and **Create Game**
+   - **Multiplayer**, **Gateways**: pick which server you play on
+3. In the lobby: press **Ready**. The host picks the level or the match settings and starts once everyone is ready.
+
+Step by step, also for two PCs in one network: [Guide](GUIDE.md#playing-online)
 
 | Mode | Players |
 |---|---|
@@ -39,7 +41,7 @@ A gateway is a small relay server. It passes the game traffic between the player
 
 - **Official EU gateway:** built into the launcher and the game, so you can play right away. We sponsor it for now as a
   proof of concept. It runs in Europe because the tests had to run from here, so players far away see a higher ping.
-- **Your own gateway:** one button in the launcher starts one on your PC, or run `ts2-server` on any Windows or Linux
+- **Your own gateway:** one button in the launcher starts one on your PC, PCs in the same network find it by themselves, or run `ts2-server` on any Windows or Linux
   machine or a small VPS. Open port 27713 for TCP and UDP. [How to host](../server/README.md)
 - **Public list:** [server/servers.txt](../server/servers.txt). Running a gateway that is on most of the time? Add it
   with a pull request.

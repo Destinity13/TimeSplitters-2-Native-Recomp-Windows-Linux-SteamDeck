@@ -23,12 +23,12 @@ const L = {
     "on.c.name": "Server", "on.c.players": "Spieler", "on.c.ping": "Ping",
     "on.direct": "Direkte Adresse (host oder host:port)", "on.add": "Hinzufügen",
     "on.you": "Dein Spielername", "on.anon": "Anonym beitreten", "on.anonNote": "Zufallsname pro Sitzung, kein Online+-Rang, keine Statistik.", "on.name": "Name (max. 15 Zeichen)", "on.nameNote": "So sehen dich die anderen in der Lobby.",
-    "on.pick": "Wähle links einen Server aus.", "on.join": "Beitreten", "on.joinPlay": "Beitreten & Spielen",
-    "on.how1": "Spiel startet und verbindet sich mit dem Server", "on.how2": "Im Spiel öffnet sich der Server Browser mit allen offenen Spielen", "on.how3": "Koop-Story oder Arcade anwählen und beitreten, oder selbst ein Spiel erstellen",
+    "on.pick": "Wähle links einen Server aus.", "on.join": "Beitreten", "on.coop": "Koop-Story spielen", "on.arcade": "Arcade spielen", "on.lan": "LAN",
+    "on.how1": "Alle Mitspieler wählen denselben Server und dieselbe Schaltfläche", "on.how2": "Nach dem Profil öffnet das Spiel die passende Liste", "on.how3": "Einer erstellt dort ein Spiel, die anderen treten bei und drücken Ready",
     "on.offline": "Nicht erreichbar", "on.full": "Voll", "on.pwTitle": "Server-Passwort",
     "on.host": "Eigenen Server hosten", "on.h.name": "Servername", "on.h.pw": "Passwort (optional)",
-    "on.h.start": "Server starten", "on.h.stop": "Server stoppen", "on.h.note": "Port 27713 TCP+UDP im Router freigeben, damit Freunde von außen beitreten können.",
-    "on.h.running": "Dein Server läuft auf Port 27713.", "on.loading": "Server werden abgefragt …", "on.empty": "Keine Server gefunden.",
+    "on.h.start": "Server starten", "on.h.stop": "Server stoppen", "on.h.note": "Für PCs im selben Netzwerk reicht der Start. Für Freunde von außen Port 27713 TCP+UDP im Router freigeben.",
+    "on.h.running": "Dein Server läuft auf Port 27713.", "on.h.lan": "PCs im selben Netzwerk sehen ihn in ihrer Serverliste. Falls nicht, dort diese direkte Adresse eintragen:", "on.h.fw": "Bleibt er dort unerreichbar, blockt die Firewall dieses PCs Port 27713 (TCP und UDP).", "on.copy": "Kopieren", "on.copied": "Adresse kopiert", "on.loading": "Server werden abgefragt …", "on.empty": "Keine Server gefunden.",
     "news.title": "News", "news.sub": "Updates, Releases und Ankündigungen direkt aus dem Projekt.", "news.offline": "News konnten nicht geladen werden (offline?).",
     "news.open": "Auf GitHub ansehen", "news.update": "Update verfügbar", "upd.managed": "RecompLauncher hält das Spiel aktuell", "news.latest": "Neueste Meldung", "upd.run": "Update wird installiert …", "upd.done": "Update auf {v} installiert. Spielstände wurden vorher gesichert.", "upd.fail": "Update fehlgeschlagen: {e} – nichts wurde verändert.",
     "upd.crit": "Großes Update {v}: Das Spiel muss neu eingerichtet werden (dauert ein paar Minuten). Spielstände bleiben erhalten und werden vorher gesichert.", "upd.now": "Jetzt aktualisieren", "upd.later": "Später",
@@ -88,12 +88,12 @@ const L = {
     "on.c.name": "Server", "on.c.players": "Players", "on.c.ping": "Ping",
     "on.direct": "Direct address (host or host:port)", "on.add": "Add",
     "on.you": "Your player name", "on.anon": "Join anonymously", "on.anonNote": "Random name every session, no Online+ rank, no stats.", "on.name": "Name (max. 15 characters)", "on.nameNote": "This is how others see you in the lobby.",
-    "on.pick": "Pick a server on the left.", "on.join": "Join", "on.joinPlay": "Join & play",
-    "on.how1": "The game starts and connects to the server", "on.how2": "The game opens the Server Browser with every open game", "on.how3": "Pick a co-op or arcade game and join, or create your own",
+    "on.pick": "Pick a server on the left.", "on.join": "Join", "on.coop": "Play Co-op Story", "on.arcade": "Play Arcade", "on.lan": "LAN",
+    "on.how1": "Everyone picks the same server and the same button", "on.how2": "After the profile the game opens the matching list", "on.how3": "One player creates a game there, the others join it and press Ready",
     "on.offline": "Unreachable", "on.full": "Full", "on.pwTitle": "Server password",
     "on.host": "Host your own server", "on.h.name": "Server name", "on.h.pw": "Password (optional)",
-    "on.h.start": "Start server", "on.h.stop": "Stop server", "on.h.note": "Open port 27713 TCP+UDP on your router so friends can join from outside.",
-    "on.h.running": "Your server is running on port 27713.", "on.loading": "Querying servers …", "on.empty": "No servers found.",
+    "on.h.start": "Start server", "on.h.stop": "Stop server", "on.h.note": "For PCs in the same network, starting it is enough. For friends from outside, open port 27713 TCP+UDP on your router.",
+    "on.h.running": "Your server is running on port 27713.", "on.h.lan": "PCs in the same network see it in their server list. If not, enter this direct address there:", "on.h.fw": "If it stays unreachable there, the firewall of this PC blocks port 27713 (TCP and UDP).", "on.copy": "Copy", "on.copied": "Address copied", "on.loading": "Querying servers …", "on.empty": "No servers found.",
     "news.title": "News", "news.sub": "Updates, releases and announcements straight from the project.", "news.offline": "Could not load news (offline?).",
     "news.open": "View on GitHub", "news.update": "Update available", "upd.managed": "RecompLauncher keeps this up to date", "news.latest": "Latest", "upd.run": "Installing update …", "upd.done": "Updated to {v}. Your saves were backed up first.", "upd.fail": "Update failed: {e} – nothing was changed.",
     "upd.crit": "Major update {v}: the game has to be set up again (takes a few minutes). Saves are kept and backed up first.", "upd.now": "Update now", "upd.later": "Later",
@@ -272,7 +272,7 @@ async function quickToggle(id) {
 }
 
 const curEd = () => S.start.editions === "onlineplus" ? "onlineplus" : S.start.editions === "original" ? "original" : S.start.edition;
-async function play() {
+async function play(page) {
   if (S.running || P.active) return;
   if (S.updating) { toast(t("upd.run")); return; }
   // 22 Dec 2026 (review): an update was installed but the game was not linked again yet (launcher closed in between):
@@ -285,7 +285,7 @@ async function play() {
   if (!S.status.ready) return openSetup();
   S.start.edition = curEd();
   await persist(false);
-  try { await API.play(); } catch (e) { toast(String(e)); }
+  try { await API.play(typeof page === "string" ? page : null); } catch (e) { toast(String(e)); }
 }
 
 // ---------------- Einrichtung ----------------
@@ -406,8 +406,10 @@ function pingHtml(p) {
 async function loadServers() {
   $("#srvBody").innerHTML = `<tr><td colspan="4" class="empty">${t("on.loading")}</td></tr>`;
   let list = [];
+  const lan = API.lanSearch().catch(() => null);   // servers in the local network, runs beside the list
   try { list = (await API.fetchText(API.URLS.servers)).split(/\r?\n/).map((l) => l.replace(/#.*/, "").trim()).filter(Boolean); } catch (_) {}
-  const addrs = [...new Set([...favs(), ...list, ...S.extra, ...(S.ini.online_server ? [S.ini.online_server] : [])])];
+  S.lan = (await lan) || { own: [], found: [] };
+  const addrs = [...new Set([...S.lan.found, ...favs(), ...list, ...S.extra, ...(S.ini.online_server ? [S.ini.online_server] : [])])];
   let res = [];
   try { res = await API.queryServers(addrs); } catch (e) { toast(String(e)); }
   S.servers = res.map((r) => ({ ...r, name: r.ok ? r.name : r.addr, players: r.ok ? r.players : -1, max: r.max || 0 }));
@@ -419,12 +421,13 @@ function renderOnline() {
   let rows = S.servers.filter((s) => (!q || (s.name + " " + s.addr + " " + (s.motd || "")).toLowerCase().includes(q))
     && (!S.filt.has("free") || (s.ok && s.players < s.max)) && (!S.filt.has("open") || (s.ok && !s.pw)) && (!S.filt.has("fav") || F.includes(s.addr)));
   const { k, d } = S.sort;
-  rows.sort((a, b) => (b.ok - a.ok) || (k === "name" ? d * a.name.localeCompare(b.name) : k === "ping" ? d * ((a.ping ?? 1e4) - (b.ping ?? 1e4)) : d * (a.players - b.players)));
+  const isLan = (s) => S.lan && S.lan.found.includes(s.addr);
+  rows.sort((a, b) => (b.ok - a.ok) || (isLan(b) - isLan(a)) || (k === "name" ? d * a.name.localeCompare(b.name) : k === "ping" ? d * ((a.ping ?? 1e4) - (b.ping ?? 1e4)) : d * (a.players - b.players)));
   $$("table.srv th[data-s]").forEach((th) => th.classList.toggle("sorted", th.dataset.s === k));
   $$("#srvFilt button").forEach((b) => b.classList.toggle("on", S.filt.has(b.dataset.f)));
   $("#srvBody").innerHTML = rows.length ? rows.map((s) => `<tr class="${s.addr === S.sel ? "sel" : ""} ${s.ok ? "" : "dead"}" data-addr="${esc(s.addr)}">
       <td><button class="star ${F.includes(s.addr) ? "on" : ""}" data-fav="${esc(s.addr)}">★</button></td>
-      <td class="nm"><b>${s.pw ? '<span class="lock">🔒</span> ' : ""}${esc(s.name)}</b><small>${esc(s.addr)}${s.ok && s.motd ? " · " + esc(s.motd) : ""}</small></td>
+      <td class="nm"><b>${s.pw ? '<span class="lock">🔒</span> ' : ""}${esc(s.name)}${isLan(s) ? ` <span class="chip">${t("on.lan")}</span>` : ""}</b><small>${esc(s.addr)}${s.ok && s.motd ? " · " + esc(s.motd) : ""}</small></td>
       <td class="pl">${s.ok ? `${s.players}/${s.max}<span class="bar"><i style="width:${s.max ? (100 * s.players) / s.max : 0}%"></i></span>` : `<span class="ms">${t("on.offline")}</span>`}</td>
       <td>${s.ok ? pingHtml(s.ping) : ""}</td></tr>`).join("")
     : `<tr><td colspan="4" class="empty">${t("on.empty")}</td></tr>`;
@@ -434,9 +437,9 @@ function renderOnline() {
       <div class="motd">${esc(s.motd || s.addr)}</div>
       <ol class="how"><li>${t("on.how1")}</li><li>${t("on.how2")}</li><li>${t("on.how3")}</li></ol>
       <div id="opBoard">${S.board && S.board.addr === s.addr ? S.board.html : ""}</div>
-      <button class="btn hot" id="joinBtn" style="width:100%;justify-content:center;margin-top:16px" ${s.ok ? "" : "disabled"}>${t("on.joinPlay")}</button>`
+      <div class="two-go"><button class="btn hot" id="joinCoop" ${s.ok ? "" : "disabled"}>${t("on.coop")}</button><button class="btn hot" id="joinArcade" ${s.ok ? "" : "disabled"}>${t("on.arcade")}</button></div>`
     : `<h3>${t("on.c.name")}</h3><div class="note">${t("on.pick")}</div>`;
-  const jb = $("#joinBtn"); if (jb) jb.onclick = () => join(s);
+  if (s) { $("#joinCoop").onclick = () => join(s, undefined, "coop"); $("#joinArcade").onclick = () => join(s, undefined, "arcade"); }
   if (s && s.ok && API.queryBoard && renderOnline.boardFor !== s.addr) {
     renderOnline.boardFor = s.addr;
     API.queryBoard(s.addr).then((top) => {
@@ -447,16 +450,18 @@ function renderOnline() {
   }
   $("#hBtn").textContent = S.hosting ? t("on.h.stop") : t("on.h.start");
   $("#hBtn").className = "btn " + (S.hosting ? "" : "hot");
-  $("#hNote").textContent = S.hosting ? t("on.h.running") : t("on.h.note");
+  const own = (S.lan && S.lan.own) || [];
+  $("#hNote").innerHTML = !S.hosting ? t("on.h.note") : `${t("on.h.running")}${own.length ? ` ${t("on.h.lan")}<span class="ips">${own.slice(0, 3).map((a) => `<button class="btn" data-ip="${esc(a)}" title="${t("on.copy")}">${esc(a)}</button>`).join("")}</span>${t("on.h.fw")}` : ""}`;
+  $$("#hNote [data-ip]").forEach((b) => (b.onclick = () => { copyText(b.dataset.ip); toast(t("on.copied")); }));
 }
-async function join(s, pw) {
+async function join(s, pw, page) {
   const name = $("#playerName").value.trim();
   if (!name && S.ini.online_anonym !== "1") { toast(t("toast.noName")); $("#playerName").focus(); return; }
-  if (s.pw && pw === undefined) { $("#pwInp").value = S.ini.online_server === s.addr ? S.ini.online_passwort || "" : ""; $("#pwDlg").classList.add("on"); $("#pwInp").focus(); join.pending = s; return; }
+  if (s.pw && pw === undefined) { $("#pwInp").value = S.ini.online_server === s.addr ? S.ini.online_passwort || "" : ""; $("#pwDlg").classList.add("on"); $("#pwInp").focus(); join.pending = s; join.page = page; return; }
   S.ini.online_name = name; S.ini.online_server = s.addr; S.ini.online_passwort = s.pw ? pw : "";
   await persist(false);
   toast(t("toast.join", { s: s.name }));
-  play();
+  play(page);
 }
 async function toggleFav(addr) {
   const F = favs(); const i = F.indexOf(addr);
@@ -472,6 +477,7 @@ async function toggleHost() {
       await API.hostStart({ name: $("#hName").value.trim() || "TS2 Server", password: $("#hPw").value, max, motd: "" });
       S.hosting = true;
       if (!S.extra.includes("localhost")) S.extra.push("localhost");
+      S.sel = "localhost";   // the own server is picked at once, the play buttons are right there
       setTimeout(loadServers, 800);
     }
   } catch (e) { toast(String(e)); }
@@ -756,7 +762,7 @@ function wire() {
   $("#playerName").addEventListener("change", (e) => { S.ini.online_name = e.target.value.trim(); persist(false); });
   $("#anonym").addEventListener("change", (e) => { S.ini.online_anonym = e.target.checked ? "1" : "0"; persist(false); });
   $("#hBtn").onclick = toggleHost;
-  $("#pwOk").onclick = () => { $("#pwDlg").classList.remove("on"); join(join.pending, $("#pwInp").value); };
+  $("#pwOk").onclick = () => { $("#pwDlg").classList.remove("on"); join(join.pending, $("#pwInp").value, join.page); };
   $("#pwCancel").onclick = () => $("#pwDlg").classList.remove("on");
   $("#pwInp").addEventListener("keydown", (e) => e.key === "Enter" && $("#pwOk").click());
   $("#setSave").onclick = () => persist(true);

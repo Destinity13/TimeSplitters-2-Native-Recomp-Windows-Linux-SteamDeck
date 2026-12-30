@@ -1069,6 +1069,9 @@ fn locked_powershell(root: &Path, since: std::time::SystemTime, code: i32) -> Op
     let t = start_error_text(&std::fs::read(dir.join("start_error.txt")).unwrap_or_default(), code);
     Some(hide_names(t.lines().next().unwrap_or("")).chars().take(200).collect())
 }
+// The page of the game that opens by itself after the profile, for a server picked on the Online page (it was there until 1.5.5 and got
+// lost with the new launcher in 1.6.6). "1" = Multiplayer, Server Browser, "2" = Co-op Story (30 Dec 2026, #60), "" = the main menu
+fn online_page(p: Option<&str>) -> &'static str { match p { Some("arcade") => "1", Some("coop") => "2", _ => "" } }
 fn play_command(root: &Path) -> Command { play_command_with(root, None) }
 fn play_command_with(root: &Path, no_powershell: Option<&str>) -> Command {
     let start = read_start(root);
@@ -1140,7 +1143,7 @@ fn headless_play(root: &Path, iso: &str) -> i32 {
 }
 
 #[tauri::command]
-fn play(app: AppHandle, st: State<Launcher>) -> Result<(), String> {
+fn play(app: AppHandle, st: State<Launcher>, page: Option<String>) -> Result<(), String> {
     {
         let mut g = st.game.lock().unwrap();
         if *g {
@@ -1151,11 +1154,13 @@ fn play(app: AppHandle, st: State<Launcher>) -> Result<(), String> {
         *g = true;
     }
     let root = st.root.clone();
+    let page = online_page(page.as_deref());
     let mut c = play_command(&root);
+    c.env("TS2_ONLINE_START", page);
     // 28 Dec 2026 (Discord RH_Reaper: "exited (code 1)" in two seconds and no play.log): when Windows stops the game or the start
     // script before the game runs, nobody saw the reason. The script's error output goes to this file and is shown below.
     let mut started = keep_start_error(&root, &mut c);
-    let mut child = match c.spawn().or_else(|e| if cfg!(windows) { play_command_with(&root, Some("PowerShell could not be started")).spawn() } else { Err(e) }) {
+    let mut child = match c.spawn().or_else(|e| if cfg!(windows) { play_command_with(&root, Some("PowerShell could not be started")).env("TS2_ONLINE_START", page).spawn() } else { Err(e) }) {
         Ok(ch) => ch,
         Err(e) => {
             *st.game.lock().unwrap() = false;
@@ -1291,6 +1296,74 @@ fn query_one(addr: &str, nonce: u32) -> SrvInfo {
         break;
     }
     r
+}
+
+#[derive(Serialize, Default)]
+struct Lan {
+    own: Vec<String>,     // addresses of this PC in the local network, for "Direct address" on the other PC
+    found: Vec<String>,   // servers that answered in the local network (without the one on this PC)
+}
+
+fn private_v4(a: &std::net::Ipv4Addr) -> bool { a.is_private() }
+
+// 30 Dec 2026 (#60): the other PC had to know and type the address of the host, and nothing showed it. No packet is sent here: a
+// connected UDP socket only asks the system which own address it would use. The host name adds further network cards.
+fn own_addresses() -> Vec<std::net::Ipv4Addr> {
+    let mut out: Vec<std::net::Ipv4Addr> = Vec::new();
+    let mut add = |ip: std::net::IpAddr| if let std::net::IpAddr::V4(a) = ip { if private_v4(&a) && !out.contains(&a) { out.push(a); } };
+    for t in ["192.168.0.1:9", "192.168.1.1:9", "192.168.178.1:9", "10.0.0.1:9", "172.16.0.1:9", "1.1.1.1:9"] {
+        let Ok(s) = UdpSocket::bind("0.0.0.0:0") else { continue };
+        if s.connect(t).is_ok() { if let Ok(l) = s.local_addr() { add(l.ip()); } }
+    }
+    if cfg!(windows) {
+        if let Ok(h) = std::env::var("COMPUTERNAME") { if let Ok(it) = (h.as_str(), 0u16).to_socket_addrs() { for a in it { add(a.ip()); } } }
+    }
+    out
+}
+
+// Asks the local network once for servers: the normal server query as a broadcast, every server since 1.0 answers it. One socket for
+// each own address: with the address given, the system sends the broadcast out of that network card and not only out of the first one.
+fn lan_find(own: &[std::net::Ipv4Addr], port: u16, wait: Duration) -> Vec<String> {
+    let asked: Vec<_> = own.iter().take(6).map(|a| { let a = *a; std::thread::spawn(move || lan_ask(a, port, wait)) }).collect();
+    let mut out: Vec<String> = Vec::new();
+    for ip in asked.into_iter().filter_map(|h| h.join().ok()).flatten() {
+        if own.contains(&ip) || ip.is_loopback() || !private_v4(&ip) { continue; }
+        let s = if port == 27713 { ip.to_string() } else { format!("{ip}:{port}") };
+        if !out.contains(&s) && out.len() < 16 { out.push(s); }
+    }
+    out
+}
+
+fn lan_ask(own: std::net::Ipv4Addr, port: u16, wait: Duration) -> Vec<std::net::Ipv4Addr> {
+    let mut out = Vec::new();
+    let Ok(sock) = UdpSocket::bind((own, 0)) else { return out };
+    if sock.set_broadcast(true).is_err() { return out; }
+    let nonce: u32 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(17) | 1;
+    let mut q = [0u8; 8];
+    q[..4].copy_from_slice(b"T2IN");
+    q[4..].copy_from_slice(&nonce.to_le_bytes());
+    let o = own.octets();
+    for a in [std::net::Ipv4Addr::BROADCAST, std::net::Ipv4Addr::new(o[0], o[1], o[2], 255)] { let _ = sock.send_to(&q, (a, port)); }
+    let t0 = Instant::now();
+    let mut b = [0u8; 512];
+    while let Some(rest) = wait.checked_sub(t0.elapsed()).filter(|r| r.as_millis() > 0) {
+        let _ = sock.set_read_timeout(Some(rest));
+        let Ok((n, from)) = sock.recv_from(&mut b) else { std::thread::sleep(Duration::from_millis(5)); continue };
+        if n < 15 || from.port() != port || &b[..4] != b"T2IN" || b[4..8] != nonce.to_le_bytes() { continue; }
+        if let std::net::IpAddr::V4(ip) = from.ip() { if !out.contains(&ip) { out.push(ip); } }
+    }
+    out
+}
+
+#[tauri::command]
+async fn lan_search() -> Lan {
+    tauri::async_runtime::spawn_blocking(|| {
+        let own = own_addresses();
+        let found = lan_find(&own, 27713, Duration::from_millis(700));
+        Lan { own: own.iter().map(|a| a.to_string()).collect(), found }
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[derive(Serialize)]
@@ -1545,7 +1618,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .manage(Launcher { root, host: Mutex::new(None), game: Mutex::new(false), setup: Mutex::new(false) })
         .invoke_handler(tauri::generate_handler![
-            status, settings_load, settings_save, pick_iso, setup_start, play, query_servers, query_board, fetch_text,
+            status, settings_load, settings_save, pick_iso, setup_start, play, query_servers, query_board, lan_search, fetch_text,
             host_start, host_stop, host_running, open_path, open_url, make_shortcut, report_make, report_show,
             update_check, update_install, last_iso, restart_launcher, quit_launcher,
             profile_list, profile_save, profile_load, profile_delete
@@ -1689,6 +1762,34 @@ mod tests {
         assert_eq!(std::fs::read_to_string(d.join("VERSION")).unwrap().trim(), "1.1.0");
         assert!(super::ver_newer("1.1.0", "1.0.1") && super::ver_newer("1.1.0", "1.1.0-dev7") && super::ver_newer("1.1.0-dev7", "1.1.0-dev6") && !super::ver_newer("1.1.0-dev7", "1.1.0") && !super::ver_newer("1.1.0", "1.1.0"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_online_page_reaches_the_game() {
+        assert_eq!([super::online_page(Some("arcade")), super::online_page(Some("coop")), super::online_page(Some("x")), super::online_page(None)], ["1", "2", "", ""]);
+    }
+
+    // a stand-in server on all addresses: the search has to leave out this PC and must end in time
+    #[test]
+    fn lan_search_ends_and_leaves_out_this_pc() {
+        let s = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+        s.set_read_timeout(Some(std::time::Duration::from_millis(900))).unwrap();
+        let port = s.local_addr().unwrap().port();
+        let h = std::thread::spawn(move || { let mut b = [0u8; 64]; let mut n = 0; while let Ok((l, f)) = s.recv_from(&mut b) { if l == 8 { n += 1; let mut a = b[..8].to_vec(); a.extend_from_slice(&[1, 0, 0, 0, 16, 0, 0, b'x', 0]); let _ = s.send_to(&a, f); } } n });
+        let own = super::own_addresses();
+        let t = std::time::Instant::now();
+        let f = super::lan_find(&own, port, std::time::Duration::from_millis(500));
+        println!("own {}, asked {}x, found {}", own.len(), h.join().unwrap(), f.len());
+        assert!(f.is_empty() && t.elapsed() < std::time::Duration::from_secs(4));
+        assert!(own.iter().all(|a| a.is_private()));
+    }
+
+    // needs a server in the same network, run by hand: cargo test lan_real -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn lan_real() {
+        let own = super::own_addresses();
+        println!("own {own:?} found {:?}", super::lan_find(&own, 27713, std::time::Duration::from_millis(700)));
     }
 
     #[test]

@@ -4,6 +4,7 @@ Patch notes, dev logs and what we're working on next. The same posts also show u
 
 | Date | Post | Type |
 |---|---|---|
+| 2026-12-30 | **[1.6.10: playing together made easy](2026-12-30-patch-notes-1-6-10.md)** | Release |
 | 2026-12-30 | **[1.6.9: the launcher update](2026-12-30-patch-notes-1-6-9.md)** | Release |
 | 2026-12-30 | **[1.6.8: zoom, online and AMD fixes](2026-12-30-patch-notes-1-6-8.md)** | Release |
 | 2026-12-24 | **[1.6.7: setup fix for Windows](2026-12-24-patch-notes-1-6-7.md)** | Hotfix |

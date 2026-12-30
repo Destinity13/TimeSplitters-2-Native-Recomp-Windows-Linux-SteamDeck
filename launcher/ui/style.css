@@ -179,6 +179,9 @@ table.srv .pl { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .det .big { font-size: 18px; font-weight: 600; margin: 0 0 8px; word-break: break-word; }
 .det .motd { color: var(--dim); margin: 10px 0 14px; }
 .how { display: grid; gap: 6px; margin: 0; padding-left: 18px; color: var(--dim); font-size: 13px; }
+.two-go { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
+.two-go .btn { justify-content: center; white-space: normal; }
+.ips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .hostbox { display: grid; gap: 8px; }
 .hostbox .two { display: grid; grid-template-columns: 1fr 70px; gap: 8px; }
 

@@ -138,6 +138,26 @@ with sync_playwright() as p:
     time.sleep(25)
     check('a normal end is no error', not w.page.evaluate('document.querySelector("#setup").classList.contains("on")') and w.text('#playLabel').lower() == 'start game', w.text('#playLabel'))
     w.shot('6_after_normal_end')
+
+    # 5. own server, then straight to Co-op Story (#60)
+    w.page.click('[data-view=online]')
+    w.page.fill('#playerName', 'Tester')
+    w.page.click('#hBtn')
+    try:
+        w.page.wait_for_selector('#joinCoop:not([disabled])', timeout=30000)
+        there = True
+    except Exception as e:
+        there = False
+        print(str(e).splitlines()[0])
+    lan = w.page.evaluate('API.lanSearch()')
+    check('own server is listed and picked', there, w.text('#srvDet')[:60].replace('\n', ' | '))
+    check('the address for the other PC is there', len(lan['own']) > 0 and lan['own'][0] in w.text('#hNote'), f"{len(lan['own'])} address(es)")
+    w.shot('7_own_server')
+    if there:
+        w.page.click('#joinCoop')
+        time.sleep(25)
+        log = open(os.path.join(APP, 'build', 'play.log'), encoding='utf-8', errors='replace').read()
+        check('the game is told to open Co-op Story', 'online page "2"' in log)
     w.close()
 
 for n in ('launcher.log', 'play.log', 'setup.log'):

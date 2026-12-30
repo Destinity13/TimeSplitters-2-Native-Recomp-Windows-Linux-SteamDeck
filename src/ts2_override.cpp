@@ -208,7 +208,8 @@ namespace ts2fig
     inline std::atomic<uint64_t> wahlAb{0};    // input tick it was opened (the X that opened it must not pick at once)
     inline std::atomic<int> wahlStartId{-1};   // the lobby character: the cursor starts on it (X keeps it, the screen has no Back)
     inline std::atomic<int> matchId{-1};       // character id the match setup has to pick (lobby plan)
-    inline uint32_t artAlt[4] = {0, 0, 0, 0}; inline bool artGesetzt = false; inline bool cursorZurueck = false;   // after the Select Character screen: cursor back on "Character"   // game type words the Select Character screen needs (restored afterwards)
+    inline uint32_t artAlt[4] = {0, 0, 0, 0}; inline bool artGesetzt = false; inline std::atomic<bool> cursorOben{false};   // after joining a lobby: cursor on the first row, "Ready" (30 Dec 2026, #60)
+    inline bool cursorZurueck = false;   // after the Select Character screen: cursor back on "Character"   // game type words the Select Character screen needs (restored afterwards)
     inline const bool logAn = std::getenv("TS2_FIGURLOG") != nullptr;   // research log of the Select Character screen
     inline std::atomic<uint32_t> screen{0};    // last screen descriptor the game switched to (0x3D5A98)
     inline std::atomic<bool> ladeTurbo{false};   // 9 Dec: the game's LOADING screen is up -> full speed (fast loading)
@@ -10546,6 +10547,7 @@ namespace
                     g_lobbyScreenTick.store(g_ps2xInputTick.load(std::memory_order_relaxed) + 1u);
                     if (s_vollMenu && s_vollMenu < PS2_RAM_SIZE - 0x400u)
                     {
+                        if (ts2fig::cursorOben.exchange(false)) { const int32_t null = 0; std::memcpy(r + ((s_vollMenu + 0x398u) & PS2_RAM_MASK), &null, 4); }
                         if (ts2fig::cursorZurueck) { ts2fig::cursorZurueck = false; const int32_t fz = ts2lobby::figurZeile(); if (fz >= 0) std::memcpy(r + ((s_vollMenu + 0x398u) & PS2_RAM_MASK), &fz, 4); }
                         int32_t z; std::memcpy(&z, r + ((s_vollMenu + 0x398u) & PS2_RAM_MASK), 4); ts2lobby::cursorZeile(z);
                     }
@@ -12274,6 +12276,7 @@ namespace ts2lobby
     static std::map<uint32_t, Lobby> s_lobbys;
     static std::atomic<int64_t> s_schnellAb{0};   // Quick Match asked for at this time (0 = no)
     static std::deque<Zeile> s_chat; static std::string s_titel = "Online Lobby";
+    static int64_t s_nichtBereitAb = 0;   // the host pressed Start too early: the panel says why for a moment
     static std::string s_status;
     static int64_t s_startAb = 0;                   // ms: restart time after the host pressed start
     static std::string s_einst;                     // host's gameplay settings for the session (ini lines)
@@ -12760,6 +12763,8 @@ namespace ts2lobby
                 std::fprintf(stderr, "[lobby] co-op join refused: host region %s, mine %s\n", regionName(it->second.region), regionName(kRegion)); return;
             }
             s_istHost = false; s_session = ses; s_hostVip = it->second.vip; s_mitglieder.clear(); s_chat.clear(); s_zustand = 3; s_status = "Joining " + it->second.host;
+            // 30 Dec 2026 (#60): the cursor stayed on the row of the list it came from ("Level"), "Ready" one row above was easy to miss
+            ts2fig::cursorOben.store(true);
             s_beitrittBau = bauFuer(it->second.modus);
             std::string p; putStr(p, meinName()); p.push_back(char(std::clamp(::ps2xGsBridgeOption(24, 0), 0, 99))); p.push_back(char(s_figur)); p.push_back(char(s_zuschauen ? 1 : 0)); p.push_back(char(s_beitrittBau)); p.push_back(char(kRegion)); senden(s_hostVip, P_JOIN, p);
         }
@@ -12846,7 +12851,7 @@ namespace ts2lobby
         else if (b == "votetoggle" && s_zustand == 3 && s_istHost) s_vote = !s_vote;
         else if (b == "start" && s_zustand == 3 && s_istHost && s_modus != 0 && s_vote)
         {
-            if (s_mitglieder.size() < 2 || !std::all_of(s_mitglieder.begin(), s_mitglieder.end(), [](const Mitglied &m) { return m.bereit || m.zuschauer; })) { s_status = "Everyone has to be ready"; return; }
+            if (s_mitglieder.size() < 2 || !std::all_of(s_mitglieder.begin(), s_mitglieder.end(), [](const Mitglied &m) { return m.bereit || m.zuschauer; })) { s_status = "Everyone has to be ready"; s_nichtBereitAb = ms(); return; }
             // three choices: the host's pick and two random other mode/map pairs
             std::random_device rd; std::mt19937 g(rd());
             s_voteOpt[0][0] = s_modus; s_voteOpt[0][1] = s_karte;
@@ -12867,7 +12872,7 @@ namespace ts2lobby
         }
         else if ((b == "start" || b == "start!") && s_zustand == 3 && s_istHost)
         {
-            if (s_mitglieder.size() < 2 || !std::all_of(s_mitglieder.begin(), s_mitglieder.end(), [](const Mitglied &m) { return m.bereit || m.zuschauer; })) { s_status = "Everyone has to be ready"; return; }
+            if (s_mitglieder.size() < 2 || !std::all_of(s_mitglieder.begin(), s_mitglieder.end(), [](const Mitglied &m) { return m.bereit || m.zuschauer; })) { s_status = "Everyone has to be ready"; s_nichtBereitAb = ms(); return; }
             s_einst = einstellungenLesen() + "koop_level=" + std::to_string(s_koopLevel.load()) + "\nkoop_stufe=" + std::to_string(s_koopStufe.load()) + "\n";
             std::string p; putLang(p, s_einst); p.push_back(char(s_modus != 0));
             for (int i = 0; i < 5; ++i) for (auto &m : s_mitglieder) if (m.vip != tn.vip && !m.zuschauer) senden(m.vip, P_START, p);
@@ -13008,19 +13013,25 @@ namespace ts2lobby
                     else if (ms() - abJ > 30000) { schrittJ = 2; std::lock_guard<std::mutex> l(s_m); s_status = "The lobby from the launcher was not found"; }
                 }
             }
-            // Started from the launcher's Online page (TS2_ONLINE_START=1, also with TS2_LOBBY_JOIN): once the player is in the
-            // main menu, open Online+ -> Server Browser directly (cursor set straight onto each item, X once the menu is ready, plan turbo)
+            // Started from the launcher's Online page: once the player is in the main menu, open the right page directly (cursor set straight
+            // onto each item, X once the menu is ready, plan turbo). TS2_ONLINE_START=1 (also with TS2_LOBBY_JOIN) = Multiplayer -> Server
+            // Browser, 2 = Co-op Story (30 Dec 2026, #60). Once per start from the launcher: not in the co-op
+            // process and not on the way back from it, and a player who leaves the main menu on his own way is not pulled out of it later.
             {
-                static const bool onlineStart = [] { const char *e = std::getenv("TS2_ONLINE_START"); return e && *e == '1'; }();
+                static const int onlineStart = [] { const char *e = std::getenv("TS2_ONLINE_START"); return e && (*e == '1' || *e == '2') ? *e - '0' : 0; }();
                 static bool geoeffnet = false; static int64_t hauptAb = 0;
                 if (onlineStart && !geoeffnet)
                 {
-                    if (!g_hauptmenue.load()) hauptAb = 0; else if (!hauptAb) hauptAb = ms();
-                    if (hauptAb && ms() - hauptAb > 1500 && !ts2botmatch::aktiv)
+                    const bool da = g_hauptmenue.load();
+                    if (std::getenv("TS2_NETPLAY") || std::getenv("TS2_ZURUECK")) geoeffnet = true;
+                    else if (!da) { if (hauptAb && ms() - hauptAb > 600) { geoeffnet = true; std::fprintf(stderr, "[lobby] launcher: the player picked something else, no page opened\n"); } hauptAb = 0; }
+                    else if (!hauptAb) hauptAb = ms();
+                    if (!geoeffnet && hauptAb && ms() - hauptAb > 1500 && !ts2botmatch::aktiv)
                     {
                         geoeffnet = true; using S = ts2botmatch::Schritt;
-                        ts2botmatch::planStarten({S{"home", 0, ""}, S{"sx", 10, "Multiplayer"}, S{"sx", 10, "Server Browser"}});   // cursor straight onto the item, no visible menu walk (Deck test 29 Nov)
-                        std::fprintf(stderr, "[lobby] launcher: opening the server browser\n");
+                        if (onlineStart == 2) ts2botmatch::planStarten({S{"home", 0, ""}, S{"sx", 10, "Co-op Story"}});
+                        else ts2botmatch::planStarten({S{"home", 0, ""}, S{"sx", 10, "Multiplayer"}, S{"sx", 10, "Server Browser"}});   // no visible menu walk (Deck test 29 Nov)
+                        std::fprintf(stderr, "[lobby] launcher: opening %s\n", onlineStart == 2 ? "Co-op Story" : "the server browser");
                     }
                 }
             }
@@ -13449,6 +13460,7 @@ namespace ts2lobby
             if (s_zustand == 4) status = "Starting in " + std::to_string(std::max<int64_t>(0, (s_startAb - ms() + 999) / 1000)) + " ...";
             else if (s_zustand == 8) status = std::string(s_voteArt == 1 ? "Mode vote  " : "Map vote  ") + std::to_string(std::max<int64_t>(0, (s_voteEnde - ms() + 999) / 1000)) + " s";
             else if (s_zustand >= 5) status = s_zustand == 7 ? "Match running" : "Setting up the match ...";
+            else if (s_istHost && s_nichtBereitAb && ms() - s_nichtBereitAb < 4000) status = s_mitglieder.size() < 2 ? "Waiting for a player" : "Not everyone is ready";   // #60
             else { status = "Ready " + std::to_string(bereit) + " / " + std::to_string(std::count_if(s_mitglieder.begin(), s_mitglieder.end(), [](const Mitglied &x) { return !x.zuschauer; })); (void)modus; }
             karte = s_modus == 0 ? "Story Co-op" : kKarten[s_karte]; bild = s_modus == 0 ? 17 : kKartenBild[s_karte];
             // during a map vote the card follows the option under the cursor (rows 0..2 of the left menu)

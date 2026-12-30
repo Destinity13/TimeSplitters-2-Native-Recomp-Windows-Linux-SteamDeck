@@ -23,7 +23,8 @@
       profileDelete: (name) => inv("profile_delete", { name }),
       pickIso: () => inv("pick_iso"),
       setup: (iso) => inv("setup_start", { iso }),
-      play: () => inv("play"),
+      play: (page) => inv("play", { page: page || null }),
+      lanSearch: () => inv("lan_search"),
       queryServers: (addrs) => inv("query_servers", { addrs }),
       queryBoard: (addr) => inv("query_board", { addr }),
       fetchText: (url) => inv("fetch_text", { url }),
@@ -57,6 +58,7 @@
   let start = { widescreen: true, fullscreen: false, letterbox: false, renderer: "3", game_lang: "en" };
   const profs = {};
   const fakeSrv = {
+    "192.168.1.34": { name: "Living room", players: 1, max: 16, pw: false, motd: "", ping: 1 },
     "ts2.example.net": { name: "Siberia Night Club", players: 7, max: 16, pw: false, motd: "Deathmatch rotation · EU", ping: 24 },
     "eu1.timesplit.example": { name: "Chicago Arcade [EU]", players: 12, max: 16, pw: false, motd: "Bots on, monkeys welcome", ping: 41 },
     "us.timesplit.example": { name: "Neo Tokyo US-East", players: 3, max: 12, pw: false, motd: "Capture the bag Fridays", ping: 112 },
@@ -85,6 +87,7 @@
       }, 160);
       return true;
     },
+    lanSearch: async () => ({ own: ["192.168.1.20"], found: ["192.168.1.34"] }),
     play: async () => { emit("game", { state: "running" }); setTimeout(() => emit("game", { state: "exited", code: 0 }), 4000); return true; },
     queryServers: async (addrs) => { await new Promise((r) => setTimeout(r, 600));
       return addrs.map((a) => fakeSrv[a] ? { addr: a, ok: true, proto: 1, ...fakeSrv[a], ping: fakeSrv[a].ping + Math.round(Math.random() * 8) } : { addr: a, ok: false }); },

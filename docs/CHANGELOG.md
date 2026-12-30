@@ -5,11 +5,15 @@
 Every runtime build gets a number (`pcNNN`). Only builds that changed something visible are listed; the bug details
 are in [FINDINGS](FINDINGS.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md).
 
-## Next version (not released yet)
+## 30 December 2026: 1.6.10 LAN search, direct way into co-op, options in old folders
 
 | Area | What changed | Checked |
 |---|---|---|
 | **Options in the launcher do nothing, F1 in the game works** (#68) | folders that were first installed with 1.1.0 to 1.3.3 still have the file `app/SETTINGS_EN`. It told the launcher to write `settings.ini`, the game has read `einstellungen.ini` since 1.4.3. The launcher looks at the start script now and removes the old file | real launcher, Linux: 1.6.9 with the old file writes the wrong settings file, the new one the right one |
+| **LAN** (#60) | the launcher asks the local network for servers (the normal server query as a broadcast on every network card) and lists them with a LAN mark. It shows the own address while it hosts, and picks the own server at once | two separate test machines, found with a server and empty without one; real launcher on Linux |
+| **Straight into the right list** (#60) | the launcher tells the game which page to open after the profile: `TS2_ONLINE_START=2` Co-op Story, `1` server browser. It was there until 1.5.5 and got lost with the new launcher in 1.6.6. A player who picks something else first is not pulled out of it | USA and PAL, two games through a server of their own |
+| **Lobby** (#60) | after joining, the cursor is on the first row (Ready), it kept the row of the list before. The host reads "Not everyone is ready" when Start comes too early | two games, only the pad |
+| **Guides** | GUIDE, ONLINE and the README in the packages describe the menus as they are now | run through step by step |
 
 ## 30 December 2026: 1.6.9 a launcher that says what happens, reports with logs
 

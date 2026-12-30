@@ -10,7 +10,7 @@ Everything step by step. If you get stuck, the [problems](#problems) section at 
 - [Original or Online+](#original-or-online)
 - [Updating](#updating)
 - [Playing online](#playing-online)
-- [Hosting your own gateway](#hosting-your-own-gateway)
+- [LAN and hosting your own server](#lan-and-hosting-your-own-server)
 - [Controls](#controls)
 - [Weak PCs](#weak-pcs)
 - [Problems](#problems)
@@ -73,24 +73,45 @@ the `savedata` folder from the old folder into the new one.
 
 ## Playing online
 
-1. Pick **Online+** in the launcher and press **Start Game**.
-2. In the main menu pick **Online+**.
-3. **Quick Match** puts you into the fullest open game. **Server Browser** lists every open game. **Create Game** opens your own lobby.
-4. In the lobby: pick your character, the host sets the match up, everyone votes on the map, then the host starts.
+The launcher picks the **server**. The games themselves are created and joined **in the game**.
 
-Your nickname is set in the launcher under **Online** or in the game. The official EU gateway is built in, so there is
-nothing to set up. If a match is already running, you join for the next round. If it is full, you watch and take the
-next free slot.
+1. In the launcher open **Online**, enter a nickname and pick a server. The official EU server is already there.
+2. Press **Play Co-op Story** or **Play Arcade**. After you picked your profile, the game opens the matching list by itself.
+   Everybody who wants to play together picks the same server and the same button.
 
-**Story co-op online:** create a game, set the mode to Story Co-op, up to 4 PCs. Every player gets a full screen, cutscenes play for everyone.
+Already in the game? **Co-op Story** and **Multiplayer** are entries of the main menu.
 
-## Hosting your own gateway
+### Story co-op, up to 4 PCs
 
-For friends, a LAN party or a region far from Europe.
+1. **One player:** Co-op Story, **Create Co-op Game**, then choose level and difficulty.
+2. **Everybody else:** Co-op Story, **Join** (name of the host), then **Ready**.
+3. **The host:** **Start Co-op**. It starts once everyone is ready. The games restart by themselves and load the level.
 
-- **Easy way:** in the launcher, **Online**, **Host your own gateway**, **Start gateway**. Open port **27713 TCP and UDP**
-  on your router and give your friends your address. They add it under **Online** in the launcher.
-- **LAN party:** start a gateway on one PC, everyone adds that PC's local address. No router setup needed.
+Every player gets a full screen, cutscenes play for everyone. All PCs need the same version of Crystal Cut and the same disc
+region (USA or PAL).
+
+### Arcade, up to 8 players
+
+1. **Multiplayer**, then **Server Browser** lists every open game, with **Create Game** on top. **Quick Match** puts you into the fullest open game.
+2. In the lobby: pick your character, the host sets the match up, everyone votes on the map, then the host starts.
+
+If a match is already running, you join for the next round. If it is full, you watch and take the next free slot.
+
+## LAN and hosting your own server
+
+**In one network (LAN):**
+
+1. **PC 1:** launcher, **Online**, **Host your own server**, **Start server**. Pick it in the list (`localhost`) and press **Play Co-op Story** or **Play Arcade**.
+2. **PC 2:** launcher, **Online**, press **Refresh**. The server of PC 1 shows up with a **LAN** mark. Pick it and press the same button.
+3. Go on like above: one creates the game, the other one joins.
+
+PC 2 doesn't see it? PC 1 shows its address under **Host your own server**. Type it into **Direct address** on PC 2 and press **Add**.
+If it stays unreachable, the firewall of PC 1 blocks port **27713 (TCP and UDP)**. The router doesn't matter for LAN.
+
+**For friends outside of your network:**
+
+- **Easy way:** start the server in the launcher like above. Open port **27713 TCP and UDP**
+  on your router and give your friends your public address. They add it under **Direct address**.
 - **On a server or VPS:** `./ts2-server --name "My gateway"`. Options, building it yourself and a hardened systemd
   unit: [server/README.md](../server/README.md)
 

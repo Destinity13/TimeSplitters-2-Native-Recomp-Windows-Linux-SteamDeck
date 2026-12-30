@@ -50,6 +50,7 @@ jobs:
           fn main() {
               println!("[ts2gs] GL: Stand-in GPU | 4.6.0");
               println!("[diag] Crystal Cut test | edition original");
+              println!("[standin] online page {:?}", std::env::var("TS2_ONLINE_START").unwrap_or_default());
               let me = std::env::current_exe().unwrap();
               let how = std::fs::read_to_string(me.parent().unwrap().parent().unwrap().join(Path::new("standin.txt"))).unwrap_or_default();
               std::thread::sleep(std::time::Duration::from_secs(3));
