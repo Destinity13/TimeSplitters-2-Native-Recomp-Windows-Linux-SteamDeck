@@ -39,7 +39,7 @@ An honest list, as of 31 December 2026 (release 1.6.10). Found something else? P
 ## Fixed in 1.6
 
 - **Night Shift (Amateur League)** did not count the win on the PAL disc (#63): fixed since 1.6.5. If your copy still stops at 50 seconds, let the launcher set the game up again.
-- **LAN co-op** (#60): the old LAN menu is replaced by the server list. Since 1.6.10 the launcher finds a server in your own network by itself. [Step by step](GUIDE.md#lan-and-hosting-your-own-server)
+- **LAN co-op** (#60): the old LAN menu is replaced by the server list. Since 1.6.10 the launcher finds a server in your own network by itself. Since 1.7.0 a wrong server password is named instead of leaving you on "Go Online". [Step by step](GUIDE.md#lan-and-hosting-your-own-server)
 - **Direct start of the launcher AppImage** (#64) works again.
 - **Black boxes in the 16:9 sky** (#61, Mexican Mansion and others): they came from the radar rule of the widescreen HUD squeeze, black share of the sky 5.7 % down to 1.3 %.
 

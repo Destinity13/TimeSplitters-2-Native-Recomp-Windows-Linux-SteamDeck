@@ -5,6 +5,20 @@
 Every runtime build gets a number (`pcNNN`). Only builds that changed something visible are listed; the bug details
 are in [FINDINGS](FINDINGS.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md).
 
+## 31 December 2026: 1.7.0 launcher options, server page, server passwords, start of online co-op, updates by hand
+
+| Area | What changed | Checked |
+|---|---|---|
+| **Sharpening off** | with sharpening, FXAA, colour and TV filter all off the picture goes straight to the window and PCSX2 never presents a frame, so its picture rectangle stayed empty and every user fell back to the whole window: stretched in a window that is not 16:9. The bridge works the rectangle out itself then (bridge 179) | 1280x960 window: 16:9 picture 1280x720 with bars, 4:3 picture 1280x960, same as with sharpening on; before: stretched |
+| **FPS counter** | PCSX2's counter showed the emulated rate (29.95 in levels) and a resolution line. The bridge counts the pictures the own renderer sends | shows 60 in the level |
+| **Launcher options** | every option started in the game (114 + 34 + 18 runs). Removed because they did nothing: Effects Original+, TV filter 6 and 7, trilinear Forced, aspect Auto (16:9), Sharpen + upscale. New rows: colour correction, brightness, contrast, saturation, camera blur, motion trails, input display, mouse and gamepad together. Every row has a text. Keys nothing reads are no longer written | 154 controls save the right value; without proof in the game so far: hit tint, auto aim, mouse aiming off, modern pad, soft cuts, volume, vibration |
+| **Server page** | own server under the list; name, password, size and direct addresses are remembered; players connected, server log, a left-over server is found and can be stopped, keep running after the launcher closes, list refreshes every 15 s | real launcher on Linux: start, log, close with keep, reopen, stop |
+| **Server password** (#60) | with a wrong or missing password the game started, stood on "Go Online" and never said why. The launcher asks the server before it starts the game now and says "Wrong password" in the window. Only a wrong password stops the start: a full server, another version or no answer are left to the game, so that a check that is wrong never keeps anybody out. It fills in the password of the server it hosts itself | real launcher and real server, Linux: own server, wrong and right password on another one |
+| **Offline page in the game** (#60) | it names the reason (wrong password, server is full, other version, not reachable, connection lost) and what to do | wrong password, no server and a server that goes away, in the game on Linux; the other two reasons not |
+| **Start of online co-op** (#60) | after the restart the logo and the main menu were visible for about 6 s and moved by themselves. A loading picture covers them until the game's own LOADING screen (the glow of the menu frame is still visible for about half a second), with level, difficulty and number of players | USA and PAL, two games in step for 5400 ticks, USA also together with 1.6.10 |
+| **Updates by hand** (#71) | "Check for updates" under the play button, always there. A click on the update message asks and installs, it only opened the news before | clicked through in the launcher's pages: nothing new, found, error, game running |
+| **Own server, second start** | if a server already runs on this PC, the launcher says so. On Windows both could sit on the same port | real launcher, Linux |
+
 ## 31 December 2026: 1.6.10 AMD on Windows, LAN search, direct way into co-op, options in old folders
 
 | Area | What changed | Checked |

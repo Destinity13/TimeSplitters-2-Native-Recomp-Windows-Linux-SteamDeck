@@ -65,7 +65,8 @@ switch for every piece in **Options, Crystal Cut**.
 
 ## Updating
 
-Press **Update** in the launcher when it shows one. Your saves and settings are kept. If the update changes the game
+The launcher looks for updates when you open it and installs them by itself. **Check for updates** under the start button
+looks for one at any time and asks before it installs. Your saves and settings are kept. If the update changes the game
 code, the launcher sets the game up again by itself, which takes a few minutes. You do not need the disc for that.
 
 Coming from **1.2 or older**? Extract the new version into a new folder and set it up once. To keep your saves, copy
@@ -107,6 +108,9 @@ If a match is already running, you join for the next round. If it is full, you w
 
 PC 2 doesn't see it? PC 1 shows its address under **Host your own server**. Type it into **Direct address** on PC 2 and press **Add**.
 If it stays unreachable, the firewall of PC 1 blocks port **27713 (TCP and UDP)**. The router doesn't matter for LAN.
+
+**With a password:** type it in before you press **Start server**. Your own launcher fills it in for you, everybody else is asked for it
+and hears at once if it is wrong. The launcher on PC 1 has to stay open, closing it stops the server.
 
 **For friends outside of your network:**
 

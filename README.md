@@ -28,10 +28,11 @@ Windows, Linux and Steam Deck · USA and PAL disc · online co-op for 4 PCs · c
 </div>
 
 > [!IMPORTANT]
-> **New: 1.6.10** a much lighter way to draw for AMD cards on Windows, and LAN and online made easy: the launcher finds servers in your own network and opens Co-op Story or Arcade in the game directly. [Patch notes](news/2026-12-31-patch-notes-1-6-10.md)<br>
+> **New: 1.7.0** the launcher options are tidied up and explained, the server page is rebuilt, the launcher checks server passwords, online co-op starts with a loading picture, and you can look for updates by hand. [Patch notes](news/2026-12-31-patch-notes-1-7-0.md)
+> **1.6.10** a much lighter way to draw for AMD cards on Windows, and LAN and online made easy: the launcher finds servers in your own network and opens Co-op Story or Arcade in the game directly. [Patch notes](news/2026-12-31-patch-notes-1-6-10.md)<br>
 > **1.6.9** the launcher shows every step, tells you what to do when something fails and packs your logs for a report with one click. [Patch notes](news/2026-12-30-patch-notes-1-6-9.md)<br>
 > **1.6.8** no more jumping zoom, no more freeze when you join a match, fixes for AMD cards on Windows and for PCs where the game did not start. [Patch notes](news/2026-12-30-patch-notes-1-6-8.md) · Before that: [1.6.6](news/2026-12-24-patch-notes-1-6-6.md), a lot faster on the Steam Deck and older graphics cards<br>
-> **Crystal Cut 1.6 is out: The Renderer Update.** The PCSX2 graphics are gone, every pixel now comes from our own native renderer. 4x at a locked 60 fps, 69 to 89 % less GPU work, up to 6x resolution, Steam Deck at 60, micro stutter fixed. [Download](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/tag/v1.6.10) · [Patch notes](news/2026-12-20-patch-notes-1-6-0.md)<br>
+> **Crystal Cut 1.6 is out: The Renderer Update.** The PCSX2 graphics are gone, every pixel now comes from our own native renderer. 4x at a locked 60 fps, 69 to 89 % less GPU work, up to 6x resolution, Steam Deck at 60, micro stutter fixed. [Download](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/releases/tag/v1.6.11) · [Patch notes](news/2026-12-20-patch-notes-1-6-0.md)<br>
 > **Play it on [RecompLauncher](https://recomplauncher.com)** and your unlocks show up on your RecompLauncher profile too.<br>
 > **[Join the Discord](https://discord.gg/2pG9a8HNSh)** for test builds, quick help and people to play online with.
 
