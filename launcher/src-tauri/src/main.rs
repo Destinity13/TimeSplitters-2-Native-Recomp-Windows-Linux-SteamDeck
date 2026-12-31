@@ -1645,6 +1645,20 @@ mod tests {
         assert_eq!(start_error_text(b"", 1), "Windows ended the start script without a message (code 1).");
     }
     #[test]
+    fn a_4_3_picture_starts_the_4_3_view() {
+        use super::*;
+        let root = std::env::temp_dir().join(format!("ts2_43_{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let ini = ini_path(&root);
+        std::fs::create_dir_all(ini.parent().unwrap()).unwrap();
+        let wide = |c: &Command| c.get_envs().find(|(k, _)| *k == "TS2_WIDESCREEN").and_then(|(_, v)| v.map(|v| v.to_string_lossy().to_string()));
+        for (v, want) in [("2", "0"), ("4", "1"), ("0", "1"), ("1", "1")] {
+            std::fs::write(&ini, format!("aufloesung=9\nbildformat={v}\n")).unwrap();
+            assert_eq!(wide(&play_command(&root)).as_deref(), Some(want), "bildformat={v}");
+        }
+        let _ = std::fs::remove_file(&ini);
+    }
+    #[test]
     fn an_old_marker_does_not_choose_the_settings_file() {
         use super::*;
         let d = std::env::temp_dir().join(format!("ts2_marker_{}", std::process::id())); let _ = std::fs::remove_dir_all(&d);
