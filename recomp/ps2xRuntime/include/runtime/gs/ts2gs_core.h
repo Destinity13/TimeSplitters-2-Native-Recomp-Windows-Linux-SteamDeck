@@ -949,7 +949,9 @@ public:
         // and more the compute program grew to 1.29 million instructions, the full draw program to 368,000. With KLEIN every large step has one
         // place that calls it (gs_raster.comp, gs_hw_frag.glsl): 25,000 and 20,000, the same picture. Other drivers keep the old order of
         // things. TS2_GS_KLEIN=1/0 decides by hand.
-        if (kleinOn() && !vk && (hires > 1u || ssk == 1u)) { common = "#define KLEIN\n" + common; std::fprintf(stderr, "[ts2gs] small shader programs (AMD on Windows)\n"); }
+        // 31 Dec 2026 (#66 again): 1x with anti-aliasing (4x/8x) was left out here because its samples are shaded one by one in the small
+        // program and once per pixel in the old one (another picture, a smoother one). There the old program has 1.04 million instructions: black.
+        if (kleinOn() && !vk) { common = "#define KLEIN\n" + common; std::fprintf(stderr, "[ts2gs] small shader programs (AMD on Windows)\n"); }
         vk = VkDev::get();
         const std::string spv = dir + "/spv/", sk = "_s" + std::to_string(ssk) + (hires > 1u ? "h" : "") + ".spv";
         m_shaderDir = dir;
