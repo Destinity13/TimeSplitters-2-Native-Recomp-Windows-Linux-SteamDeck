@@ -194,7 +194,7 @@ namespace ts2lobby { inline std::atomic<int> art{1};   /* 2 Dec rework: 1 = Mult
     struct BR { std::string name, karte, modus, spieler, ping, status; uint32_t session = 0; bool imSpiel = false; };
     std::vector<BR> browser(); bool browserModus(); uint32_t browserSitzung(int zeile);   // zeile = left menu row -> game it joins
     void schnell();   // Quick Match: join the fullest open game once the list is in, else create one
-    std::vector<LZ> links(); std::vector<LZ> mitte(); std::string titel(); std::string regeln(); std::string matchInfo(); bool imMatch(); std::string tafelName(const std::string &figur, bool &ich); int optWert(int id); std::vector<std::string> rechts(); int struktur(); int aktion5(int nr); void befehlExtern(const std::string &b); std::vector<std::string> ladeZeilen(); int ladeBild(); void cursorZeile(int z); int figurZeile(); int meineFigurId(); }   // online co-op lobby (end of file); native page rows/actions
+    std::vector<LZ> links(); std::vector<LZ> mitte(); std::string titel(); std::string regeln(); std::vector<std::string> grundZeilen(); std::string matchInfo(); bool imMatch(); std::string tafelName(const std::string &figur, bool &ich); int optWert(int id); std::vector<std::string> rechts(); int struktur(); int aktion5(int nr); void befehlExtern(const std::string &b); std::vector<std::string> koopLadeZeilen(); std::vector<std::string> ladeZeilen(); int ladeBild(); void cursorZeile(int z); int figurZeile(); int meineFigurId(); }   // online co-op lobby (end of file); native page rows/actions
 // Lobby character pick through the game's own Select Character screen (screen 0x554368, list at 0x9000 = 127 + 25 restored).
 // Index = position in that list. Names come from the game's character table (filled on the game thread, see the draw hook).
 namespace ts2fig
@@ -213,6 +213,7 @@ namespace ts2fig
     inline const bool logAn = std::getenv("TS2_FIGURLOG") != nullptr;   // research log of the Select Character screen
     inline std::atomic<uint32_t> screen{0};    // last screen descriptor the game switched to (0x3D5A98)
     inline std::atomic<bool> ladeTurbo{false};   // 9 Dec: the game's LOADING screen is up -> full speed (fast loading)
+    inline uint64_t ladeEnde = 0;   // (game thread only)
     inline std::atomic<uint64_t> ladeAb{0};    // input tick the lobby's match setup started (loading screen over the menus), 0 = off
     inline std::string name(int i) { std::lock_guard<std::mutex> l(m); return (i >= 0 && i < kN && !namen[i].empty()) ? namen[i] : std::string(); }
     inline int id(int i) { std::lock_guard<std::mutex> l(m); return (i >= 0 && i < kN) ? ids[i] : -1; }
@@ -9661,7 +9662,8 @@ namespace
                                 std::fprintf(stderr, "[koop] test: level select, %d x Down then X (ticks %llu..%llu)\n", n, (unsigned long long)t0, (unsigned long long)tx);
                             }
                         }
-                        if (d == 0x00554288u) ts2fig::ladeAb.store(0);   // the game's own LOADING screen takes over
+                        if (d == 0x00554288u && ts2fig::ladeAb.load() == 1) ts2fig::ladeEnde = g_ps2xInputTick.load(std::memory_order_relaxed) + 40u;   // online co-op: the main menu is still fading out behind it
+                        else if (d == 0x00554288u) ts2fig::ladeAb.store(0);   // the game's own LOADING screen takes over
                         if (d == 0x00554368u || d == 0x005554C8u)
                         {
                             const uint32_t gp = GPR_U32(c, 28); auto b8 = [&](uint32_t a) { return static_cast<unsigned>(r[a & PS2_RAM_MASK]); };
@@ -9885,12 +9887,12 @@ namespace
                         ruf(s_quad, 0x00345238u);
                     }
                     // flat colour rect the way the game fills its menu boxes (texture 0x74, blend 5, colour 0xRRGGBB00)
-                    void rechteck(int x0, int y0, int x1, int y1, uint32_t farbe)
+                    void rechteck(int x0, int y0, int x1, int y1, uint32_t farbe, uint32_t modus = 5u)
                     {
                         if (!s_texSlot || !s_texBind || !s_blend || !s_quad) return;
                         frisch(); SET_GPR_U32(c, 4, 0x74u); ruf(s_texSlot, 0x00253FD8u); const uint32_t slot = GPR_U32(c, 2);
                         frisch(); SET_GPR_U32(c, 4, slot); ruf(s_texBind, 0x003436C8u);
-                        frisch(); SET_GPR_U32(c, 4, 5u); ruf(s_blend, 0x00343A38u);
+                        frisch(); SET_GPR_U32(c, 4, modus); ruf(s_blend, 0x00343A38u);
                         frisch();
                         SET_GPR_U32(c, 4, static_cast<uint32_t>(x0)); SET_GPR_U32(c, 5, static_cast<uint32_t>(y0)); SET_GPR_U32(c, 6, static_cast<uint32_t>(x1)); SET_GPR_U32(c, 7, static_cast<uint32_t>(y1));
                         SET_GPR_U32(c, 8, 0u); SET_GPR_U32(c, 9, 0u); SET_GPR_U32(c, 10, 8u); SET_GPR_U32(c, 11, 8u);
@@ -9940,6 +9942,11 @@ namespace
                 // screen on that way draws this after its menus (they have to be drawn: the lobby plan reads the highlight flags they set, j1963), opaque (alpha 0x80): dark background, a lobby style panel with the map picture,
                 // mode, map and players. Ends at the game's own LOADING screen, back in the lobby, or after 150 s.
                 {
+                    // 31 Dec 2026 (#60): after the restart into online co-op the logo stood there for 5 s and the main menu for 1 s, and the
+                    // game went through it by itself. Players did not know whether they had to press something. The loading picture was never
+                    // switched on in the restarted game. It ends at the game's own LOADING screen like in the arcade lobby.
+                    static const bool s_koopStart = std::getenv("TS2_KOOP_BOOT") && *std::getenv("TS2_KOOP_BOOT") && (std::getenv("TS2_NETPLAY") || std::getenv("TS2_LADE_KOOP")) && !std::getenv("TS2_LADE_AUS");
+                    if (s_koopStart) ts2fig::ladeAb.store(1);
                     static void (*s_lade)(uint8_t *, R5900Context *, PS2Runtime *) = [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
                         const uint64_t ab = ts2fig::ladeAb.load(), t = g_ps2xInputTick.load(std::memory_order_relaxed);
                         if (!ab) return;
@@ -9949,6 +9956,22 @@ namespace
                         const R5900Context save = *c;
                         Zeichner z{r, c, rt, save};
                         z.schere(0, 0, 640, 480);
+                        if (s_koopStart)
+                        {   // restart into online co-op: the whole screen. Every PC draws the same (lockstep): only the shared start values, no names
+                            z.rechteck(0, 0, 512, 448, 0x10143080u, 1u);   // blend 1: really opaque. Blend 5 (menu boxes) lets everything through where no box was drawn before
+                            z.rechteck(96, 168, 416, 170, 0x4060B480u, 1u); z.rechteck(96, 270, 416, 272, 0x4060B480u, 1u);
+                            const std::vector<std::string> kl = ts2lobby::koopLadeZeilen();
+                            for (size_t k = 0; k < kl.size() && k < 4; ++k)
+                            {
+                                const std::string txt = k ? kl[k] : kl[k] + std::string(static_cast<size_t>((t / 30u) % 4u), '.');
+                                const uint32_t ta = 0x000F3C00u + static_cast<uint32_t>(k) * 0x80u;
+                                std::memcpy(r + ta, txt.c_str(), std::min<size_t>(txt.size() + 1, 0x7F)); r[ta + 0x7F] = 0;
+                                const uint32_t alt = z.schrift(1u); const int w = z.breite(ta);
+                                z.text(ta, static_cast<float>(256 - w / 2), static_cast<float>(182 + int(k) * 21), k == 3 ? 0x60708080u : 0x80808080u, 0x0A0A0A80u); z.schrift(alt);
+                            }
+                            z.frisch();
+                            return;
+                        }
                         z.rechteck(0, 370, 512, 448, 0x05060C80u); z.rechteck(0, 368, 512, 370, 0x4060B480u);   // footer bar: hides the hints of the screens behind
                         const int pw = 300, ph = 196, px = 256 - pw / 2, py = 120;
                         z.rechteck(px - 2, py - 2, px + pw + 2, py + ph + 2, 0x4060B480u);   // the lobby's blue edge
@@ -9976,7 +9999,8 @@ namespace
                     static PS2Runtime::RecompiledFunction s_alleOrig = runtime.lookupFunction(0x00248390u);
                     runtime.registerFunction(0x00248390u, [](uint8_t *r, R5900Context *c, PS2Runtime *rt) {
                         const bool an = ts2fig::ladeAb.load() != 0;
-                        if (an)
+                        if (an && s_koopStart && ts2fig::ladeEnde && g_ps2xInputTick.load(std::memory_order_relaxed) > ts2fig::ladeEnde) { ts2fig::ladeEnde = 0; ts2fig::ladeAb.store(0); }
+                        if (an && !s_koopStart)
                         {   // every screen on the way gets the lobby's title
                             auto q = [&](uint32_t a) { uint32_t v; std::memcpy(&v, r + (a & (PS2_RAM_SIZE - 4u)), 4); return v; };
                             static const char kTitel[] = "Online Lobby"; std::memcpy(r + 0x000F3FC0u, kTitel, sizeof kTitel);
@@ -10125,8 +10149,9 @@ namespace
                                 static const char *const kInfoFrei[] = {"Arcade for up to 8", "15 modes, 24 maps", "No port forwarding", "Create Game, or join", "a game from the list"};
                                 static const char *const kInfoStory[] = {"Story Co-op", "2 to 4 players, one per PC", "Cutscenes included", "Host picks level and", "difficulty, then Start"};
                                 static const char *const kInfoKoop[] = {"Story co-op for up to 4", "Each player on own PC", "No port forwarding", "Create Co-op Game,", "or join from the list"};
+                                const std::vector<std::string> gr = ts2lobby::grundZeilen();   // #60: a failed connection says what to do
                                 const char *const *kInfo = s_kartenName == "Story Co-op" ? kInfoStory : ts2lobby::art.load() == 2 ? kInfoKoop : kInfoFrei;
-                                for (int i = 0; i < 5; ++i) schreib(0x000F3480u + static_cast<uint32_t>(i) * 0x40u, kInfo[i], static_cast<float>(px + 12), static_cast<float>(by0 + 2 + i * 20), 0x60687800u | 0x80u);
+                                for (int i = 0; i < 5; ++i) schreib(0x000F3480u + static_cast<uint32_t>(i) * 0x40u, i < int(gr.size()) ? gr[size_t(i)] : std::string(kInfo[i]), static_cast<float>(px + 12), static_cast<float>(by0 + 2 + i * 20), 0x60687800u | 0x80u);
                             }
                         }
                     }
@@ -11358,8 +11383,7 @@ namespace ts2netz
         void scheitern(const std::string &grund)
         {
             std::lock_guard<std::mutex> l(m);
-            if (zustand != 3) { std::fprintf(stderr, "[ONLINE] connection: %s\n", grund.c_str()); ::ps2xGsBridgeOnlineStatus(("Not connected: " + grund).c_str()); }
-            fehler = grund;
+            if (zustand != 3) { std::fprintf(stderr, "[ONLINE] connection: %s\n", grund.c_str()); ::ps2xGsBridgeOnlineStatus(("Not connected: " + grund).c_str()); fehler = grund; }   // the first reason counts, not "closed" right after a refusal
             zustand = 3;
             for (auto &kv : socks) if (kv.second.typ == 0 || kv.second.typ == 2) if (kv.second.zustand < 3 && kv.second.zustand > 0) kv.second.zustand = 3;
             cv.notify_all();
@@ -12285,6 +12309,14 @@ namespace ts2lobby
     static std::deque<Zeile> s_chat; static std::string s_titel = "Online Lobby";
     static int64_t s_nichtBereitAb = 0;   // the host pressed Start too early: the panel says why for a moment
     static std::string s_status;
+    static std::string s_grund;   // why the page is offline after a failed try (#60), empty = never tried
+    static std::string grundText(const std::string &f)
+    {
+        if (f.find("Wrong password") != std::string::npos) return "Wrong password";
+        if (f.find("Server full") != std::string::npos) return "Server is full";
+        if (f.find("Wrong version") != std::string::npos) return "Other version";
+        return "Server not reachable";
+    }
     static int64_t s_startAb = 0;                   // ms: restart time after the host pressed start
     static std::string s_einst;                     // host's gameplay settings for the session (ini lines)
     static int s_sock = 0x4C42;
@@ -12739,7 +12771,7 @@ namespace ts2lobby
         auto &tn = ts2netz::tunnel();
         std::lock_guard<std::mutex> l(s_m);
         if (b == "closed") { s_sichtbar.store(false); return; }
-        if (b == "connect") { if (s_zustand == 0) { s_zustand = 1; s_status = "Connecting to the server"; } return; }
+        if (b == "connect") { if (s_zustand == 0) { s_grund.clear(); s_zustand = 1; s_status = "Connecting to the server"; } return; }
         if (s_zustand < 2) return;
         if (b == "refresh" && s_zustand == 2)
         {   // browser: drop games that went quiet, ask everybody for a ping again (the announcements fill the list within a second)
@@ -13190,7 +13222,11 @@ namespace ts2lobby
                 const bool ok = tn.online(15000);
                 std::lock_guard<std::mutex> l(s_m);
                 if (ok) { std::lock_guard<std::mutex> l2(tn.m); ts2netz::Sock so; so.typ = 1; so.lport = kLobbyPort; tn.socks[s_sock] = so; s_zustand = 2; s_status = "Online: " + tn.servername; }
-                else { s_zustand = 0; s_status = "Server not reachable (pick one under Play Online)"; }
+                else
+                {   // 31 Dec 2026 (#60): the page only said "Offline" and "Go Online" seemed dead; the server had refused the password
+                    std::string f; { std::lock_guard<std::mutex> l2(tn.m); f = tn.fehler; }
+                    s_zustand = 0; s_grund = grundText(f); s_status = s_grund;
+                }
                 continue;
             }
             // receive
@@ -13200,7 +13236,7 @@ namespace ts2lobby
                 { std::lock_guard<std::mutex> l(tn.m); auto it = tn.socks.find(s_sock); if (it == tn.socks.end()) { break; } if (it->second.rx.empty()) break; d = std::move(it->second.rx.front()); it->second.rx.pop_front(); }
                 empfangen(d.vip, d.daten);
             }
-            if (tn.zustand != 2) { std::lock_guard<std::mutex> l(s_m); if (s_zustand != 0) std::fprintf(stderr, "[lobby] connection to the server lost (lobby state %d)\n", s_zustand); s_zustand = 0; s_status = "Connection to the server lost"; s_mitglieder.clear(); continue; }
+            if (tn.zustand != 2) { std::lock_guard<std::mutex> l(s_m); if (s_zustand != 0) std::fprintf(stderr, "[lobby] connection to the server lost (lobby state %d)\n", s_zustand); if (s_zustand != 0) s_grund = "Connection lost"; s_zustand = 0; s_status = "Connection to the server lost"; s_mitglieder.clear(); continue; }
             const int64_t jetzt = ms();
             bool neu = false; std::string einst; bool host = false; uint32_t ses = 0; bool neuStart = false; int slot = 0, anzahl = 2;
             {
@@ -13316,7 +13352,7 @@ namespace ts2lobby
     // open the full-screen lobby of the bridge (Online+ menu item); online right away
     void zeigen() { befehl("connect"); }   // the game's own lobby screen shows everything (no bridge drawing)
     // #60 (12 Dec): a gateway picked in the Gateways list -> (re)connect there; the lobby thread switches the tunnel
-    void neuerServer() { std::lock_guard<std::mutex> l(s_m); if (s_zustand <= 2) { s_zustand = 1; s_session = 0; s_status = "Connecting to the server"; } }
+    void neuerServer() { std::lock_guard<std::mutex> l(s_m); if (s_zustand <= 2) { s_grund.clear(); s_zustand = 1; s_session = 0; s_status = "Connecting to the server"; } }
     // ---- the lobby screen built from the game's own menu parts (Online+ -> Co-op Lobby) ----
     // left box: info rows, the real map card (picture from the game's level card table), actions; right box: roster
     static std::vector<std::pair<int, std::string>> s_aktionen;   // action number -> command, in row order (filled by links())
@@ -13426,6 +13462,17 @@ namespace ts2lobby
         return z;
     }
     std::string titel() { std::lock_guard<std::mutex> l(s_m); return s_titel; }
+    // offline after a failed try: what to do about it (info panel, five lines); empty = the usual lines
+    std::vector<std::string> grundZeilen()
+    {
+        std::lock_guard<std::mutex> l(s_m);
+        if (s_zustand != 0 || s_grund.empty()) return {};
+        if (s_grund == "Wrong password") return {"The server refused the", "password. Pick the", "server again in the", "launcher and type the", "password there"};
+        if (s_grund == "Server is full") return {"All places are taken", "Go Online tries again,", "or pick another server", "in the launcher", " "};
+        if (s_grund == "Other version") return {"The server needs another", "version of the game", "Please update the game", "and the server", " "};
+        if (s_grund == "Connection lost") return {"The server is gone or", "the network dropped", "Go Online connects", "again", " "};
+        return {"Is the server running?", "Its launcher has to stay", "open, and the firewall", "has to let port 27713", "through"};
+    }
     // the main rules in one short line (map panel, for everybody)
     std::string regeln()
     {
@@ -13457,7 +13504,7 @@ namespace ts2lobby
         std::string status; std::string karte = "Online Lobby"; int bild = -1;   // -1: not in a lobby, the panel shows the info lines
         if (s_zustand <= 2)
         {
-            status = s_zustand == 2 ? "Gateway: " + ts2netz::tunnel().servername.substr(0, 16) : s_zustand == 1 ? "Connecting ..." : "Offline";
+            status = s_zustand == 2 ? "Gateway: " + ts2netz::tunnel().servername.substr(0, 16) : s_zustand == 1 ? "Connecting ..." : s_grund.empty() ? "Offline" : s_grund;
             if (s_zustand == 2 && (s_status.rfind("The host", 0) == 0 || s_status.rfind("The lobby is full", 0) == 0 || s_status.rfind("Update needed", 0) == 0 || s_status.rfind("No open games", 0) == 0 || s_status.rfind("Co-op host has", 0) == 0)) status = s_status.substr(0, 26);   // why the player is back in the list (removed, lobby closed, full)
         }
         else
@@ -13583,6 +13630,12 @@ namespace ts2lobby
         std::string kopf;
         { std::lock_guard<std::mutex> l(s_m); if (s_zustand < 5 || s_zustand > 7 || s_modus == 0) return ""; kopf = std::string(kAModi[s_modus]) + "\t" + kKarten[s_karte]; }
         return kopf + "\t" + regeln() + "\t" + titel();
+    }
+    // after the restart into online co-op: from the start values every PC got (TS2_KOOP_BOOT = level:difficulty:players)
+    std::vector<std::string> koopLadeZeilen()
+    {
+        int lv = 0, sw = 1, n = 2; if (const char *e = std::getenv("TS2_KOOP_BOOT")) std::sscanf(e, "%d:%d:%d", &lv, &sw, &n);
+        return {"Starting co-op", std::string(kKoopLevel[std::clamp(lv, 0, 9)]) + ", " + kKoopStufe[std::clamp(sw, 0, 2)], std::to_string(n) + " players", "The level starts by itself"};
     }
     std::vector<std::string> ladeZeilen()
     {

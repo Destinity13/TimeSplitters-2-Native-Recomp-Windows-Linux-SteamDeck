@@ -667,7 +667,11 @@ namespace
                     setsockopt(tcp, IPPROTO_IPV6, IPV6_V6ONLY, reinterpret_cast<const char *>(&nein), sizeof nein);
                     setsockopt(udp, IPPROTO_IPV6, IPV6_V6ONLY, reinterpret_cast<const char *>(&nein), sizeof nein);
                 }
+#ifndef _WIN32   // Windows takes a port again right away without it; with it a second server could sit on the same port unnoticed
                 setsockopt(tcp, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&ja), sizeof ja);
+#else
+                (void)ja;
+#endif
                 if (bind(tcp, reinterpret_cast<sockaddr *>(&a), al) < 0 || listen(tcp, 32) < 0) { std::perror("TCP-Port"); return false; }
                 if (bind(udp, reinterpret_cast<sockaddr *>(&a), al) < 0) { std::perror("UDP-Port"); return false; }
                 nichtBlockierend(tcp);

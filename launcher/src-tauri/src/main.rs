@@ -304,6 +304,8 @@ const KEYS: &[&str] = &[
     "zielfernrohr", "online_plus_effekte", "schaden_stoss", "treffermarker", "treffer_klang",
     "klassische_grafik", "kantenglaettung", "fenster_hz", "zwischenbilder", "fsr", "grafik_api", "eigene_aufloesung",
     "texturpakete", "online_server", "online_name", "online_anonym", "online_passwort", "online_favoriten",
+    // 31 Dec 2026: the server page remembers what was typed (direct addresses, the own server's name, password, size)
+    "online_direkt", "online_host_name", "online_host_passwort", "online_host_max", "online_host_bleibt", "maus_mit_pad",
     // ported from the old launcher (12 Dec): settings the redesign had dropped
     "texturqualitaet", "ziel_aufloesung", "fsr_leistung", "fadenkreuz_immer", "muendungsfeuer", "explosionen", "auto_ziel", "ruhiges_fadenkreuz", "leben_unendlich", "ruestung_unendlich", "munition_unendlich", "treffer_toenung", "lebensbogen", "weiche_schnitte", "more_arcade_maps", "planet_x_arcade", "chicago_spawns", "more_characters", "restored_names", "more_modes", "thief_teams", "virus_until_all", "skating", "gothic_tileset", "deagle_texture", "story_enemies", "mapmaker_story_coop", "leicht_plus", "fruehere_stimmen", "mapmaker_gegner", "menue_taste", "mapmaker_big_budget",
 ];
@@ -407,7 +409,7 @@ fn profile_delete(name: String) -> Result<(), String> {
 // back as long as nobody chose another step in the game since. (The game reads the same file for its resolution guard.)
 const TARGET_KEYS: [&str; 4] = ["ziel_aufloesung", "fsr_leistung", "eigene_aufloesung", "fsr"];
 // Same for the other launcher settings the game menu does not know: they come back whenever the file has lost them.
-const KEPT_KEYS: [&str; 2] = ["texturqualitaet", "online_anonym"];
+const KEPT_KEYS: [&str; 7] = ["texturqualitaet", "online_anonym", "online_direkt", "online_host_name", "online_host_passwort", "online_host_max", "online_host_bleibt"];
 fn target_file() -> PathBuf { cfg_dir().join("launcher_target.txt") }
 fn target_restore(ini: &mut BTreeMap<String, String>, kept: &BTreeMap<String, String>) {
     for k in KEPT_KEYS { if let (false, Some(v)) = (ini.contains_key(k), kept.get(k)) { ini.insert(k.into(), v.clone()); } }
@@ -444,7 +446,7 @@ fn settings_save(st: State<Launcher>, ini: BTreeMap<String, String>, start: Star
     let mut todo: BTreeMap<String, String> = ini
         .into_iter()
         .filter(|(k, _)| KEYS.contains(&k.as_str()))
-        .map(|(k, v)| { let n = if k == "online_favoriten" { 2000 } else { 200 }; (k, v.replace(['\r', '\n'], " ").chars().take(n).collect()) })   // (23 Dec: the server favourites are a list, 200 characters cut it after about ten entries)
+        .map(|(k, v)| { let n = if k == "online_favoriten" || k == "online_direkt" { 2000 } else { 200 }; (k, v.replace(['\r', '\n'], " ").chars().take(n).collect()) })   // (23 Dec: the server favourites are a list, 200 characters cut it after about ten entries)
         .collect();
     // the game menu moves old 16:9 defaults to "fits any screen" once; a choice saved here counts as made
     todo.insert("bildformat_v2".into(), "1".into());
@@ -1451,6 +1453,37 @@ async fn fetch_text(url: String) -> Result<String, String> {
     .map_err(|e| e.to_string())?
 }
 
+// 31 Dec 2026 (GitHub #60): the game started with any password and then stood there offline. Asks the server the way the game
+// does (HELLO with name and password) before the start. Answers: "" = let in, "password", "full", "version", "offline".
+fn password_check(addr: &str, name: &str, pw: &str) -> &'static str {
+    use std::io::{Read, Write};
+    let (host, port) = split_addr(addr);
+    let Ok(port) = port.parse::<u16>() else { return "offline" };
+    let Ok(it) = (host.as_str(), port).to_socket_addrs() else { return "offline" };
+    for sa in it {
+        let Ok(mut c) = std::net::TcpStream::connect_timeout(&sa, Duration::from_secs(3)) else { continue };
+        let _ = c.set_read_timeout(Some(Duration::from_secs(4)));
+        let mut p = vec![1u8, 1, 0];   // M_HELLO, protocol 1
+        p.extend_from_slice(name.as_bytes()); p.push(0); p.extend_from_slice(pw.as_bytes());
+        let mut f = (p.len() as u32).to_le_bytes().to_vec(); f.extend_from_slice(&p);
+        if c.write_all(&f).is_err() { return "offline"; }
+        let mut h = [0u8; 5];
+        if c.read_exact(&mut h).is_err() { return "offline"; }
+        let n = u32::from_le_bytes([h[0], h[1], h[2], h[3]]) as usize;
+        if h[4] != 3 { return ""; }   // M_REJECT = 3, everything else: let in
+        let mut b = vec![0u8; n.saturating_sub(1).min(400)];
+        let _ = c.read_exact(&mut b);
+        let t = String::from_utf8_lossy(&b).to_string();
+        return if t.contains("password") { "password" } else if t.contains("full") { "full" } else if t.contains("version") { "version" } else { "offline" };
+    }
+    "offline"
+}
+
+#[tauri::command]
+async fn server_login_check(addr: String, name: String, password: String) -> String {
+    tauri::async_runtime::spawn_blocking(move || password_check(&addr, &name, &password).to_string()).await.unwrap_or_default()
+}
+
 // ---------------------------------------------------------------- Eigener Server (ts2-server aus dem Paket)
 
 #[tauri::command]
@@ -1472,14 +1505,56 @@ fn host_start(st: State<Launcher>, name: String, password: String, max: u32, mot
     if !motd.trim().is_empty() {
         c.arg("--motd").arg(clean(&motd, 120));
     }
+    let password = clean(&password, 48).trim().to_string();   // the game cuts spaces at both ends off
     if !password.is_empty() {
-        c.arg("--password").arg(clean(&password, 48));
+        c.arg("--password").arg(&password);
     }
-    c.current_dir(&st.root).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // 31 Dec 2026: what the server prints goes to a file the launcher can show (it went nowhere before)
+    let log = std::fs::File::create(host_log_path()).ok();
+    let out = |f: &Option<std::fs::File>| f.as_ref().and_then(|f| f.try_clone().ok()).map(Stdio::from).unwrap_or_else(Stdio::null);
+    c.current_dir(&st.root).stdin(Stdio::null()).stdout(out(&log)).stderr(out(&log));
     hide_console(&mut c);
-    *h = Some(c.spawn().map_err(|e| e.to_string())?);
+    let mut child = c.spawn().map_err(|e| e.to_string())?;
+    // another server on this port (one that was left running): the new one ends at once, and the list went on showing the old one
+    std::thread::sleep(Duration::from_millis(400));
+    if child.try_wait().ok().flatten().is_some() { return Err("PORT".into()); }
+    *h = Some(child);
     Ok(())
 }
+
+fn host_log_path() -> PathBuf { cfg_dir().join("server.log") }
+
+/// The last lines the own server printed.
+#[tauri::command]
+fn host_log() -> String {
+    let t = std::fs::read(host_log_path()).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let l: Vec<&str> = t.lines().collect();
+    l[l.len().saturating_sub(40)..].join("\n")
+}
+
+/// Is a server answering on this PC (one this launcher started, or one left running by an earlier start)?
+#[tauri::command]
+async fn host_local() -> bool {
+    tauri::async_runtime::spawn_blocking(|| query_one("127.0.0.1", 0x7331_0001).ok).await.unwrap_or(false)
+}
+
+/// Ends every ts2-server of this user on this PC: the one that was left running and blocks the port.
+#[tauri::command]
+fn host_kill_stale(st: State<Launcher>) -> bool {
+    stop_host(&st);
+    let mut c = if cfg!(windows) { let mut c = Command::new("taskkill"); c.args(["/F", "/IM", "ts2-server.exe"]); c }
+                else { let mut c = Command::new("pkill"); c.args(["-x", "ts2-server"]); c };
+    appimage_env(&mut c);
+    hide_console(&mut c);
+    let ok = c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+    std::thread::sleep(Duration::from_millis(300));
+    ok
+}
+
+static HOST_KEEP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// "Keep the server running when the launcher closes"
+#[tauri::command]
+fn host_keep(on: bool) { HOST_KEEP.store(on, std::sync::atomic::Ordering::Relaxed); }
 
 fn stop_host(st: &Launcher) {
     if let Some(mut c) = st.host.lock().unwrap().take() {
@@ -1621,7 +1696,7 @@ fn main() {
         .manage(Launcher { root, host: Mutex::new(None), game: Mutex::new(false), setup: Mutex::new(false) })
         .invoke_handler(tauri::generate_handler![
             status, settings_load, settings_save, pick_iso, setup_start, play, query_servers, query_board, lan_search, fetch_text,
-            host_start, host_stop, host_running, open_path, open_url, make_shortcut, report_make, report_show,
+            server_login_check, host_start, host_stop, host_running, host_log, host_local, host_kill_stale, host_keep, open_path, open_url, make_shortcut, report_make, report_show,
             update_check, update_install, last_iso, restart_launcher, quit_launcher,
             profile_list, profile_save, profile_load, profile_delete
         ])
@@ -1629,13 +1704,36 @@ fn main() {
         .expect("TS2 launcher failed to start");
     app.run(|h, ev| {
         if let tauri::RunEvent::Exit = ev {
-            stop_host(&h.state::<Launcher>());
+            if !HOST_KEEP.load(std::sync::atomic::Ordering::Relaxed) { stop_host(&h.state::<Launcher>()); }
         }
     });
 }
 
 #[cfg(test)]
 mod tests {
+    // GitHub #60: right, wrong and missing password. TS2_TEST_SERVER=host:port asks a real ts2-server with the password "geheim 1".
+    #[test]
+    fn password_is_checked_before_the_start() {
+        use std::io::{Read, Write};
+        let real = std::env::var("TS2_TEST_SERVER").ok();
+        let addr = real.clone().unwrap_or_else(|| {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let a = l.local_addr().unwrap().to_string();
+            std::thread::spawn(move || for c in l.incoming().take(3) {
+                let mut c = c.unwrap(); let mut h = [0u8; 4]; c.read_exact(&mut h).unwrap();
+                let mut b = vec![0u8; u32::from_le_bytes(h) as usize]; c.read_exact(&mut b).unwrap();
+                assert_eq!(&b[..3], &[1, 1, 0]);
+                let ok = b.ends_with(b"\0geheim 1");
+                let t: &[u8] = if ok { b"\x02\x01\x02\x03\x04abcdHome\0" } else { b"\x03Wrong password" };
+                c.write_all(&(t.len() as u32).to_le_bytes()).unwrap(); c.write_all(t).unwrap();
+            });
+            a
+        });
+        assert_eq!(super::password_check(&addr, "Test", "geheim 1"), "");
+        assert_eq!(super::password_check(&addr, "Test", "falsch"), "password");
+        assert_eq!(super::password_check(&addr, "Test", ""), "password");
+        assert_eq!(super::password_check("127.0.0.1:9", "Test", ""), "offline");
+    }
     #[test]
     fn start_error_is_readable() {
         use super::*;

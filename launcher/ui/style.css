@@ -343,3 +343,10 @@ button:focus-visible, summary:focus-visible { outline: 3px solid #fff; outline-o
 @media (prefers-reduced-motion: reduce) { .act .s.run i { animation-duration: 4s; } }
 .pbar.bad i { background: var(--bad); }
 .play.busy, .play.busy small { color: #fff; } .play.busy small { opacity: .95; font-size: 13px; }
+/* 31 Dec 2026: own server box: keep-running switch and the server log */
+.keep { display: flex; gap: 8px; align-items: center; font-size: 12px; opacity: .85; cursor: pointer; }
+.keep[hidden] { display: none; }
+.hlog { max-height: 150px; overflow: auto; margin: 0; padding: 8px 10px; border-radius: 8px; background: rgba(0, 0, 0, .35); font: 11px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; user-select: text; }
+.field > small.note { display: block; margin: -6px 0 8px; }
+.hostbox .row { display: grid; grid-template-columns: 1.3fr 1fr 64px auto; gap: 8px; }
+.hostbox .row .btn { white-space: nowrap; }

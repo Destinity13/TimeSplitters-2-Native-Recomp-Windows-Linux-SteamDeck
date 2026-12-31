@@ -158,6 +158,44 @@ with sync_playwright() as p:
         time.sleep(25)
         log = open(os.path.join(APP, 'build', 'play.log'), encoding='utf-8', errors='replace').read()
         check('the game is told to open Co-op Story', 'online page "2"' in log)
+
+        # 6. a server with a password (#60): the own one is known, from another PC a wrong one does not start the game
+        started = lambda: w.page.evaluate('S.running')
+        w.page.click('#hBtn')
+        time.sleep(3)
+        w.page.fill('#hPw', 'geheim \u00e4 1')
+        w.page.click('#hBtn')
+        w.page.wait_for_function('() => S.servers.some((s) => s.addr === "localhost" && s.ok && s.pw)', timeout=30000)
+        w.page.click('#joinCoop')
+        time.sleep(4)
+        check('own password is filled in', started() and not w.page.is_visible('#pwDlg'), w.page.evaluate('S.ini.online_passwort'))
+        time.sleep(20)
+        w.page.evaluate('() => { S.hostPw = ""; S.ini.online_passwort = ""; }')
+        w.page.click('#joinCoop')
+        w.page.fill('#pwInp', 'wrong')
+        w.page.click('#pwOk')
+        time.sleep(4)
+        check('wrong password is refused', w.page.is_visible('#pwDlg') and 'rong password' in w.text('#pwErr') and not started(), w.text('#pwErr'))
+        w.shot('8_wrong_password')
+        w.page.fill('#pwInp', 'geheim \u00e4 1')
+        w.page.click('#pwOk')
+        time.sleep(4)
+        check('right password starts the game', started())
+        time.sleep(20)
+        second = subprocess.run([os.path.join(PKG, 'server', 'ts2-server.exe'), '--no-update-check'], capture_output=True, timeout=20)
+        old = tuple(int(x) for x in re.findall(r'\d+', open(os.path.join(PKG, 'VERSION')).read())[:3]) < (1, 6, 11)   # a push tests the server of the last release
+        check('no second server on the same port', old or second.returncode != 0, str(second.returncode) + (' (server before 1.7.0)' if old else ''))
+
+    # 7. looking for updates by hand (#71)
+    w.page.click('[data-view=home]')
+    w.page.click('#sbVer [data-act=updnow]')
+    try:
+        w.page.wait_for_function('() => document.querySelector("#toast").classList.contains("on") || document.querySelector("#updNow")', timeout=60000)
+        answer = True
+    except Exception:
+        answer = False
+    check('looking for updates gives an answer', answer, w.text('#toast'))
+    w.shot('9_update_check')
     w.close()
 
 for n in ('launcher.log', 'play.log', 'setup.log'):

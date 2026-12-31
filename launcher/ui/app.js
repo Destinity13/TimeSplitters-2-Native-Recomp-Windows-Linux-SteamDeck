@@ -31,6 +31,10 @@ const L = {
     "on.h.running": "Dein Server läuft auf Port 27713.", "on.h.lan": "PCs im selben Netzwerk sehen ihn in ihrer Serverliste. Falls nicht, dort diese direkte Adresse eintragen:", "on.h.fw": "Bleibt er dort unerreichbar, blockt die Firewall dieses PCs Port 27713 (TCP und UDP).", "on.copy": "Kopieren", "on.copied": "Adresse kopiert", "on.loading": "Server werden abgefragt …", "on.empty": "Keine Server gefunden.",
     "news.title": "News", "news.sub": "Updates, Releases und Ankündigungen direkt aus dem Projekt.", "news.offline": "News konnten nicht geladen werden (offline?).",
     "news.open": "Auf GitHub ansehen", "news.update": "Update verfügbar", "upd.managed": "RecompLauncher hält das Spiel aktuell", "news.latest": "Neueste Meldung", "upd.run": "Update wird installiert …", "upd.done": "Update auf {v} installiert. Spielstände wurden vorher gesichert.", "upd.fail": "Update fehlgeschlagen: {e} – nichts wurde verändert.",
+    "upd.check": "Nach Updates suchen", "upd.checking": "Suche nach Updates …", "upd.none": "Alles aktuell. v{v} ist die neueste Version.", "upd.click": "Klicken zum Installieren", "upd.running": "Erst das Spiel beenden, dann geht das Update.",
+    "upd.ask": "Version {v} ist da. Jetzt laden und installieren? Spielstände werden vorher gesichert.", "upd.askbuild": "Version {v} ist da. Jetzt laden und installieren? Das Spiel wird danach einmal neu gebaut, das dauert ein paar Minuten. Spielstände werden vorher gesichert.",
+    "on.pw.password": "Das Passwort stimmt nicht.", "on.pw.wait": "Passwort wird geprüft …",
+    "on.h.port": "Auf diesem PC läuft schon ein Server (Port 27713). Beende ihn zuerst.",
     "upd.crit": "Großes Update {v}: Das Spiel muss neu eingerichtet werden (dauert ein paar Minuten). Spielstände bleiben erhalten und werden vorher gesichert.", "upd.now": "Jetzt aktualisieren", "upd.later": "Später",
     "upd.rebuild": "Die Spieldateien sind neu, das Spiel wird einmal neu gebaut. Das dauert ein paar Minuten …", "upd.restart": "Launcher wurde aktualisiert und startet neu …",
     "set.title": "Optionen", "set.sub": "Alles, was das Spielmenü auch kann, schon vor dem Start. Änderungen gelten beim nächsten Spielstart.",
@@ -38,8 +42,8 @@ const L = {
     "tab.gfx": "Grafik", "tab.fx": "Bild", "tab.audio": "Sound & Pad", "tab.input": "Steuerung", "tab.launch": "Start & System",
     "set.adv": "Erweitert: Filter, Kantenglättung, Bildrate, Schnittstelle", "s.res": "Bildgröße für Effekte", "s.asp": "Bildformat", "s.filt": "Texturfilter", "s.aniso": "Anisotrop", "s.tri": "Trilinear", "s.own": "Eigener Renderer (Beta)", "s.own.s": "Zeichnet exakt wie die PS2 auf der GPU, mit echter Kantenglättung und mehr Bildern pro Sekunde", "s.aa": "Kantenglättung", "s.hz": "Bilder pro Sekunde", "s.hz.off": "Zwischenbilder sind aus, deshalb bleibt es bei 60. Tippe die Zahl noch einmal an, dann sind sie an.", "s.zw": "Zwischenbilder", "s.fsr": "Leistungsmodus (AMD FSR)", "s.api": "Grafik-Schnittstelle", "s.scale": "Auflösung",
     "s.vsync": "VSync", "s.vsync.s": "Kein Tearing, minimal mehr Verzögerung", "s.hdtext": "HD-Text", "s.hdtext.s": "Neu gesetzte, scharfe Textseiten",
-    "s.cas": "Schärfe (CAS)", "s.cass": "Schärfe-Stärke", "s.fxaa": "FXAA", "s.fxaa.s": "Weiche Kanten (leicht unscharf)",
-    "s.tv": "TV-Filter", "s.fx": "Effekte (vkBasalt, Linux)", "s.dith": "Dithering",
+    "s.cas": "Schärfen", "s.cass": "Schärfe-Stärke", "s.fxaa": "FXAA", "s.fxaa.s": "Weiche Kanten (leicht unscharf)",
+    "s.tv": "TV-Filter", "s.fx": "Farbeffekte", "s.dith": "Dithering",
     "s.vol": "Lautstärke", "s.rumble": "Vibration", "s.rumble.s": "Rumble am Controller", "s.rumblep": "Vibrationsstärke",
     "s.mouse": "Mauszielen", "s.mouse.s": "Klick ins Fenster fängt die Maus", "s.msens": "Mausempfindlichkeit", "s.minv": "Maus invertiert",
     "s.padm": "Gamepad: modernes Zielen", "s.padm.s": "Rechter Stick dreht die Sicht, Fadenkreuz fest in der Mitte, L2 zoomt. Aus = Original-PS2-Steuerung", "s.pads": "Gamepad: Drehgeschwindigkeit", "s.unlock": "Alles freischalten", "s.unlock.s": "Level, Charaktere und Cheats offen, solange dies an ist. Eigener Fortschritt bleibt",
@@ -70,6 +74,8 @@ const L = {
     "h.disc": "Dieses Abbild passt nicht. Es muss TimeSplitters 2 für die PS2 sein (USA SLUS-20314 oder Europa SLES-50877), direkt von der Disc und unverändert.", "h.iso": "Das Disc-Abbild liegt nicht mehr dort. Wähl es über „Neu einrichten“ neu aus.", "h.pack": "Im Paket fehlt etwas. Lade es neu herunter und entpack es komplett, deine Spielstände kannst du behalten.", "h.net": "Die Verbindung ist abgerissen. Prüf dein Internet und versuch es nochmal.", "h.mem": "Der Arbeitsspeicher war voll. Schließ andere Programme und versuch es nochmal.",
     "h.retry": "Versuch es einmal neu. Manchmal reicht das schon.", "h.report": "Kommt der Fehler wieder, melde ihn unten. Mit den Logs sehen wir, woran es liegt.", "h.drv.win": "Installiere den neuesten Treiber deiner Grafikkarte, direkt von AMD, Nvidia oder Intel.", "h.drv.lin": "Bring dein System und Mesa bzw. den Nvidia-Treiber auf den neuesten Stand.", "h.res": "Stell unter Optionen, Grafik die Auflösung auf „PS2 (1x)“ und starte nochmal.", "h.deck.game": "Starte das Steam Deck einmal neu und versuch es nochmal.", "h.cache": "Windows lässt den Compiler seine eigenen Dateien nicht verschieben. Trag den Spielordner im Virenschutz als Ausnahme ein oder schieb ihn auf Laufwerk C, zum Beispiel nach C:\\Games\\TS2.", "h.sac": "Schalte Smart App Control aus: Windows-Sicherheit, App- und Browsersteuerung, Smart App Control, Aus. Danach startest du das Spiel nochmal.", "h.unchanged": "Am Spiel wurde nichts verändert, du kannst normal weiterspielen.", "h.inuse": "Eine Datei war gerade in Benutzung. Beende das Spiel und andere Launcher, dann versuch es nochmal.",
     "s.report": "Problem melden", "ver.report": "Problem melden", "run.since": "Spiel läuft seit {t}",
+    "s.col": "Farbkorrektur", "s.colb": "Helligkeit", "s.colc": "Kontrast", "s.cols": "Sättigung", "s.blur": "Kamera-Unschärfe", "s.trail": "Nachzieheffekt", "s.inp": "Eingabeanzeige", "s.mpad": "Maus und Gamepad zusammen", "s.mmg.s": "Wie viele Gegner eine MapMaker-Karte gleichzeitig spawnen darf", "s.asp.s": "Wie im Spiel folgt dem Breitbild-Schalter. Gestreckt füllt das Fenster ohne Balken", "s.filt.s": "Wie PS2 ist das Original. Pixelig zeigt harte Pixel", "s.aniso.s": "Schärfere Böden und Wände in der Ferne. Kostet kaum Leistung", "s.tri.s": "Weiche Übergänge zwischen Texturstufen. Wie PS2 nutzt sie nur dort, wo das Spiel es tat", "s.aa.s": "Glättet Kanten an Figuren und Wänden. 8x kostet auf schwachen Grafikkarten Leistung", "s.hz.s": "Mehr als 60 braucht Zwischenbilder und einen passenden Monitor", "s.zw.s": "Rechnet Bilder zwischen zwei Spielbildern dazu. Das Spiel selbst läuft weiter mit 60", "s.fsr.s": "Rendert eine Stufe kleiner und rechnet hoch. Für schwache PCs und das Steam Deck", "s.scale.s": "Auto nimmt die Höhe deines Bildschirms", "s.cas.s": "Leichtes Nachschärfen. Aus ist am schnellsten", "s.cass.s": "Nur wenn Schärfen an ist", "s.tv.s": "Röhren-Look über dem fertigen Bild", "s.scope.s": "Extra klar nimmt den Schleier aus dem Zielfernrohr", "s.fx.s": "Farbfilter über dem ganzen Bild", "s.muzzle.s": "Helligkeit des Mündungsfeuers. 100 % ist das Original", "s.expl.s": "Helligkeit von Explosionen. 100 % ist das Original", "s.vol.s": "Gesamtlautstärke des Spiels. 100 % ist das Original", "s.rumblep.s": "Nur wenn Vibration an ist", "s.msens.s": "Höher dreht schneller", "s.xhair.s": "Form des Fadenkreuzes beim Zielen mit der Maus", "s.pitch.s": "Wie weit du nach oben und unten schauen kannst", "s.pads.s": "Nur mit modernem Zielen. 100 % ist der Standard", "s.zoom.s": "Wie schnell sich die Sicht im Zoom bewegt", "s.lang.s": "Default nimmt die Sprache deines Systems", "s.gamelang.s": "Texte und Stimmen im Spiel selbst", "ed.s.s": "Welche Versionen auf der Startseite zur Auswahl stehen", "s.renderer.s": "Bei Bildfehlern oder schwarzem Bild die andere Ausgabe probieren", "s.col.s": "Schaltet Helligkeit, Kontrast und Sättigung ein", "s.colb.s": "50 ist das Original", "s.colc.s": "50 ist das Original", "s.cols.s": "50 ist das Original", "s.blur.s": "Der Schleier des Originals über dem Bild. Aus = klares Bild", "s.trail.s": "Das Bild zieht nach wie auf der PS2. Aus = klares Bild", "s.inp.s": "Zeigt gedrückte Tasten im Bild, für Videos und Fehlersuche", "s.mpad.s": "Die Maus zielt weiter, auch wenn du den rechten Stick bewegst",
+    "on.rm": "Aus der Liste nehmen", "on.h.keep": "Server weiterlaufen lassen, wenn der Launcher zu ist", "on.h.stale": "Auf diesem PC läuft noch ein Server von einem früheren Start.", "on.h.kill": "Server beenden", "on.h.killstart": "Alten Server beenden und neu starten", "on.h.killed": "Server beendet.", "on.h.state": "{n} von {m} Spielern verbunden.", "on.h.starting": "Server startet …", "on.h.log": "Server-Log zeigen", "on.h.nolog": "Noch keine Einträge.", "on.h.max": "Max. Spieler",
   },
   en: {
     "nav.play": "Home", "play.sub": "Game is up to date", "stale.btn": "Build again", "stale.sub": "Once, takes a few minutes", "stale.head": "The game files are new. The game has to be built again once, saves and settings stay.", "setup.sub": "Choose disc image", "stat.srv": "Servers",
@@ -96,6 +102,10 @@ const L = {
     "on.h.running": "Your server is running on port 27713.", "on.h.lan": "PCs in the same network see it in their server list. If not, enter this direct address there:", "on.h.fw": "If it stays unreachable there, the firewall of this PC blocks port 27713 (TCP and UDP).", "on.copy": "Copy", "on.copied": "Address copied", "on.loading": "Querying servers …", "on.empty": "No servers found.",
     "news.title": "News", "news.sub": "Updates, releases and announcements straight from the project.", "news.offline": "Could not load news (offline?).",
     "news.open": "View on GitHub", "news.update": "Update available", "upd.managed": "RecompLauncher keeps this up to date", "news.latest": "Latest", "upd.run": "Installing update …", "upd.done": "Updated to {v}. Your saves were backed up first.", "upd.fail": "Update failed: {e} – nothing was changed.",
+    "upd.check": "Check for updates", "upd.checking": "Checking for updates …", "upd.none": "You are up to date. v{v} is the newest version.", "upd.click": "Click to install", "upd.running": "Close the game first, then the update can start.",
+    "upd.ask": "Version {v} is out. Download and install it now? Your saves are backed up first.", "upd.askbuild": "Version {v} is out. Download and install it now? The game is built again once after that, which takes a few minutes. Your saves are backed up first.",
+    "on.pw.password": "Wrong password.", "on.pw.wait": "Checking the password …",
+    "on.h.port": "A server is already running on this PC (port 27713). Stop that one first.",
     "upd.crit": "Major update {v}: the game has to be set up again (takes a few minutes). Saves are kept and backed up first.", "upd.now": "Update now", "upd.later": "Later",
     "upd.rebuild": "The game files are new, building the game again once. This takes a few minutes …", "upd.restart": "The launcher was updated and restarts …",
     "set.title": "Options", "set.sub": "Everything the in-game menu can do, before you launch. Changes apply on the next launch.",
@@ -103,8 +113,8 @@ const L = {
     "tab.gfx": "Graphics", "tab.fx": "Picture", "tab.audio": "Sound & pad", "tab.input": "Controls", "tab.launch": "Launch & system",
     "set.adv": "Advanced: filters, anti-aliasing, frame rate, API", "s.res": "Frame size for effects", "s.asp": "Aspect ratio", "s.filt": "Texture filter", "s.aniso": "Anisotropic", "s.tri": "Trilinear", "s.own": "Own renderer (beta)", "s.own.s": "Draws exactly like the PS2 on the GPU, with real anti-aliasing and more pictures per second", "s.aa": "Anti-aliasing", "s.hz": "Pictures per second", "s.hz.off": "In-between frames are off, so it stays at 60. Click the number once more to switch them on.", "s.zw": "In-between frames", "s.fsr": "Performance mode (AMD FSR)", "s.api": "Graphics API", "s.scale": "Resolution",
     "s.vsync": "VSync", "s.vsync.s": "No tearing, slightly more latency", "s.hdtext": "HD text", "s.hdtext.s": "Re-typeset, sharp text pages",
-    "s.cas": "Sharpening (CAS)", "s.cass": "Sharpening strength", "s.fxaa": "FXAA", "s.fxaa.s": "Smoother edges (slightly soft)",
-    "s.tv": "TV filter", "s.fx": "Effects (vkBasalt, Linux)", "s.dith": "Dithering",
+    "s.cas": "Sharpening", "s.cass": "Sharpening strength", "s.fxaa": "FXAA", "s.fxaa.s": "Smoother edges (slightly soft)",
+    "s.tv": "TV filter", "s.fx": "Colour effects", "s.dith": "Dithering",
     "s.vol": "Volume", "s.rumble": "Vibration", "s.rumble.s": "Controller rumble", "s.rumblep": "Vibration strength",
     "s.mouse": "Mouse aiming", "s.mouse.s": "Click into the window to capture the mouse", "s.msens": "Mouse sensitivity", "s.minv": "Invert mouse",
     "s.padm": "Gamepad: modern aiming", "s.padm.s": "Right stick turns the view, crosshair fixed in the centre, L2 zooms. Off = original PS2 controls", "s.pads": "Gamepad: turn speed", "s.unlock": "Unlock everything", "s.unlock.s": "Levels, characters and cheats open while this is on. Your own progress stays",
@@ -135,6 +145,8 @@ const L = {
     "h.disc": "This image does not fit. It has to be TimeSplitters 2 for the PS2 (USA SLUS-20314 or Europe SLES-50877), straight from the disc and unchanged.", "h.iso": "The disc image is no longer there. Choose it again with \"Set up again\".", "h.pack": "Something is missing in the package. Download it again and extract all of it, you can keep your saves.", "h.net": "The connection broke off. Check your internet and try again.", "h.mem": "The memory was full. Close other programs and try again.",
     "h.retry": "Try it once more. Sometimes that is enough.", "h.report": "If it happens again, report it below. The logs show us what is wrong.", "h.drv.win": "Install the newest driver for your graphics card, straight from AMD, Nvidia or Intel.", "h.drv.lin": "Update your system and Mesa or the Nvidia driver.", "h.res": "Set the resolution to \"PS2 (1x)\" under Options, Graphics and start again.", "h.deck.game": "Restart the Steam Deck once and try again.", "h.cache": "Windows does not let the compiler move its own files. Add the game folder as an exception in your antivirus, or move it to drive C, for example C:\\Games\\TS2.", "h.sac": "Turn Smart App Control off: Windows Security, App & browser control, Smart App Control, Off. Then start the game again.", "h.unchanged": "Nothing was changed in the game, you can keep playing.", "h.inuse": "A file was in use. Close the game and other launchers, then try again.",
     "s.report": "Report a problem", "ver.report": "Report a problem", "run.since": "Game running for {t}",
+    "s.col": "Colour correction", "s.colb": "Brightness", "s.colc": "Contrast", "s.cols": "Saturation", "s.blur": "Camera blur", "s.trail": "Motion trails", "s.inp": "Input display", "s.mpad": "Mouse and gamepad together", "s.mmg.s": "How many enemies a MapMaker map may spawn at once", "s.asp.s": "As in game follows the widescreen switch. Stretched fills the window without bars", "s.filt.s": "As PS2 is the original. Nearest shows hard pixels", "s.aniso.s": "Sharper floors and walls in the distance. Costs almost nothing", "s.tri.s": "Smooth steps between texture levels. As PS2 uses it only where the game did", "s.aa.s": "Smooths edges on characters and walls. 8x costs speed on weak graphics cards", "s.hz.s": "More than 60 needs in-between frames and a monitor that can show it", "s.zw.s": "Adds pictures between two game frames. The game itself keeps running at 60", "s.fsr.s": "Renders one step smaller and scales up. For weak PCs and the Steam Deck", "s.scale.s": "Auto takes the height of your screen", "s.cas.s": "Light sharpening. Off is the fastest", "s.cass.s": "Only when sharpening is on", "s.tv.s": "CRT look on top of the finished picture", "s.scope.s": "Extra clear removes the haze from the sniper scope", "s.fx.s": "Colour filter over the whole picture", "s.muzzle.s": "Brightness of the muzzle flash. 100 % is the original", "s.expl.s": "Brightness of explosions. 100 % is the original", "s.vol.s": "Overall game volume. 100 % is the original", "s.rumblep.s": "Only when vibration is on", "s.msens.s": "Higher turns faster", "s.xhair.s": "Shape of the crosshair when aiming with the mouse", "s.pitch.s": "How far you can look up and down", "s.pads.s": "Only with modern aiming. 100 % is the default", "s.zoom.s": "How fast the view moves while zoomed", "s.lang.s": "Default takes your system language", "s.gamelang.s": "Texts and voices in the game itself", "ed.s.s": "Which versions you can pick on the start page", "s.renderer.s": "Try the other output if the picture is broken or black", "s.col.s": "Turns on brightness, contrast and saturation", "s.colb.s": "50 is the original", "s.colc.s": "50 is the original", "s.cols.s": "50 is the original", "s.blur.s": "The original's haze over the picture. Off = clear picture", "s.trail.s": "The picture trails like on the PS2. Off = clear picture", "s.inp.s": "Shows pressed buttons in the picture, for videos and bug hunting", "s.mpad.s": "The mouse keeps aiming while you move the right stick",
+    "on.rm": "Remove from the list", "on.h.keep": "Keep the server running when the launcher is closed", "on.h.stale": "A server from an earlier start is still running on this PC.", "on.h.kill": "Stop the server", "on.h.killstart": "Stop the old server and start again", "on.h.killed": "Server stopped.", "on.h.state": "{n} of {m} players connected.", "on.h.starting": "Server is starting …", "on.h.log": "Show the server log", "on.h.nolog": "No entries yet.", "on.h.max": "Max players",
   },
 };
 let lang = "en";
@@ -147,11 +159,13 @@ const S = {
   servers: [], sel: null, sort: { k: "players", d: -1 }, filt: new Set(), extra: [],
   news: [], running: false, hosting: false, setTab: "gfx",
 };
-const DEF = { texturqualitaet: "2", aufloesung: "9", bildformat: "4", fxaa: "0", cas: "1", cas_staerke: "25", texturfilter: "2", anisotrop: "16", tv_shader: "0", effekte: "aus",
+const DEF = { texturqualitaet: "2", aufloesung: "9", bildformat: "0", farbe: "0", helligkeit: "50", kontrast: "50", saettigung: "50", kamera_unschaerfe: "0", nachzieheffekt: "0", eingabeanzeige: "0", maus_mit_pad: "0", muendungsfeuer: "100", explosionen: "100", fxaa: "0", cas: "1", cas_staerke: "25", texturfilter: "2", anisotrop: "16", tv_shader: "0", effekte: "aus",
   vsync: "0", fps_anzeige: "0", hd_text: "1", lautstaerke: "100", maus_zielen: "1", maus_empfindlichkeit: "30", maus_invertiert: "0", maus_zielmodus_dauer: "0",
-  zoom_empfindlichkeit: "50", fadenkreuz: "0", blickwinkel_max: "40", pad_modern: "0", pad_tempo: "100", alles_frei: "0", zielfernrohr: "0", online_plus_effekte: "0", schaden_stoss: "50", treffermarker: "1", treffer_klang: "1", vibration: "1", vibration_staerke: "100", trilinear: "2", dithering: "0", eigener_renderer: "0", kantenglaettung: "0", fenster_hz: "60", zwischenbilder: "0", fsr: "0", grafik_api: "opengl", eigene_aufloesung: "1", auto_ziel: "0", ruhiges_fadenkreuz: "0", fadenkreuz_immer: "0", leben_unendlich: "0", ruestung_unendlich: "0", munition_unendlich: "0", treffer_toenung: "100", lebensbogen: "100", weiche_schnitte: "0" , menue_taste: "0", more_arcade_maps: "0", planet_x_arcade: "0", chicago_spawns: "0", more_characters: "0", restored_names: "0", more_modes: "0", thief_teams: "0", virus_until_all: "0", skating: "0", gothic_tileset: "0", deagle_texture: "0", story_enemies: "0", mapmaker_story_coop: "0", leicht_plus: "0", fruehere_stimmen: "0", mapmaker_big_budget: "0", mapmaker_gegner: "0" };
+  zoom_empfindlichkeit: "50", fadenkreuz: "0", blickwinkel_max: "40", pad_modern: "0", pad_tempo: "100", alles_frei: "0", zielfernrohr: "0", vibration: "1", vibration_staerke: "100", trilinear: "0", kantenglaettung: "0", fenster_hz: "60", zwischenbilder: "0", fsr: "0", eigene_aufloesung: "1", auto_ziel: "0", ruhiges_fadenkreuz: "0", fadenkreuz_immer: "0", leben_unendlich: "0", ruestung_unendlich: "0", munition_unendlich: "0", treffer_toenung: "100", lebensbogen: "100", weiche_schnitte: "0" , menue_taste: "0", more_arcade_maps: "0", planet_x_arcade: "0", chicago_spawns: "0", more_characters: "0", restored_names: "0", more_modes: "0", thief_teams: "0", virus_until_all: "0", skating: "0", gothic_tileset: "0", deagle_texture: "0", story_enemies: "0", mapmaker_story_coop: "0", leicht_plus: "0", fruehere_stimmen: "0", mapmaker_big_budget: "0", mapmaker_gegner: "0" };
 const DEF_START = { widescreen: true, fullscreen: false, letterbox: false, renderer: "3", editions: "original", edition: "original", game_lang: "en" };
-const iv = (k) => S.ini[k] ?? DEF[k] ?? "";
+// 31 Dec 2026 (settings audit): values an older launcher or the game menu stored that have no button any more are shown as what the game does with them
+const ALT = { bildformat: { "4": "0" }, trilinear: { "2": "0" }, cas: { "2": "1" }, tv_shader: { "6": "0", "7": "0" }, effekte: { "original-plus": "aus" } };
+const iv = (k) => { const v = S.ini[k] ?? DEF[k] ?? ""; return (ALT[k] && ALT[k][v]) || v; };
 const favs = () => (S.ini.online_favoriten || "").split(",").map((s) => s.trim()).filter(Boolean);
 
 function toast(msg, ms = 3200) {
@@ -214,11 +228,11 @@ function renderHome() {
   btn.classList.toggle("busy", S.running || P.active);
   btn.classList.toggle("setup", !st.ready && !P.active);
   $("#playLabel").textContent = P.active ? t(P.kind === "update" ? "act.upd" : "su.run") : S.running ? t("running") : st.ready ? t(st.stale ? "stale.btn" : "play") : t("setupNeeded");
-  $("#playSub").textContent = P.active ? P.pct + " %" : S.running ? "" : st.ready && st.stale ? t("stale.sub") : st.ready ? (S.start.editions === "original" ? t("play.sub") : t(curEd() === "onlineplus" ? "ed.op" : "ed.orig")) : t("setup.sub");
+  $("#playSub").textContent = P.active ? P.pct + " %" : S.running ? "" : st.ready && st.stale ? t("stale.sub") : st.ready && S.update && !st.managed ? t("news.update") : st.ready ? (S.start.editions === "original" ? t("play.sub") : t(curEd() === "onlineplus" ? "ed.op" : "ed.orig")) : t("setup.sub");
   const sw = $("#edSwitch");
   if (sw) { sw.style.display = S.start.editions === "both" && st.ready ? "" : "none";
     sw.innerHTML = [["original", "Original"], ["onlineplus", "Online+"]].map(([id, k]) => `<button data-edsel="${id}" class="${curEd() === id ? "on" : ""}">${k}</button>`).join(""); }
-  $("#sbVer").innerHTML = `v${esc(st.version)} · ${plat}` + (st.managed ? ` · ${t("upd.managed")}` : S.update ? ` · ${t("news.update")}: ${esc(S.update)}` : S.updErr ? ` · ${t("upd.nocheck")} <a class="link" data-act="updcheck">${t("upd.retry")}</a>` : "");
+  $("#sbVer").innerHTML = `v${esc(st.version)} · ${plat}` + (st.managed ? ` · ${t("upd.managed")}` : S.updating ? "" : S.checking ? ` · ${t("upd.checking")}` : S.update ? ` · <a class="link" data-act="updnow">${t("news.update")}: ${esc(S.update)}</a>` : `${S.updErr ? ` · ${t("upd.nocheck")}` : ""} · <a class="link" data-act="updnow">${t(S.updErr ? "upd.retry" : "upd.check")}</a>`);
   // Serverstatus oben rechts
   const live = S.servers.filter((s) => s.ok), pl = live.reduce((n, s) => n + s.players, 0);
   $("#srvStat").innerHTML = S.servers.length
@@ -228,14 +242,14 @@ function renderHome() {
   const feed = [];
   if (S.problem) feed.push({ tag: t("act.tag.bad"), cls: "bad", title: S.problem.title, date: "", small: t("act.open"), prob: true });
   if (P.last && !P.active) feed.push({ tag: t("act.tag.ok"), cls: "upd", title: P.last, go: "home" });
-  if (S.update) feed.push({ tag: "Update", cls: "upd", title: t("news.update") + ": " + S.update, go: "news" });
+  if (S.update) feed.push({ tag: "Update", cls: "upd", title: t("news.update") + ": " + S.update, small: t("upd.click"), act: "updnow" });
   for (const n of S.news.slice(0, S.update ? 2 : 3)) feed.push({ tag: n.src === "rel" ? "Release" : n.tag || "News", cls: n.src === "rel" ? "rel" : "", title: n.title, date: fmtDate(n.date), go: "news" });
   const top = live.slice().sort((a, b) => b.players - a.players)[0];
   if (top && top.players > 0) feed.push({ tag: "Online", cls: "", title: `${top.name} · ${top.players}/${top.max}`, addr: top.addr });
   if (P.active) $("#feed").innerHTML = `<div class="act"><h4>${t("act." + P.kind)}</h4>${P.steps.slice(-7).map((s) => {
       const run = !s.t1, sec = ((s.t1 || Date.now()) - s.t0) / 1000;
       return `<div class="s ${run ? "run" : "done"}"><i></i><span>${esc(stepName(s.name))}${run && (P.bytes || P.line) ? `<small>${esc(P.bytes || P.line)}</small>` : ""}</span><b>${mmss(sec)}</b></div>`; }).join("")}</div>`;
-  else $("#feed").innerHTML = feed.map((f) => `<div class="n ${f.prob ? "bad" : ""}" ${f.prob ? `data-act="problem"` : f.addr ? `data-srv="${esc(f.addr)}"` : `data-go="${f.go}"`}><span class="tag ${f.cls}">${esc(f.tag)}</span>
+  else $("#feed").innerHTML = feed.map((f) => `<div class="n ${f.prob ? "bad" : ""}" ${f.prob ? `data-act="problem"` : f.act ? `data-act="${f.act}"` : f.addr ? `data-srv="${esc(f.addr)}"` : `data-go="${f.go}"`}><span class="tag ${f.cls}">${esc(f.tag)}</span>
     <span class="ti">${esc(f.title)}${f.date || f.small ? `<small>${esc(f.date || f.small)}</small>` : ""}</span><span class="ar">›</span></div>`).join("");
   // Fortschritt / Zustand unten
   const head = $("#pgHead"), r1 = $("#pgRow1"), r2 = $("#pgRow2"), bar = $("#pgBar"), sbar = $("#pgStepBar");
@@ -407,19 +421,28 @@ function pingHtml(p) {
   const g = p == null ? 0 : p < 60 ? 3 : p < 130 ? 2 : 1;
   return `<span class="ms g${g}">${p == null ? "–" : p + " ms"}</span>`;
 }
-async function loadServers() {
-  $("#srvBody").innerHTML = `<tr><td colspan="4" class="empty">${t("on.loading")}</td></tr>`;
+const directs = () => (S.ini.online_direkt || "").split(",").map((x) => x.trim()).filter(Boolean);
+async function loadServers(silent) {
+  if (loadServers.busy) return; loadServers.busy = true;
+  try { await loadServers.run(silent === true); } finally { loadServers.busy = false; }
+}
+loadServers.run = async function (silent) {
+  if (!silent) $("#srvBody").innerHTML = `<tr><td colspan="4" class="empty">${t("on.loading")}</td></tr>`;
   let list = [];
   const lan = API.lanSearch().catch(() => null);   // servers in the local network, runs beside the list
   try { list = (await API.fetchText(API.URLS.servers)).split(/\r?\n/).map((l) => l.replace(/#.*/, "").trim()).filter(Boolean); } catch (_) {}
   S.lan = (await lan) || { own: [], found: [] };
-  const addrs = [...new Set([...S.lan.found, ...favs(), ...list, ...S.extra, ...(S.ini.online_server ? [S.ini.online_server] : [])])];
+  const addrs = [...new Set([...S.lan.found, ...favs(), ...list, ...S.extra, ...directs(), ...(S.ini.online_server ? [S.ini.online_server] : [])])];
   let res = [];
   try { res = await API.queryServers(addrs); } catch (e) { toast(String(e)); }
   S.servers = res.map((r) => ({ ...r, name: r.ok ? r.name : r.addr, players: r.ok ? r.players : -1, max: r.max || 0 }));
   if (!S.sel && S.ini.online_server) S.sel = S.ini.online_server;
+  // a server on this PC that this launcher did not start (left over from an earlier start, or kept running on purpose)
+  try { S.hosting = await API.hostRunning(); S.stale = !S.hosting && (await API.hostLocal()); } catch (_) {}
+  if ((S.hosting || S.stale) && !S.extra.includes("localhost")) { S.extra.push("localhost"); if (!S.sel) S.sel = "localhost"; return loadServers.run(true); }
+  if (S.hosting && $("#hLog") && !$("#hLog").hidden) try { $("#hLog").textContent = await API.hostLog(); } catch (_) {}
   renderOnline(); renderHome();
-}
+};
 function renderOnline() {
   const q = $("#srvSearch").value.trim().toLowerCase(), F = favs();
   let rows = S.servers.filter((s) => (!q || (s.name + " " + s.addr + " " + (s.motd || "")).toLowerCase().includes(q))
@@ -433,7 +456,7 @@ function renderOnline() {
       <td><button class="star ${F.includes(s.addr) ? "on" : ""}" data-fav="${esc(s.addr)}">★</button></td>
       <td class="nm"><b>${s.pw ? '<span class="lock">🔒</span> ' : ""}${esc(s.name)}${isLan(s) ? ` <span class="chip">${t("on.lan")}</span>` : ""}</b><small>${esc(s.addr)}${s.ok && s.motd ? " · " + esc(s.motd) : ""}</small></td>
       <td class="pl">${s.ok ? `${s.players}/${s.max}<span class="bar"><i style="width:${s.max ? (100 * s.players) / s.max : 0}%"></i></span>` : `<span class="ms">${t("on.offline")}</span>`}</td>
-      <td>${s.ok ? pingHtml(s.ping) : ""}</td></tr>`).join("")
+      <td>${s.ok ? pingHtml(s.ping) : directs().includes(s.addr) ? `<button class="star" data-rm="${esc(s.addr)}" title="${t("on.rm")}">✕</button>` : ""}</td></tr>`).join("")
     : `<tr><td colspan="4" class="empty">${t("on.empty")}</td></tr>`;
   const s = S.servers.find((x) => x.addr === S.sel);
   $("#srvDet").innerHTML = s ? `<h3>${t("on.c.name")}</h3><div class="big">${esc(s.name)}</div>
@@ -455,13 +478,39 @@ function renderOnline() {
   $("#hBtn").textContent = S.hosting ? t("on.h.stop") : t("on.h.start");
   $("#hBtn").className = "btn " + (S.hosting ? "" : "hot");
   const own = (S.lan && S.lan.own) || [];
-  $("#hNote").innerHTML = !S.hosting ? t("on.h.note") : `${t("on.h.running")}${own.length ? ` ${t("on.h.lan")}<span class="ips">${own.slice(0, 3).map((a) => `<button class="btn" data-ip="${esc(a)}" title="${t("on.copy")}">${esc(a)}</button>`).join("")}</span>${t("on.h.fw")}` : ""}`;
+  const mine = S.servers.find((x) => x.ok && isOwn(x.addr));
+  $("#hKeep").closest("label").hidden = !S.hosting;
+  for (const id of ["hName", "hPw", "hMax"]) $("#" + id).disabled = !!S.hosting;   // a running server keeps what it was started with
+  $("#hBtn").hidden = !!S.stale;
+  $("#hNote").innerHTML = S.stale ? `${t("on.h.stale")} <span class="ips"><button class="btn" data-hact="kill">${t("on.h.kill")}</button></span>`
+    : S.portBusy ? `${t("on.h.port")} <span class="ips"><button class="btn hot" data-hact="killstart">${t("on.h.killstart")}</button></span>`
+    : !S.hosting ? t("on.h.note") : `<b>${mine ? t("on.h.state", { n: mine.players, m: mine.max }) : t("on.h.starting")}</b> ${t("on.h.running")}${own.length ? ` ${t("on.h.lan")}<span class="ips">${own.slice(0, 3).map((a) => `<button class="btn" data-ip="${esc(a)}" title="${t("on.copy")}">${esc(a)}</button>`).join("")}</span>${t("on.h.fw")}` : ""} <span class="ips"><button class="btn" data-hact="log">${t("on.h.log")}</button></span>`;
+  $$("#hNote [data-hact]").forEach((b) => (b.onclick = () => hostAct(b.dataset.hact)));
+  if (!S.hosting) $("#hLog").hidden = true;
   $$("#hNote [data-ip]").forEach((b) => (b.onclick = () => { copyText(b.dataset.ip); toast(t("on.copied")); }));
 }
+const isOwn = (addr) => { const h = String(addr).replace(/:27713$/, ""); return h === "localhost" || h === "127.0.0.1" || ((S.lan && S.lan.own) || []).includes(h); };
 async function join(s, pw, page) {
   const name = $("#playerName").value.trim();
   if (!name && S.ini.online_anonym !== "1") { toast(t("toast.noName")); $("#playerName").focus(); return; }
-  if (s.pw && pw === undefined) { $("#pwInp").value = S.ini.online_server === s.addr ? S.ini.online_passwort || "" : ""; $("#pwDlg").classList.add("on"); $("#pwInp").focus(); join.pending = s; join.page = page; return; }
+  // 31 Dec 2026 (#60): the game started with any password and stood there offline without a word. Now the launcher asks the server first,
+  // and it knows the password of the server that it started itself.
+  if (s.pw && pw === undefined && (S.hosting || S.stale) && isOwn(s.addr) && (S.hostPw || S.ini.online_host_passwort)) pw = S.hostPw || S.ini.online_host_passwort;
+  if (s.pw && pw === undefined) { $("#pwInp").value = S.ini.online_server === s.addr ? S.ini.online_passwort || "" : ""; $("#pwErr").textContent = ""; $("#pwDlg").classList.add("on"); $("#pwInp").focus(); join.pending = s; join.page = page; return; }
+  if (s.pw) {
+    pw = pw.trim();
+    // only a wrong password stops the start. Full, another version or no answer: the game says that itself, and a check that
+    // is wrong about those must never keep anybody out
+    $("#pwErr").textContent = ""; $("#pwOk").disabled = true; toast(t("on.pw.wait"), 8000);
+    let why = ""; try { why = await API.loginCheck(s.addr, name || "Player", pw); } catch (_) {}
+    $("#pwOk").disabled = false;
+    if (why === "password") {
+      toast("", 1);
+      join.pending = s; join.page = page; $("#pwInp").value = pw; $("#pwDlg").classList.add("on"); $("#pwInp").focus(); $("#pwInp").select();
+      $("#pwErr").textContent = t("on.pw." + why); return;
+    }
+    $("#pwDlg").classList.remove("on");
+  }
   S.ini.online_name = name; S.ini.online_server = s.addr; S.ini.online_passwort = s.pw ? pw : "";
   await persist(false);
   toast(t("toast.join", { s: s.name }));
@@ -473,18 +522,28 @@ async function toggleFav(addr) {
   S.ini.online_favoriten = F.join(",");
   await persist(false); renderOnline();
 }
+async function hostAct(what) {
+  if (what === "log") { const el = $("#hLog"); el.hidden = !el.hidden; if (!el.hidden) try { el.textContent = (await API.hostLog()) || t("on.h.nolog"); } catch (_) {} return; }
+  try { await API.hostKillStale(); } catch (_) {}
+  S.stale = false; S.portBusy = false; S.hosting = false;
+  if (what === "killstart") return toggleHost();
+  toast(t("on.h.killed")); loadServers(true);
+}
 async function toggleHost() {
   try {
-    if (S.hosting) { await API.hostStop(); S.hosting = false; }
+    if (S.hosting) { await API.hostStop(); S.hosting = false; setTimeout(() => loadServers(true), 400); }
     else {
       const max = Math.max(2, Math.min(16, parseInt($("#hMax").value, 10) || 16));
-      await API.hostStart({ name: $("#hName").value.trim() || "TS2 Server", password: $("#hPw").value, max, motd: "" });
-      S.hosting = true;
+      // what was typed is kept for the next time
+      S.ini.online_host_name = $("#hName").value.trim(); S.ini.online_host_passwort = $("#hPw").value.trim(); S.ini.online_host_max = String(max);
+      persist(false);
+      await API.hostStart({ name: $("#hName").value.trim() || "TS2 Server", password: $("#hPw").value.trim(), max, motd: "" });
+      S.hosting = true; S.portBusy = false; S.stale = false; S.hostPw = $("#hPw").value.trim();
       if (!S.extra.includes("localhost")) S.extra.push("localhost");
       S.sel = "localhost";   // the own server is picked at once, the play buttons are right there
       setTimeout(loadServers, 800);
     }
-  } catch (e) { toast(String(e)); }
+  } catch (e) { if (String(e) === "PORT") S.portBusy = true; toast(String(e) === "PORT" ? t("on.h.port") : String(e), 6000); }
   renderOnline();
 }
 
@@ -553,10 +612,10 @@ function SETTINGS() {
       { type: "profiles" },
     ],
     gfx: [
-      { k: "bildformat", type: "seg", label: "s.asp", opts: [["4", opt("Auto (16:9)", "Auto (16:9)")], ["0", "16:9"], ["1", opt("Wie im Spiel", "As in game")], ["2", "4:3"], ["3", opt("Gestreckt", "Stretched")]] },
+      { k: "bildformat", type: "seg", label: "s.asp", opts: [["0", "16:9"], ["1", opt("Wie im Spiel", "As in game")], ["2", "4:3"], ["3", opt("Gestreckt", "Stretched")]] },
       { adv: true, k: "texturfilter", type: "seg", label: "s.filt", opts: [["0", opt("Pixelig", "Nearest")], ["1", opt("Bilinear", "Bilinear")], ["2", opt("Wie PS2", "As PS2")], ["3", opt("Ohne Sprites", "No sprites")]] },
       { adv: true, k: "anisotrop", type: "seg", label: "s.aniso", opts: [["0", opt("Aus", "Off")], ["2", "2x"], ["4", "4x"], ["8", "8x"], ["16", "16x"]] },
-      { adv: true, k: "trilinear", type: "seg", label: "s.tri", opts: [["0", "Auto"], ["1", opt("Wie PS2", "As PS2")], ["2", opt("Erzwungen", "Forced")]] },
+      { adv: true, k: "trilinear", type: "seg", label: "s.tri", opts: [["0", opt("An", "On")], ["1", opt("Wie PS2", "As PS2")]] },
       { k: "@fullscreen", type: "tog", label: "q.fs" }, { k: "vsync", type: "tog", label: "s.vsync" }, { adv: true, k: "hd_text", type: "tog", label: "s.hdtext" },
       // own GPU renderer: same keys as the game menu (Display -> Own renderer), applies on the next start
       ...([...[
@@ -570,13 +629,19 @@ function SETTINGS() {
       ]]),
     ],
     fx: [
-      { k: "cas", type: "seg", label: "s.cas", opts: [["0", opt("Aus", "Off")], ["1", opt("Schärfen", "Sharpen")], ["2", opt("Schärfen + Skalieren", "Sharpen + upscale")]] },
+      { k: "cas", type: "seg", label: "s.cas", opts: [["0", opt("Aus", "Off")], ["1", opt("An", "On")]] },
       { k: "cas_staerke", type: "range", label: "s.cass", min: 0, max: 100, unit: "%" },
       { k: "fxaa", type: "tog", label: "s.fxaa" },
-      { k: "tv_shader", type: "seg", label: "s.tv", opts: [["0", opt("Kein", "None")], ["1", "Scanlines"], ["2", "Diagonal"], ["3", opt("Dreieck", "Triangular")], ["4", opt("Welle", "Wave")], ["5", "CRT"], ["6", "4x RGSS"], ["7", "NxAGSS"]] },
+      { k: "tv_shader", type: "seg", label: "s.tv", opts: [["0", opt("Kein", "None")], ["1", "Scanlines"], ["2", "Diagonal"], ["3", opt("Dreieck", "Triangular")], ["4", opt("Welle", "Wave")], ["5", "CRT"]] },
+      { k: "farbe", type: "tog", label: "s.col" },
+      { k: "helligkeit", type: "range", label: "s.colb", min: 1, max: 100, unit: "" },
+      { k: "kontrast", type: "range", label: "s.colc", min: 1, max: 100, unit: "" },
+      { k: "saettigung", type: "range", label: "s.cols", min: 1, max: 100, unit: "" },
+      { k: "kamera_unschaerfe", type: "tog", label: "s.blur" },
+      { k: "nachzieheffekt", type: "tog", label: "s.trail" },
       { k: "zielfernrohr", type: "seg", label: "s.scope", opts: [["0", "Original"], ["2", opt("Extra klar", "Extra clear")]] },
       // 23 Dec 2026 (code check): no "PS2 dithering" row: the own renderer (the only one) draws in 32 bits and has nothing to dither
-      ...(win ? [] : [{ k: "effekte", type: "seg", label: "s.fx", opts: [["aus", opt("Aus", "Off")], ["original-plus", "Original+"], ["klar", opt("Klar", "Clear")], ["filmisch", opt("Filmisch", "Cinematic")]] }]),
+      ...(win ? [] : [{ k: "effekte", type: "seg", label: "s.fx", opts: [["aus", opt("Aus", "Off")], ["klar", opt("Klar", "Clear")], ["filmisch", opt("Filmisch", "Cinematic")]] }]),
       { k: "treffer_toenung", type: "range", label: "s.tint", min: 0, max: 100, unit: "%" },
       { k: "lebensbogen", type: "range", label: "s.arc", min: 0, max: 100, unit: "%" },
       { k: "muendungsfeuer", type: "range", label: "s.muzzle", min: 0, max: 100, unit: "%" },
@@ -600,6 +665,7 @@ function SETTINGS() {
       { k: "fadenkreuz_immer", type: "tog", label: "s.xalways" },
       { k: "pad_modern", type: "tog", label: "s.padm" },
       { k: "pad_tempo", type: "range", label: "s.pads", min: 20, max: 300, unit: " %" },
+      { k: "maus_mit_pad", type: "tog", label: "s.mpad" },
       { k: "alles_frei", type: "tog", label: "s.unlock" },
       { k: "leben_unendlich", type: "tog", label: "s.chp" },
       { k: "ruestung_unendlich", type: "tog", label: "s.car" },
@@ -610,7 +676,7 @@ function SETTINGS() {
     // 23 Dec 2026 (code check): no Online+ tab: its two switches (impact effects, damage kick) did nothing since the effects were taken out (3 Dec)
     launch: [
       { k: "@widescreen", type: "tog", label: "q.ws" }, { k: "@fullscreen", type: "tog", label: "q.fs" }, { k: "@letterbox", type: "tog", label: "q.lb" },
-      { k: "fps_anzeige", type: "tog", label: "q.fps" },
+      { k: "fps_anzeige", type: "tog", label: "q.fps" }, { k: "eingabeanzeige", type: "tog", label: "s.inp" },
       { k: "menue_taste", type: "seg", label: "s.mkey", opts: [["0", opt("Nur F1", "F1 only")], ["1", "ESC"], ["2", "F2"], ["3", "F3"], ["4", "F4"], ["5", "^ / `"]] },
       { k: "sprache", type: "seg", label: "s.lang", opts: [["-1", "Default"], ["0", "English"], ["1", "Deutsch"]] },
       ...(S.status.region === "PAL" ? [{ k: "@game_lang", type: "seg", label: "s.gamelang", opts: [["en", "English"], ["fr", "Français"], ["de", "Deutsch"], ["es", "Español"], ["it", "Italiano"]] }] : []),
@@ -646,9 +712,9 @@ function ccPreset(n) {
   const set = (o) => { for (const [k, v] of Object.entries(o)) S.ini[k] = String(v); };
   if (n === 0) { for (const k of CC_KEYS) S.ini[k] = "1"; set({ leicht_plus: 1, fruehere_stimmen: 1 }); }
   if (n === 1) { for (const k of CC_KEYS) S.ini[k] = "0"; set({ leicht_plus: 0, fruehere_stimmen: 0, mapmaker_gegner: 0, alles_frei: 0, nachzieheffekt: 1, kamera_unschaerfe: 1, treffer_toenung: 100, lebensbogen: 100, muendungsfeuer: 100, explosionen: 100, weiche_schnitte: 0 }); }
-  if (n === 2) set({ ziel_aufloesung: "auto", fsr_leistung: 0, fxaa: 0, cas: 1, cas_staerke: 25, anisotrop: 4, tv_shader: 0, effekte: "aus", dithering: 0, vsync: 1, bildformat: 4 });
-  if (n === 3) set({ ziel_aufloesung: "ps2", fsr_leistung: 0, fxaa: 0, cas: 0, anisotrop: 0, tv_shader: 0, effekte: "aus", dithering: 0 });
-  if (n === 4) set({ treffer_toenung: 0, lebensbogen: 0, muendungsfeuer: 25, explosionen: 30, weiche_schnitte: 1, nachzieheffekt: 0, kamera_unschaerfe: 0, vibration_staerke: 40, schaden_stoss: 0 });
+  if (n === 2) set({ ziel_aufloesung: "auto", fsr_leistung: 0, fxaa: 0, cas: 1, cas_staerke: 25, anisotrop: 4, tv_shader: 0, effekte: "aus", vsync: 1, bildformat: 0 });
+  if (n === 3) set({ ziel_aufloesung: "ps2", fsr_leistung: 0, fxaa: 0, cas: 0, anisotrop: 0, tv_shader: 0, effekte: "aus" });
+  if (n === 4) set({ treffer_toenung: 0, lebensbogen: 0, muendungsfeuer: 25, explosionen: 30, weiche_schnitte: 1, nachzieheffekt: 0, kamera_unschaerfe: 0, vibration_staerke: 40 });
   zielAnwenden(); dirty(); renderSettings();
 }
 async function loadProfiles() { try { S.profiles = await API.profileList(); } catch (_) { S.profiles = []; } }
@@ -696,6 +762,7 @@ function renderSettings() {
   $$("#setBody input[type=range]").forEach(paintRange);
   const d = $("#setBody details.adv"); if (d) d.addEventListener("toggle", () => (S.advOpen = d.open));
 }
+const subOf = (f) => (L[lang][f.label + ".s"] && !f.nosub ? `<small class="note">${t(f.label + ".s")}</small>` : "");
 function field(f) {
   if (f.type === "presets") return `<div class="field"><div class="lab"><span>${t("s.cc.pre")}</span></div><small class="note">${t("s.cc.pre.s")}</small>
       <div class="seg" style="margin-top:10px;flex-wrap:wrap">${[0, 1, 2, 3, 4].map((n) => `<button data-ccpreset="${n}">${t("s.cc.p" + n)}</button>`).join("")}</div></div>`;
@@ -710,9 +777,9 @@ function field(f) {
     return `<div class="tog ${isOn(f.k) ? "on" : ""}" data-k="${f.k}"><span class="t">${t(f.label)}${sub}</span><span class="sw"></span></div>`; }
   if (f.type === "seg") { const v = String(getV(f.k));
     const hint = f.k === "fenster_hz" && +v > 60 && !(+getV("zwischenbilder") > 0) ? `<small class="note">${t("s.hz.off")}</small>` : "";   // stored by an older version
-    return `<div class="field"><div class="lab"><span>${t(f.label)}</span></div>${hint}<div class="seg" data-k="${f.k}">${f.opts.map(([a, b]) => `<button data-v="${a}" class="${a === v ? "on" : ""}">${esc(b)}</button>`).join("")}</div></div>`; }
+    return `<div class="field"><div class="lab"><span>${t(f.label)}</span></div>${subOf(f)}${hint}<div class="seg" data-k="${f.k}">${f.opts.map(([a, b]) => `<button data-v="${a}" class="${a === v ? "on" : ""}">${esc(b)}</button>`).join("")}</div></div>`; }
   if (f.type === "range") { const v = parseInt(getV(f.k), 10) || 0;
-    return `<div class="field"><div class="lab"><span>${t(f.label)}</span></div><div class="range"><input type="range" min="${f.min}" max="${f.max}" value="${v}" data-k="${f.k}" data-div="${f.div || 1}" data-unit="${f.unit}"><output>${fmtR(v, f.div || 1, f.unit)}</output></div></div>`; }
+    return `<div class="field"><div class="lab"><span>${t(f.label)}</span></div>${subOf(f)}<div class="range"><input type="range" min="${f.min}" max="${f.max}" value="${v}" data-k="${f.k}" data-div="${f.div || 1}" data-unit="${f.unit}"><output>${fmtR(v, f.div || 1, f.unit)}</output></div></div>`; }
   return "";
 }
 const fmtR = (v, d, u) => (d > 1 ? (v / d).toFixed(1) : v) + u;
@@ -753,7 +820,7 @@ function wire() {
       if (k === "zwischenbilder" && !(+sg.dataset.v > 0)) setV("fenster_hz", "60");
       if (k === "sprache") { lang = detectLang(); applyLang(); } else renderSettings(); return; }
     const ac = e.target.closest("[data-act]"); if (ac) { const a = ac.dataset.act; if (a === "setup") openSetup(); else if (a === "report") problem({ kind: "other", title: t("pr.other"), en: "Problem" });
-      else if (a === "problem") { if (S.problem) { PR = S.problem; PR.sent = ""; renderProblem(); dialog("prob"); } } else if (a === "updcheck") autoUpdate(); else if (a === "shortcut") API.shortcut().then(() => toast("✓")); else API.open(a); }
+      else if (a === "problem") { if (S.problem) { PR = S.problem; PR.sent = ""; renderProblem(); dialog("prob"); } } else if (a === "updnow") autoUpdate(true); else if (a === "shortcut") API.shortcut().then(() => toast("✓")); else API.open(a); }
   });
   document.addEventListener("input", (e) => {
     const r = e.target.closest("#setBody input[type=range]");
@@ -761,17 +828,22 @@ function wire() {
     if (e.target.id === "srvSearch") renderOnline();
   });
   $("#playBtn").onclick = play;
-  $("#srvRefresh").onclick = loadServers;
-  $("#srvAdd").onclick = () => { const a = $("#srvDirect").value.trim(); if (!a) return; if (!S.extra.includes(a)) S.extra.push(a); S.sel = a; $("#srvDirect").value = ""; loadServers(); };
+  $("#srvRefresh").onclick = () => loadServers();
+  // 31 Dec 2026: a direct address stays in the list after a restart (it was gone with the launcher), ✕ takes it out again
+  $("#srvAdd").onclick = () => { const a = $("#srvDirect").value.trim().replace(/[,\s]/g, ""); if (!a) return; const D = directs(); if (!D.includes(a)) { D.push(a); S.ini.online_direkt = D.join(","); persist(false); } S.sel = a; $("#srvDirect").value = ""; loadServers(); };
+  $("#srvBody").addEventListener("click", (e) => { const b = e.target.closest("[data-rm]"); if (!b) return; e.stopPropagation(); S.ini.online_direkt = directs().filter((x) => x !== b.dataset.rm).join(","); S.servers = S.servers.filter((x) => x.addr !== b.dataset.rm); if (S.sel === b.dataset.rm) S.sel = ""; persist(false); renderOnline(); }, true);
+  $("#hKeep").addEventListener("change", (e) => { S.ini.online_host_bleibt = e.target.checked ? "1" : "0"; persist(false); API.hostKeep(e.target.checked).catch(() => {}); });
+  // the list keeps itself fresh while the page is open (LAN servers showed up only after "Refresh")
+  setInterval(() => { if ($("#v-online").classList.contains("on") && !$(".overlay.on") && !document.hidden && document.activeElement !== $("#srvDirect")) loadServers(true); }, 15000);
   $("#srvDirect").addEventListener("keydown", (e) => e.key === "Enter" && $("#srvAdd").click());
   $("#playerName").addEventListener("change", (e) => { S.ini.online_name = e.target.value.trim(); persist(false); });
   $("#anonym").addEventListener("change", (e) => { S.ini.online_anonym = e.target.checked ? "1" : "0"; persist(false); });
   $("#hBtn").onclick = toggleHost;
-  $("#pwOk").onclick = () => { $("#pwDlg").classList.remove("on"); join(join.pending, $("#pwInp").value, join.page); };
+  $("#pwOk").onclick = () => { join(join.pending, $("#pwInp").value, join.page); };
   $("#pwCancel").onclick = () => $("#pwDlg").classList.remove("on");
-  $("#pwInp").addEventListener("keydown", (e) => e.key === "Enter" && $("#pwOk").click());
+  $("#pwInp").addEventListener("keydown", (e) => e.key === "Enter" && !$("#pwOk").disabled && $("#pwOk").click());
   $("#setSave").onclick = () => persist(true);
-  $("#setReset").onclick = () => { const keep = ["online_name", "online_server", "online_passwort", "online_favoriten", "sprache", "texturpakete"];
+  $("#setReset").onclick = () => { const keep = ["online_name", "online_server", "online_passwort", "online_favoriten", "online_direkt", "online_host_name", "online_host_passwort", "online_host_max", "online_host_bleibt", "sprache", "texturpakete"];
     for (const k of Object.keys(DEF)) if (!keep.includes(k)) S.ini[k] = DEF[k]; S.start = { ...DEF_START, renderer: S.start.renderer, editions: S.start.editions, edition: S.start.edition }; renderSettings(); dirty(); };
   $("#langBtn").onclick = () => { lang = lang === "de" ? "en" : "de"; S.ini.sprache = lang === "de" ? "1" : "0"; persist(false); applyLang(); };
   $("#wMin").onclick = () => API.minimize(); $("#wClose").onclick = () => API.close();
@@ -801,19 +873,32 @@ function wire() {
 // Normal updates install by themselves on start (only changed files, checked by hash, saves backed up first).
 // Updates that need a new setup ("critical") ask first. After a "rebuild" update the game is linked again with the
 // disc image remembered from the last setup.
-async function autoUpdate() {
-  let u; try { u = await API.updateCheck(); } catch (e) { u = { error: String(e) }; }
-  S.updErr = (u && u.error) || ""; renderHome();
-  if (!u || !u.available || S.running || P.active) return;
-  S.update = "v" + u.version; renderHome();
-  if (u.critical) {
-    $("#setupBox").innerHTML = `<h3>${t("news.update")}</h3><p>${esc(t("upd.crit", { v: u.version }))}</p>${u.notes ? `<div class="body">${md(u.notes)}</div>` : ""}
-      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px"><button class="btn ghost" id="updLater">${t("upd.later")}</button><button class="btn hot" id="updNow">${t("upd.now")}</button></div>`;
-    dialog("");
-    $("#updLater").onclick = () => $("#setup").classList.remove("on");
-    $("#updNow").onclick = () => { $("#setup").classList.remove("on"); installUpdate(u); };
-    return;
+// 31 Dec 2026 (#71): by hand too ("Check for updates" under the play button, or a click on the update message). By hand it always
+// asks before it installs and always answers, also when there is nothing new.
+function updateDialog(u) {
+  const mb = u.bytes ? ` (${Math.max(1, Math.round(u.bytes / 1048576))} MB)` : "";
+  $("#setupBox").innerHTML = `<h3>${t("news.update")}</h3><p>${esc(t(u.critical ? "upd.crit" : u.rebuild ? "upd.askbuild" : "upd.ask", { v: u.version }) + mb)}</p>${u.notes ? `<div class="body">${md(u.notes)}</div>` : ""}
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px"><button class="btn ghost" id="updLater">${t("upd.later")}</button><button class="btn hot" id="updNow">${t("upd.now")}</button></div>`;
+  dialog("");
+  $("#updLater").onclick = () => $("#setup").classList.remove("on");
+  $("#updNow").onclick = () => { $("#setup").classList.remove("on"); if (!S.running && !P.active && !S.updating) installUpdate(u); };
+}
+async function autoUpdate(byHand) {
+  if (byHand) {
+    if (S.updating) return toast(t("upd.run"));
+    if (S.running) return toast(t("upd.running"));
+    if (P.active) return toast(t("su.run"));
   }
+  if (S.checking) { S.askAfter = S.askAfter || !!byHand; return; }   // the check at the start still runs: it asks when it is done
+  S.checking = true; S.askAfter = !!byHand; renderHome();
+  let u; try { u = await API.updateCheck(); } catch (e) { u = { error: String(e) }; }
+  const ask = S.askAfter; S.checking = false; S.askAfter = false;
+  S.updErr = (u && u.error) || "";
+  if (u && u.available) S.update = "v" + u.version; else if (u && !u.error) S.update = "";
+  renderHome();
+  if (ask && !(u && u.available)) { toast(S.updErr ? t("upd.nocheck") : t("upd.none", { v: S.status.version }), 4000); return; }
+  if (!u || !u.available || S.running || P.active) return;
+  if (u.critical || ask) return updateDialog(u);
   installUpdate(u);
 }
 let UPDINFO = null;
@@ -893,6 +978,8 @@ async function nachSpielNeuLaden() {
 (async function init() {
   wire();
   try { const r = await API.settingsLoad(); S.ini = iniNorm(r.ini); S.start = { ...DEF_START, ...(r.start || {}) }; } catch (e) { S.start = { ...DEF_START }; }
+  $("#hName").value = S.ini.online_host_name || ""; $("#hPw").value = S.ini.online_host_passwort || ""; if (S.ini.online_host_max) $("#hMax").value = S.ini.online_host_max;
+  $("#hKeep").checked = S.ini.online_host_bleibt === "1"; API.hostKeep($("#hKeep").checked).catch(() => {});
   zielAbgleich();
   await loadProfiles();   // ported from the old launcher (12 Dec)
   S.saved = JSON.stringify([S.ini, S.start]);

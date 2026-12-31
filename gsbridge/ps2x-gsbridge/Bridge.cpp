@@ -1633,6 +1633,52 @@ bool ps2xExtMerge(GSTexture* dst, int fw, int fh)
 	ps2xext::mergedMs.store(ps2xosd::jetztMs());
 	return true;
 }
+// 31 Dec 2026 (launcher settings audit): with sharpening, FXAA, colour and TV filter all off the own picture goes straight
+// to the window and PCSX2 never presents a frame, so its picture rectangle (ps2xSpielRect) stays empty or old. Every
+// user fell back to "the whole window" then: in a window that is not 16:9 the picture was stretched, and overlays sat
+// on the stretched area. Without a fresh PCSX2 frame the rectangle is worked out here from the window and the format.
+static void ps2xSpielRectFest(float* r)
+{
+	ps2xSpielRect(r);
+	if (ps2xosd::jetztMs() - ps2xext::mergedMs.load() < 250 && r[2] - r[0] >= 16.0f && r[3] - r[1] >= 16.0f) return;
+	if (!g_gs_device) return;
+	const float ww = static_cast<float>(g_gs_device->GetWindowWidth()), wh = static_cast<float>(g_gs_device->GetWindowHeight());
+	if (ww < 16.0f || wh < 16.0f) return;
+	const AspectRatioType at = EmuConfig.CurrentAspectRatio;
+	const float a = at == AspectRatioType::Stretch ? 0.0f : (at == AspectRatioType::R16_9 ? 16.0f / 9.0f : 4.0f / 3.0f);
+	float w = ww, h = wh;
+	if (a > 0.0f) { if (ww > wh * a) w = std::floor(wh * a + 0.5f); else h = std::floor(ww / a + 0.5f); }
+	const float x = std::floor((ww - w) * 0.5f), y = std::floor((wh - h) * 0.5f);
+	r[0] = x; r[1] = y; r[2] = x + w; r[3] = y + h;
+	static int n = 0; if (n < 2) { ++n; std::fprintf(stderr, "[ps2xgs] picture rectangle without a PCSX2 frame: %.0fx%.0f at %.0f,%.0f in %.0fx%.0f\n", w, h, x, y, ww, wh); }
+}
+// 31 Dec 2026: FPS display. PCSX2's counter shows the emulated GS rate (29.95 in levels that draw every second vsync)
+// and a line "1280x896 Unknown Progressive", while 60 pictures a second reach the window. This counts the pictures the
+// own renderer really sends, in-between frames included.
+namespace ps2xfps
+{
+	std::atomic<int> bilder{0};
+	void zeichnen(bool an)
+	{
+		static long long t0 = 0; static int wert = 0;
+		const long long t = ps2xosd::jetztMs();
+		if (t - t0 >= 500) { const int n = bilder.exchange(0); wert = t0 ? static_cast<int>(std::lround(n * 1000.0 / static_cast<double>(t - t0))) : 0; t0 = t; }
+		static const bool showcase = std::getenv("PS2XGS_SHOWCASE") != nullptr;
+		if (!an || showcase || wert <= 0) return;
+		float r[4] = {0, 0, 0, 0}; ps2xSpielRectFest(r);
+		const ImGuiIO& io = ImGui::GetIO();
+		const float ww = g_gs_device ? static_cast<float>(g_gs_device->GetWindowWidth()) : io.DisplaySize.x;
+		const float sk = ww > 0.0f ? io.DisplaySize.x / ww : 1.0f;
+		const float rechts = (r[2] - r[0] >= 16.0f ? r[2] * sk : io.DisplaySize.x), oben = (r[3] - r[1] >= 16.0f ? r[1] * sk : 0.0f);
+		char txt[24]; std::snprintf(txt, sizeof(txt), "%d FPS", wert);
+		ImDrawList* dl = ImGui::GetForegroundDrawList();
+		const float gr = std::max(14.0f, io.DisplaySize.y * 0.022f);
+		const ImVec2 sz = ImGui::GetFont()->CalcTextSizeA(gr, FLT_MAX, 0.0f, txt);
+		const ImVec2 p(rechts - sz.x - gr * 0.6f, oben + gr * 0.4f);
+		dl->AddText(ImGui::GetFont(), gr, ImVec2(p.x + 1.5f, p.y + 1.5f), IM_COL32(0, 0, 0, 200), txt);
+		dl->AddText(ImGui::GetFont(), gr, p, IM_COL32(255, 255, 255, 235), txt);
+	}
+}
 struct ps2xImSpiel
 {
 	ImDrawList* dl; int v0; ImVec2 o, ds;
@@ -1643,7 +1689,7 @@ struct ps2xImSpiel
 	explicit ps2xImSpiel(ImDrawList* d) : dl(d), v0(d->VtxBuffer.Size)
 	{
 		const ImGuiIO& io = ImGui::GetIO();
-		float r[4] = {0, 0, 0, 0}; ps2xSpielRect(r);
+		float r[4] = {0, 0, 0, 0}; ps2xSpielRectFest(r);
 		const float ww = g_gs_device ? static_cast<float>(g_gs_device->GetWindowWidth()) : io.DisplaySize.x;
 		const float sk = ww > 0.0f ? io.DisplaySize.x / ww : 1.0f;
 		if (r[2] - r[0] < 16.0f || r[3] - r[1] < 16.0f) { o = ImVec2(0, 0); ds = io.DisplaySize; mitte = ImVec2(ds.x * 0.5f, ds.y * 0.5f); return; }
@@ -1672,7 +1718,7 @@ void ps2xext::draw(ImDrawList* dl)
 	// issue #25) goes to the renderer (option 71), which scales its picture to exactly that size itself (Lanczos, sharpening
 	// after it). Then this is a 1:1 copy at whole pixels, no second soft stretch. PS2XGS_RECT1ZU1=0 = old way.
 	static const bool einsZuEins = [] { const char* e = std::getenv("PS2XGS_RECT1ZU1"); return !(e && *e == '0'); }();
-	float r4[4] = {0, 0, 0, 0}; ps2xSpielRect(r4);
+	float r4[4] = {0, 0, 0, 0}; ps2xSpielRectFest(r4);
 	const ImGuiIO& io = ImGui::GetIO();
 	const float ww = static_cast<float>(g_gs_device->GetWindowWidth());
 	const float sk = ww > 0.0f ? io.DisplaySize.x / ww : 1.0f;
@@ -2229,7 +2275,7 @@ namespace ps2xmenu
 			else if (k == "cas") cfg.cas = std::clamp(v, 0, 2);
 			else if (k == "cas_staerke") cfg.casSharp = std::clamp(v, 0, 100);
 			else if (k == "dithering") cfg.dither = std::clamp(v, 0, 2);
-			else if (k == "tv_shader") cfg.tv = std::clamp(v, 0, 7);
+			else if (k == "tv_shader") cfg.tv = v > 5 ? 0 : std::clamp(v, 0, 5);   // 6 and 7 (RGSS, AGSS) change nothing with the own picture
 			else if (k == "farbe") cfg.shadeboost = v != 0;
 			else if (k == "helligkeit") cfg.sbB = std::clamp(v, 1, 100);
 			else if (k == "kontrast") cfg.sbC = std::clamp(v, 1, 100);
@@ -2706,9 +2752,11 @@ namespace ps2xmenu
 			si.SetIntValue("EmuCore/GS", "TriFilter", tri);
 		}
 		static const bool showcase = std::getenv("PS2XGS_SHOWCASE") != nullptr;   // recordings: no FPS counter in the picture
-		si.SetBoolValue("EmuCore/GS", "OsdShowFPS", c.showFps && !showcase);
-		si.SetIntValue("EmuCore/GS", "OsdPerformancePos", (c.showFps && !showcase) ? 3 : 0);
-		si.SetBoolValue("EmuCore/GS", "OsdShowResolution", c.showFps && !showcase);   // resolution line only together with the FPS counter
+		// 31 Dec 2026: the FPS display is the bridge's own counter now (ps2xfps), PCSX2's showed the emulated rate
+		(void)showcase;
+		si.SetBoolValue("EmuCore/GS", "OsdShowFPS", false);
+		si.SetIntValue("EmuCore/GS", "OsdPerformancePos", 0);
+		si.SetBoolValue("EmuCore/GS", "OsdShowResolution", false);
 		si.SetBoolValue("EmuCore/GS", "OsdShowGSStats", false);
 		// No PCSX2 on-screen messages in the picture ("Controller 1 has no input bindings", "Failed to open patches zip"):
 		// they are about PCSX2's own setup, which the port does not use. The bridge shows its own notices (toasts).
@@ -3499,7 +3547,7 @@ namespace koop {
 		  vAn = voteAn; vSek = voteSek; vMeine = voteMeine; for (int i = 0; i < 3; ++i) { vN[i] = voteN[i]; vText[i] = voteText[i]; } }
 		const ImGuiIO& io = ImGui::GetIO();
 		// the game picture in the window
-		float r4[4] = {0, 0, 0, 0}; ps2xSpielRect(r4);
+		float r4[4] = {0, 0, 0, 0}; ps2xSpielRectFest(r4);
 		const float ww = g_gs_device ? static_cast<float>(g_gs_device->GetWindowWidth()) : io.DisplaySize.x;
 		const float sk = ww > 0.0f ? io.DisplaySize.x / ww : 1.0f;
 		ImVec2 go(0, 0), gs = io.DisplaySize;
@@ -4136,6 +4184,7 @@ static const int kBotSetsN = 9;
 	void draw()
 	{
 		ps2xext::draw(ImGui::GetBackgroundDrawList());
+		{ bool an; { std::lock_guard<std::mutex> lk(m); an = cfg.showFps; } ps2xfps::zeichnen(an); }
 		static bool styled = false;
 		if (opOeffnen.exchange(false) && active.load())
 		{
@@ -5121,9 +5170,9 @@ static const int kBotSetsN = 9;
 				static const char* kCasDe[] = {"Aus", "Schaerfen", "Schaerfen + Skalieren"};
 				combo(tr("Sharpening (AMD CAS)"), &c.cas, sprache.load() == 1 ? kCasDe : kCasEn, 3);
 				if (c.cas) regler(tr("Sharpening strength"), &c.casSharp, 0, 100);
-				static const char* kTvEn[] = {"None", "Scanlines", "Diagonal", "Triangular", "Wave", "CRT (Lottes)", "4x RGSS", "NxAGSS"};
-				static const char* kTvDe[] = {"Kein Filter", "Scanlines", "Diagonal", "Dreieck", "Welle", "CRT (Lottes)", "4x RGSS", "NxAGSS"};
-				combo(tr("TV / CRT filter"), &c.tv, sprache.load() == 1 ? kTvDe : kTvEn, 8);
+				static const char* kTvEn[] = {"None", "Scanlines", "Diagonal", "Triangular", "Wave", "CRT (Lottes)"};
+				static const char* kTvDe[] = {"Kein Filter", "Scanlines", "Diagonal", "Dreieck", "Welle", "CRT (Lottes)"};
+				combo(tr("TV / CRT filter"), &c.tv, sprache.load() == 1 ? kTvDe : kTvEn, 6);
 				head(tr("Colour"));
 				schalter(tr("Colour adjustment"), &c.shadeboost);
 				if (c.shadeboost)
@@ -7243,7 +7292,7 @@ PS2XGS_API void ps2xgs_shared_ready(int slot, int width, int height)
 #ifdef PS2X_NULLKOPIE
 	if (slot < 0 || slot > 2 || width <= 0 || height <= 0) return;
 	ps2xnull::w.store(width); ps2xnull::h.store(height); ps2xnull::bereit.store(slot); ps2xnull::letzteMs.store(ps2xosd::jetztMs());
-	ps2xext::lastMs.store(ps2xosd::jetztMs());
+	ps2xext::lastMs.store(ps2xosd::jetztMs()); ps2xfps::bilder.fetch_add(1, std::memory_order_relaxed);
 	static const bool hiHz = [] { const char* e = std::getenv("TS2_GS_HZ"); return e && std::atoi(e) > 60; }();
 	if (hiHz) { g_ps2xExtPacing.store(true, std::memory_order_relaxed); GSDumpReplayer::LivePresent(); }
 #endif
@@ -7256,7 +7305,7 @@ PS2XGS_API void ps2xgs_external_frame(const unsigned char* rgba, int width, int 
 	ps2xext::pixels.resize(static_cast<size_t>(width) * height * 4);
 	for (int y = 0; y < height; ++y) std::memcpy(&ps2xext::pixels[static_cast<size_t>(y) * width * 4], rgba + static_cast<size_t>(y) * stride, static_cast<size_t>(width) * 4);
 	ps2xext::w = width; ps2xext::h = height; ps2xext::neu = true;
-	ps2xext::lastMs.store(ps2xosd::jetztMs());
+	ps2xext::lastMs.store(ps2xosd::jetztMs()); ps2xfps::bilder.fetch_add(1, std::memory_order_relaxed);
 	// TS2_GS_HZ above 60: the own renderer sends real and in-between frames at that rate and the window is presented
 	// once per picture (not at the emulated vsync)
 	static const bool hiHz = [] { const char* e = std::getenv("TS2_GS_HZ"); return e && std::atoi(e) > 60; }();

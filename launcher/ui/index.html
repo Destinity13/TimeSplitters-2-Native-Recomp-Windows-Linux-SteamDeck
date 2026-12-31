@@ -69,6 +69,15 @@
             <input class="inp grow" id="srvDirect" data-ph="on.direct">
             <button class="btn" id="srvAdd" data-t="on.add"></button>
           </div>
+          <div class="panel" style="margin-top:16px">
+            <h3 data-t="on.host"></h3>
+            <div class="hostbox">
+              <div class="row"><input class="inp" id="hName" maxlength="48" data-ph="on.h.name"><input class="inp" id="hPw" data-ph="on.h.pw" maxlength="48"><input class="inp" id="hMax" value="16" inputmode="numeric" data-ph="on.h.max" title="2-16"><button class="btn" id="hBtn"></button></div>
+              <label class="keep"><input type="checkbox" id="hKeep"><span data-t="on.h.keep"></span></label>
+              <p class="note" id="hNote" data-t="on.h.note"></p>
+              <pre class="hlog" id="hLog" hidden></pre>
+            </div>
+          </div>
         </div>
         <div style="display:grid;gap:16px">
           <div class="panel">
@@ -78,15 +87,6 @@
             <small class="sub" data-t="on.anonNote"></small>
           </div>
           <div class="panel det" id="srvDet"></div>
-          <div class="panel">
-            <h3 data-t="on.host"></h3>
-            <div class="hostbox">
-              <input class="inp" id="hName" data-ph="on.h.name">
-              <div class="two"><input class="inp" id="hPw" data-ph="on.h.pw"><input class="inp" id="hMax" value="16" inputmode="numeric"></div>
-              <button class="btn" id="hBtn"></button>
-              <p class="note" id="hNote" data-t="on.h.note"></p>
-            </div>
-          </div>
         </div>
       </div>
     </div></section>
@@ -112,6 +112,7 @@
   <div class="panel dialog" style="width:min(380px,92vw)">
     <h3 data-t="on.pwTitle"></h3>
     <input class="inp" id="pwInp" type="password">
+    <p class="note err" id="pwErr" style="margin:8px 0 0;min-height:1.2em"></p>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
       <button class="btn ghost" id="pwCancel" data-t="cancel"></button><button class="btn hot" id="pwOk" data-t="on.join"></button>
     </div>

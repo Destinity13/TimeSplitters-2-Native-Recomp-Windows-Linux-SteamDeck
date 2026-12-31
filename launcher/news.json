@@ -1,5 +1,11 @@
 [
   {
+    "date": "2026-12-31T21:30:00Z",
+    "title": "1.7.0: launcher clean-up, new server page, passwords",
+    "tag": "Release",
+    "body": "- **Launcher options:** every one tested in the game. What did nothing is gone, what was missing is in, and each has a line of text\n- **Sharpening off** no longer stretches the picture, the **FPS counter** shows the real rate\n- **Server page:** your own server right under the list, name and password remembered, players connected, server log, stop a server that was left running\n- **Servers with a password:** the launcher tells you right away when it is wrong\n- **Online co-op** starts with a loading picture\n- **Check for updates** under the start button\n\n[Full patch notes](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/blob/main/news/2026-12-31-patch-notes-1-7-0.md)"
+  },
+  {
     "date": "2026-12-31T12:00:00Z",
     "title": "1.6.10: AMD on Windows, playing together",
     "tag": "Release",

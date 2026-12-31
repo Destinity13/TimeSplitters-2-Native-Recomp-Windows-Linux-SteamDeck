@@ -105,7 +105,7 @@ fn private_words(root: &Path) -> Vec<(String, String)> {
         if !usual.contains(&w.trim().to_ascii_lowercase().as_str()) { add(w, r); }
     }
     let ini = read_kv(&ini_read_path(root));
-    for (k, r) in [("online_passwort", "<password>"), ("online_name", "<player>")] { if let Some(w) = ini.get(k) { if !usual.contains(&w.trim().to_ascii_lowercase().as_str()) { add(w.clone(), r); } } }
+    for (k, r) in [("online_passwort", "<password>"), ("online_host_passwort", "<password>"), ("online_name", "<player>")] { if let Some(w) = ini.get(k) { if !usual.contains(&w.trim().to_ascii_lowercase().as_str()) { add(w.clone(), r); } } }
     v.sort_by_key(|(w, _)| std::cmp::Reverse(w.len()));
     v
 }
