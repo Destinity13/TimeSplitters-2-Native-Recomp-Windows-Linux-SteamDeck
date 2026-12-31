@@ -1460,7 +1460,10 @@ fn password_check(addr: &str, name: &str, pw: &str) -> &'static str {
     let (host, port) = split_addr(addr);
     let Ok(port) = port.parse::<u16>() else { return "offline" };
     let Ok(it) = (host.as_str(), port).to_socket_addrs() else { return "offline" };
-    for sa in it {
+    // IPv4 first: the server listens on IPv4, and on Windows "localhost" gives ::1 first, where a refused connection takes about 2 s
+    let mut all: Vec<std::net::SocketAddr> = it.collect();
+    all.sort_by_key(|a| a.is_ipv6());
+    for sa in all {
         let Ok(mut c) = std::net::TcpStream::connect_timeout(&sa, Duration::from_secs(3)) else { continue };
         let _ = c.set_read_timeout(Some(Duration::from_secs(4)));
         let mut p = vec![1u8, 1, 0];   // M_HELLO, protocol 1
