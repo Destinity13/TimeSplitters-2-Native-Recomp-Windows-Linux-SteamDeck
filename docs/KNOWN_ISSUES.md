@@ -2,7 +2,7 @@
 
 # Known issues
 
-An honest list, as of 30 December 2026 (release 1.6.10). Found something else? Please report it on [GitHub](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/issues) or on our [Discord](https://discord.gg/2pG9a8HNSh). The easiest way is **Report a problem** in the launcher, it packs the logs for you.
+An honest list, as of 31 December 2026 (release 1.6.10). Found something else? Please report it on [GitHub](https://github.com/Destinity13/TimeSplitters-2-Native-Recomp-Windows-Linux-SteamDeck/issues) or on our [Discord](https://discord.gg/2pG9a8HNSh). The easiest way is **Report a problem** in the launcher, it packs the logs for you.
 
 ## The new renderer
 
@@ -18,7 +18,7 @@ An honest list, as of 30 December 2026 (release 1.6.10). Found something else? P
 ## Being looked at
 
 - **Weapons above 60 Hz:** the flicker we know of is fixed in 1.6.6. If one still flickers for you, tell us which weapon, which map and your display rate.
-- **AMD cards on Windows** (#66). The smaller graphics programs since 1.6.8 run on a Radeon RX 580 at a player's PC: a whole match without a crash, 53 fps on average at 3x. The game waits too long for data from the graphics card there, a lower resolution probably helps. We have no Windows PC with an AMD card, so please tell us how yours runs, best with your `play.log`.
+- **AMD cards on Windows** (#66). 1.6.9 had a black screen at 1x with anti-aliasing, a first cutscene that stood still at 1x or with the texture settings turned down, and 53 fps on average at 3x on a Radeon RX 580. 1.6.10 draws in a much lighter way there with every setting. We have no Windows PC with an AMD card, so nobody has seen it run on one yet. Please tell us how yours does, best with "Report a problem" in the launcher.
 - **A bright glow around some lights** (#67). We could not make it happen yet. If you use a texture pack, tell us which one.
 - **Setup stuck at the last step (93 %) on some Windows PCs.** 1.6.7 notices it after 3 minutes and tries two other ways. We do not know yet what holds it up on those PCs, so a `setup.log` helps.
 - **Setup stops with "failed to rename compilation results" on some Windows PCs** (#66). 1.6.9 tries two other folders by itself. If it still stops, add the game folder to the exceptions of your antivirus or move it to drive C.

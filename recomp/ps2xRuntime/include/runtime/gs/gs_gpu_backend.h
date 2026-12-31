@@ -741,7 +741,7 @@ public:
                 // fence itself (with a flush) and hands the bytes over at once. The result is the same one as before.
                 do
                 {
-                    { std::lock_guard<std::mutex> q(m_mx); m_dlWait = true; m_kick = true; }
+                    { std::lock_guard<std::mutex> q(m_mx); m_dlWait = true; if (!m_jobWait) m_kick = true; }   // (in-between frames: that wait has its own rhythm)
                     m_cv.notify_all();
                 } while (e->ready.wait_for(std::chrono::milliseconds(4)) != std::future_status::ready);
                 std::lock_guard<std::mutex> q(m_mx); m_dlWait = false;

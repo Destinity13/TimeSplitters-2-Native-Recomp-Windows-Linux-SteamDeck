@@ -104,7 +104,7 @@ TS2GS_GL_FUNCS(TS2GS_DECL)
 TS2GS_GL_HW(TS2GS_DECL)
 // optional (zero copy into memory the window's Vulkan device shares, GL_EXT_memory_object_fd); null = not offered
 #define TS2GS_GL_EXT(X) \
-    X(void, glGenerateTextureMipmap, (GLuint)) X(void, glTextureBarrier, ()) X(void, glCopyImageSubData, (GLuint, GLenum, GLint, GLint, GLint, GLint, GLuint, GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei)) X(const GLubyte *, glGetStringi, (GLenum, GLuint)) X(void, glMaxShaderCompilerThreadsKHR, (GLuint)) \
+    X(void, glGenerateTextureMipmap, (GLuint)) X(void, glGetInteger64v, (GLenum, int64_t *)) X(void, glTextureBarrier, ()) X(void, glCopyImageSubData, (GLuint, GLenum, GLint, GLint, GLint, GLint, GLuint, GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei)) X(const GLubyte *, glGetStringi, (GLenum, GLuint)) X(void, glMaxShaderCompilerThreadsKHR, (GLuint)) \
     X(void, glCreateMemoryObjectsEXT, (GLsizei, GLuint *)) X(void, glMemoryObjectParameterivEXT, (GLuint, GLenum, const GLint *)) \
     X(void, glImportMemoryFdEXT, (GLuint, GLuint64, GLenum, GLint)) X(void, glNamedBufferStorageMemEXT, (GLuint, GLsizeiptr, GLuint, GLuint64)) \
     X(void, glGetUnsignedBytei_vEXT, (GLenum, GLuint, GLubyte *)) X(void, glDeleteMemoryObjectsEXT, (GLsizei, const GLuint *)) X(void, glDeleteBuffers, (GLsizei, const GLuint *)) \
@@ -2116,6 +2116,36 @@ public:
         glDisable(0x0C11); glFinish();
         std::fprintf(stderr, "[ts2gs] drawing programs prepared before the first picture: %d draws, %.0f ms\n", n, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
     }
+    // 31 Dec 2026: we have no Windows PC with an AMD card, so the log has to say what is slow there: every 30th picture the card itself notes
+    // when it starts and when it is done. One line every 10 s: how long after the hand-over it starts (driver), how long it draws (card).
+    int m_latSt = 0; uint32_t m_latN = 0; GLuint m_latQ[2] = {0, 0}; int64_t m_latT0 = 0; double m_latWarte = 0.0, m_latMal = 0.0, m_latMax = 0.0; uint32_t m_latProben = 0;
+    std::chrono::steady_clock::time_point m_latSeit = std::chrono::steady_clock::now();
+    void latStart()
+    {
+        if (m_latSt != 1) return;
+        if (!m_latQ[0]) glGenQueries(2, m_latQ);
+        glGetInteger64v(0x8E28 /* GL_TIMESTAMP */, &m_latT0); glQueryCounter(m_latQ[0], 0x8E28); m_latSt = 2;
+    }
+    void latBild()
+    {   // at the end of every picture
+        static const bool an = [this] { const char *e = std::getenv("TS2_GS_LAT"); return (e && *e ? *e == '1' : schnellImmer()) && !vk && glQueryCounter && glGetInteger64v && glGenQueries && glGetQueryObjectui64v; }();
+        if (!an) return;
+        if (m_latSt == 2) { glQueryCounter(m_latQ[1], 0x8E28); m_latSt = 3; return; }
+        if (m_latSt == 3)
+        {
+            GLuint64 da = 0; glGetQueryObjectui64v(m_latQ[1], 0x8867 /* RESULT_AVAILABLE */, &da); if (!da) return;
+            GLuint64 a = 0, b = 0; glGetQueryObjectui64v(m_latQ[0], 0x8866, &a); glGetQueryObjectui64v(m_latQ[1], 0x8866, &b);
+            if (b >= a && int64_t(a) >= m_latT0) { m_latWarte += double(int64_t(a) - m_latT0) / 1e6; m_latMal += double(b - a) / 1e6; m_latMax = std::max(m_latMax, double(b - a) / 1e6); ++m_latProben; }
+            m_latSt = 0;
+        }
+        if (m_latSt == 0 && ++m_latN % 30u == 0u) m_latSt = 1;
+        const auto jetzt = std::chrono::steady_clock::now();
+        if (jetzt - m_latSeit < std::chrono::seconds(10)) return;
+        m_latSeit = jetzt;
+        if (m_latProben) std::fprintf(stderr, "[ts2gs] graphics card, last 10 s: starts a picture %.1f ms after it was handed over, draws %.1f ms (longest %.1f ms, %u samples)\n",
+                                      m_latWarte / m_latProben, m_latMal / m_latProben, m_latMax, m_latProben);
+        m_latWarte = m_latMal = m_latMax = 0.0; m_latProben = 0;
+    }
     bool hwFlushPass(const std::vector<uint32_t> *cul = nullptr)
     {
         const HwGl &g0 = m_hwGl[0];
@@ -2173,6 +2203,7 @@ public:
             glViewport(0, 0, GLsizei(W * N), GLsizei(H * N));
         }
         if (schnellImmer()) hwVorwaermen(W, H, N);
+        if (m_latSt == 1) latStart();
         glUseProgram(hwDraw);
         const HwProg *cur = &m_hwGen;   // 19 Dec 2026: the program in use (generic or a specialised variant, hwProgFor)
         const float zsVal = rt.zpsm == 0x31u ? 1.0f / 16777216.0f : 1.0f / 4294967296.0f;
@@ -2904,6 +2935,7 @@ public:
         if (!r.map && r.cap < bytes) { r.cap = std::max<size_t>(bytes, 16); glNamedBufferData(r.buf, GLsizeiptr(r.cap), nullptr, 0x88E9 /* GL_STREAM_READ */); }
         r.bytes = bytes;
         if (bytes) picToBuffer(src, r.buf, bytes, false);
+        latBild();
         tsStop();
         r.fence = glFenceSync(0x9117 /* GL_SYNC_GPU_COMMANDS_COMPLETE */, 0);
         glFlush();

@@ -5,10 +5,17 @@
 Every runtime build gets a number (`pcNNN`). Only builds that changed something visible are listed; the bug details
 are in [FINDINGS](FINDINGS.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md).
 
-## 30 December 2026: 1.6.10 LAN search, direct way into co-op, options in old folders
+## 31 December 2026: 1.6.10 AMD on Windows, LAN search, direct way into co-op, options in old folders
 
 | Area | What changed | Checked |
 |---|---|---|
+| **AMD on Windows: black screen** (#66) | 1x with anti-aliasing 4x or 8x was left out when the small programs came in 1.6.8. The driver got a program of 1,044,209 lines and did not come back. Now no setting builds one over 25,600 lines | 16 combinations of resolution, anti-aliasing and effects measured |
+| **AMD on Windows: the first cutscene stands still** (Discord) | the small drawing program was only used from 2x on and only with GPU textures, which were not made with texture quality Original and the filters off. It draws at every resolution and texture setting there now, with the game's own mip levels too: portal scene at 1x 0 % before, 100 % now | 54 recordings on a Radeon RX 7900 XT under Linux against the big program: average difference at most 0.22 of 255. Not tested on Windows |
+| **AMD on Windows: stutter in the logo film** (Discord) | the driver translated its programs while the film ran (waits up to 561 ms). They are drawn with once before the first picture | Linux only |
+| **Full-screen effects** (every card) | 16 copies and 16 draws per picture became one each. Two triangles that only share an edge no longer count as drawn over each other | 830 of 830 pictures identical, 5254 draws became 419 |
+| **Waiting for read-backs** (every card) | while the game waits for the graphics card, the drawing thread waits on it directly instead of looking every 2 ms | |
+| **Log line for AMD on Windows** | every 10 s: how long after the hand-over the card starts a picture and how long it draws, so a report shows whether the card or its driver is slow | |
+| **Preset Original** (#66) | the Play button started the 16:9 view inside a 4:3 picture. The picture setting 4:3 starts the 4:3 view now | |
 | **Options in the launcher do nothing, F1 in the game works** (#68) | folders that were first installed with 1.1.0 to 1.3.3 still have the file `app/SETTINGS_EN`. It told the launcher to write `settings.ini`, the game has read `einstellungen.ini` since 1.4.3. The launcher looks at the start script now and removes the old file | real launcher, Linux: 1.6.9 with the old file writes the wrong settings file, the new one the right one |
 | **LAN** (#60) | the launcher asks the local network for servers (the normal server query as a broadcast on every network card) and lists them with a LAN mark. It shows the own address while it hosts, and picks the own server at once | two separate test machines, found with a server and empty without one; real launcher on Linux |
 | **Straight into the right list** (#60) | the launcher tells the game which page to open after the profile: `TS2_ONLINE_START=2` Co-op Story, `1` server browser. It was there until 1.5.5 and got lost with the new launcher in 1.6.6. A player who picks something else first is not pulled out of it | USA and PAL, two games through a server of their own |
