@@ -257,12 +257,16 @@ function renderHome() {
     if (P.failed) r2.innerHTML = `<span>${t("pr.step")}: <b>${esc(stepName(P.step))}</b></span><span>${t("pg.total")}: <b>${P.pct} %</b></span><a class="link" data-act="problem">${t("act.open")}</a>`;
     bar.firstElementChild.style.width = P.failed ? P.pct + "%" : st.ready ? "100%" : "0%";
   }
-  const q = [["ws", "q.ws", S.start.widescreen], ["fs", "q.fs", S.start.fullscreen], ["fps", "q.fps", iv("fps_anzeige") === "1"]];
+  const q = [["ws", "q.ws", wideOn()], ["fs", "q.fs", S.start.fullscreen], ["fps", "q.fps", iv("fps_anzeige") === "1"]];
   $("#quick").innerHTML = q.map(([id, k, on]) => `<div class="tog ${on ? "on" : ""}" data-q="${id}"><span class="t">${t(k)}</span><span class="sw"></span></div>`).join("");
 }
 
+// 31 Dec 2026 (#66, preset "Original"): a 4:3 picture means that the game draws 4:3 too (main.rs play_command), so the widescreen switch is off then;
+// switching it on leaves the 4:3 picture
+const wideOn = () => !!S.start.widescreen && iv("bildformat") !== "2";
+const setWide = (on) => { S.start.widescreen = !!on; if (on && iv("bildformat") === "2") S.ini.bildformat = "4"; };
 async function quickToggle(id) {
-  if (id === "ws") S.start.widescreen = !S.start.widescreen;
+  if (id === "ws") setWide(!wideOn());
   if (id === "fs") S.start.fullscreen = !S.start.fullscreen;
   if (id === "lb") S.start.letterbox = !S.start.letterbox;
   if (id === "fps") S.ini.fps_anzeige = iv("fps_anzeige") === "1" ? "0" : "1";
@@ -636,7 +640,7 @@ function zielAnwenden() {
   S.ini.aufloesung = "9";
 }
 const CC_KEYS = ["more_arcade_maps", "planet_x_arcade", "chicago_spawns", "more_characters", "restored_names", "more_modes", "thief_teams", "virus_until_all", "skating", "gothic_tileset", "deagle_texture", "story_enemies", "mapmaker_story_coop"];
-const getV = (k) => (k === "@ziel" ? (iv("ziel_aufloesung") || "auto") : k === "@fsr" ? (iv("fsr_leistung") === "1" ? "1" : "0") : k === "@cc_all" ? (CC_KEYS.every((x) => iv(x) === "1") ? "1" : "0") : k[0] === "@" ? S.start[k.slice(1)] : iv(k));
+const getV = (k) => (k === "@ziel" ? (iv("ziel_aufloesung") || "auto") : k === "@fsr" ? (iv("fsr_leistung") === "1" ? "1" : "0") : k === "@cc_all" ? (CC_KEYS.every((x) => iv(x) === "1") ? "1" : "0") : k === "@widescreen" ? wideOn() : k[0] === "@" ? S.start[k.slice(1)] : iv(k));
 // Crystal Cut presets: the same five as in the game menu; each changes only the settings it is about (old launcher, 12 Dec)
 function ccPreset(n) {
   const set = (o) => { for (const [k, v] of Object.entries(o)) S.ini[k] = String(v); };
@@ -661,6 +665,7 @@ function setV(k, v) {
   if (k === "@cc_all") { for (const x of CC_KEYS) S.ini[x] = v ? "1" : "0"; dirty(); return; }
   if (k === "@ziel") { S.ini.ziel_aufloesung = String(v); zielAnwenden(); dirty(); return; }
   if (k === "@fsr") { S.ini.fsr_leistung = String(v) === "1" ? "1" : "0"; zielAnwenden(); dirty(); return; }
+  if (k === "@widescreen") { setWide(v); dirty(); return; }
   if (k[0] === "@") { const n = k.slice(1); S.start[n] = typeof DEF_START[n] === "boolean" ? !!v : v; if (n === "fullscreen") S.ini.vollbild = v ? "1" : "0"; }
   else S.ini[k] = typeof v === "boolean" ? (v ? "1" : "0") : String(v);   // toggles: the settings file uses 1/0 ("true" was read as off)
   dirty();

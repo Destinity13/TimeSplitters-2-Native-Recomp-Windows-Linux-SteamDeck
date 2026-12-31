@@ -735,7 +735,17 @@ public:
             const bool own = !e;
             if (!e) e = m_dlHist.back();
             const auto w0 = std::chrono::steady_clock::now();
-            e->ready.wait();
+            if (e->ready.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            {   // 31 Dec 2026 (AMD on Windows, #66: the game waited half of every second here): the GL thread looked at the fence only every
+                // 2 ms, and a look does not hand the driver's queued work to the card. While the game really waits it now waits on the
+                // fence itself (with a flush) and hands the bytes over at once. The result is the same one as before.
+                do
+                {
+                    { std::lock_guard<std::mutex> q(m_mx); m_dlWait = true; m_kick = true; }
+                    m_cv.notify_all();
+                } while (e->ready.wait_for(std::chrono::milliseconds(4)) != std::future_status::ready);
+                std::lock_guard<std::mutex> q(m_mx); m_dlWait = false;
+            }
             { const double w = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - w0).count(); m_waitMs = m_waitMs.load() + w;
               dlNote(own, w, std::chrono::duration<double, std::milli>(w0 - e->t0).count(), std::chrono::duration<double, std::milli>(e->tDone - e->t0).count()); }
             if (e->fast)
@@ -936,7 +946,8 @@ private:
                     m_waiting = true;
                     if (!m_dlAsync.empty())
                     {   // a download is on its way: look at it often (the game may be waiting for it)
-                        l.unlock(); pollDownloads(false); l.lock(); ++m_thIdle;
+                        const bool warten = m_dlWait; m_dlWait = false; l.unlock(); pollDownloads(warten); l.lock(); ++m_thIdle;
+                        if (warten) { m_waiting = false; m_urgent = false; m_kick = false; if (m_quit && m_q.empty()) return; continue; }
                         // 16 Dec 2026 (CPU study): with late downloads (default) the game never waits for this result, so the
                         // thread need not wake every 0.2 ms for it (5000 wake-ups and fence checks a second); 2 ms is plenty.
                         // TS2_GS_DLPOLL_US=200 = the old interval
@@ -1564,6 +1575,7 @@ private:
     std::vector<GSPrimitiveBatch> m_stage;   // parse thread only (see Submit)
     std::vector<ClutCmd> m_stageClut;        // parse thread only: palette loads between the staged primitives
     std::vector<ClutCmd> m_batchClut;        // guarded by m_mx: palette loads between the primitives of m_batchBuf
+    bool m_dlWait = false;                   // guarded by m_mx: the game thread waits for a read-back
     bool m_kick = false;                     // guarded by m_mx: new primitives for an idle GL thread
     bool m_jobWait = false;                  // guarded by m_mx: the GL thread waits with in-between pictures pending
     bool m_quit = false, m_ok = false, m_waiting = false, m_urgent = false;

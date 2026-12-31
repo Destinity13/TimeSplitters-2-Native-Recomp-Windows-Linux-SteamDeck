@@ -104,7 +104,7 @@ TS2GS_GL_FUNCS(TS2GS_DECL)
 TS2GS_GL_HW(TS2GS_DECL)
 // optional (zero copy into memory the window's Vulkan device shares, GL_EXT_memory_object_fd); null = not offered
 #define TS2GS_GL_EXT(X) \
-    X(void, glTextureBarrier, ()) X(void, glCopyImageSubData, (GLuint, GLenum, GLint, GLint, GLint, GLint, GLuint, GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei)) X(const GLubyte *, glGetStringi, (GLenum, GLuint)) X(void, glMaxShaderCompilerThreadsKHR, (GLuint)) \
+    X(void, glGenerateTextureMipmap, (GLuint)) X(void, glTextureBarrier, ()) X(void, glCopyImageSubData, (GLuint, GLenum, GLint, GLint, GLint, GLint, GLuint, GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei)) X(const GLubyte *, glGetStringi, (GLenum, GLuint)) X(void, glMaxShaderCompilerThreadsKHR, (GLuint)) \
     X(void, glCreateMemoryObjectsEXT, (GLsizei, GLuint *)) X(void, glMemoryObjectParameterivEXT, (GLuint, GLenum, const GLint *)) \
     X(void, glImportMemoryFdEXT, (GLuint, GLuint64, GLenum, GLint)) X(void, glNamedBufferStorageMemEXT, (GLuint, GLsizeiptr, GLuint, GLuint64)) \
     X(void, glGetUnsignedBytei_vEXT, (GLenum, GLuint, GLubyte *)) X(void, glDeleteMemoryObjectsEXT, (GLsizei, const GLuint *)) X(void, glDeleteBuffers, (GLsizei, const GLuint *)) \
@@ -653,10 +653,15 @@ public:
     enum { FW_OK = 0, FW_KIND, FW_1X, FW_RTTEX, FW_FBREAD, FW_AFAIL, FW_NOGPUTEX, FW_REPL, FW_GAMEMIP, FW_NOCOPY, FW_SELF, FW_NEAREST, FW_REGIONREPEAT, FW_DATE, FW_N };
     uint64_t hwFastWhy[FW_N] = {};
     static const char *hwFastWhyName(int i) { static const char *n[FW_N] = {"ok", "points/lines or mixed kinds", "1x", "frame as texture", "reads its own pixel", "alpha-test fail mode", "no GPU texture", "replacement texture", "the game's own mipmaps", "no scaled copy", "1:1 self redraw", "nearest filter", "region repeat", "destination alpha test"}; return n[i]; }
+    // 31 Dec 2026 (Discord, RX 9060 XT on Windows, 1x, textures "original", filters off: the first cutscene stands still when the portal opens,
+    // more than a second per picture; on Linux the same pictures take 1.2 ms of the graphics card): AMD's Windows driver only copes with the
+    // small shader. It was left out at 1x and, at every resolution, when texture quality and filters are off (no GPU texture was made then).
+    // On that driver it draws everything it can, whatever the settings are. TS2_GS_HWFAST1=0/1 = off/on by hand.
+    static bool schnellImmer() { static const bool on = [] { const char *e = std::getenv("TS2_GS_HWFAST1"); return e && *e ? *e != '0' : kleinOn(); }(); return on && hwFastOn(); }
     int hwFastWhyOf(const uint32_t *sw, uint32_t kinds, bool texOn, bool rtTex, const HwGl &g) const
     {
         if (kinds != 1u && kinds != 2u) return FW_KIND;
-        if (hires <= 1u) return FW_1X;
+        if (hires <= 1u && !schnellImmer()) return FW_1X;
         if (rtTex) return FW_RTTEX;
         if (g.date != 0u) return FW_DATE;
         // 22 Dec 2026 late: runs with an alpha-test fail mode and runs that read their own pixel take the small shader too
@@ -669,7 +674,11 @@ public:
         if ((sw[15] & 2u) == 0u) return FW_OK;
         if (!texOn) return FW_NOGPUTEX;
         if (sw[33] != 0u) return FW_REPL;
-        if ((sw[41] & 1u) != 0u) return FW_GAMEMIP;
+        if ((sw[41] & 1u) != 0u)
+        {   // 31 Dec 2026: with schnellImmer the small shader picks the game's own mip levels too (KLEIN_MIP in gs_fast_frag.glsl); only
+            // nearest filtering inside a level and sprites that carry S/T/Q stay with the full one
+            if (!schnellImmer() || ((sw[41] >> 4) & 7u) < 4u || (kinds == 2u && (sw[15] & 16u) == 0u)) return FW_GAMEMIP;
+        }
         if (sw[39] == 0u) return FW_NOCOPY;
         if ((sw[31] & 0x100u) != 0u) return FW_SELF;
         const uint32_t w = sw[31], m = (w >> 4) & 7u;
@@ -689,6 +698,12 @@ public:
         w[1] = sw[11]; w[2] = sw[29]; w[3] = sw[30]; w[4] = F; w[5] = sw[37] * F; w[6] = sw[38] * F;
         w[7] = (clo >> 4) & 0x3FFu; w[8] = (clo >> 14) & 0x3FFu; w[9] = (clo >> 24) | ((chi & 0x3u) << 8); w[10] = (chi >> 2) & 0x3FFu;
         w[11] = sw[17]; w[12] = sw[7]; w[13] = sw[8]; w[14] = sw[9]; w[15] = sw[10];
+        w[18] = 0u;
+        if (tme && schnellImmer() && (sw[41] & 1u) != 0u)
+        {   // the game's own mip levels: at 1x and for U/V coordinates by the PS2's formula, above 1x by the footprint (psMip in gs_raster.comp)
+            w[18] = (sw[41] & 0x0FFFFFFFu) | (((sw[39] >> 28) & 3u) << 28);
+            if (hires > 1u && !fst && !sprite) w[0] |= 128u | 0x8000000u; else w[0] = (w[0] & ~128u) | 0x4000000u;
+        }
         w[16] = sw[20]; w[17] = sw[28];   // texture format and TEXA (a run that reads its own pixel: alpha of 24/16-bit pixels)
     }
     uint64_t hwColUploads = 0, hwZUploads = 0; bool m_hwGlZ = false; uint64_t hwSplitPasses = 0, hwSplitPrims = 0; std::vector<uint32_t> m_hwCul; uint64_t hwPasses = 0, hwPrimsDrawn = 0, hwUploads = 0, hwResolves = 0, hwRej[6] = {}, hwRejP[6] = {}, m_hwLastNp = 0; int m_hwLastWhy = -1;
@@ -980,7 +995,8 @@ public:
                 if (hwDraw) { m_hwGen.pr = hwDraw; m_hwGen.ready = true; hwProgLocs(m_hwGen); }
                 if (hwDraw && !prepChild && hwFastOn() && hwz.compare(0, 14, "#define HWZ 2\n") == 0 && !hwZcopyOn() && hwTexOn() && hwAnisoOn() && !std::getenv("TS2_GS_HWABL"))
                 {   // 22 Dec 2026: the fast draw path's program, built once here at the start
-                    const std::string ffs = readFile(dir + "/gs_fast_frag.glsl");
+                    std::string ffs = readFile(dir + "/gs_fast_frag.glsl");
+                    if (!ffs.empty() && schnellImmer()) ffs = "#define KLEIN_MIP\n" + ffs;
                     // 23 Dec 2026: built twice from the same file. FAST_PLAIN = the ordinary run; without it the two special kinds.
                     // (One program for everything made every pixel of every run pay for the special kinds: GTX 1050, title at 3x, -10 %.)
                     const std::string fvs = hwz + "#define HW_VARY\n#define HW_FAST\n" + readFile(dir + "/gs_hw_vert.glsl");
@@ -1528,6 +1544,23 @@ public:
     static bool hwAnisoOn() { static const bool on = [] { const char *e = std::getenv("TS2_GS_HWANISO"); return !(e && *e == '0'); }(); return on; }
     static bool hwTexOn() { static const bool on = [] { const char *e = std::getenv("TS2_GS_HWTEX"); return !(e && *e == '0'); }(); return on; }
     std::unordered_map<uint64_t, GLuint> m_hwTex; uint32_t m_hwTexEpoch = 0; uint64_t hwTexMade = 0, hwTexRuns = 0, culPendingFix = 0, hwSplitAfOff = 0, hwFbFetchPrims = 0, hwFbFetchDraws = 0, hwRtTexRuns = 0, hwRtTexMiss = 0;
+    // 31 Dec 2026: a GPU texture with the mip levels the game ships: level 0 (the copy scaled by F), the levels between F and 1 made by the
+    // driver, from log2(F) + 1 on the game's own ones out of the decoded copies (buffer 16)
+    GLuint hwTexSpiel(const uint32_t *sw, uint32_t hiOff, uint32_t F, uint32_t lv)
+    {
+        uint32_t lf = 0u; while ((1u << lf) < F) ++lf;
+        const uint32_t W = sw[37], H = sw[38]; uint32_t voll = 1u; for (uint32_t m = std::max(W, H) * F; m > 1u; m >>= 1) ++voll;
+        const uint32_t n = std::min(lf + lv + 1u, voll);
+        GLuint t = 0; glCreateTextures(0x0DE1, 1, &t); glTextureStorage2D(t, GLsizei(n), 0x8058 /* RGBA8 */, GLsizei(W * F), GLsizei(H * F));
+        glBindBuffer(0x88EC /* PIXEL_UNPACK */, bufs[16]); glPixelStorei(0x0CF5 /* UNPACK_ALIGNMENT */, 4); glPixelStorei(0x0CF2 /* ROW_LENGTH */, 0);
+        glTextureSubImage2D(t, 0, 0, 0, GLsizei(W * F), GLsizei(H * F), 0x1908 /* RGBA */, 0x1401 /* UNSIGNED_BYTE */, reinterpret_cast<const void *>(size_t(hiOff - 1u) * 4u));
+        if (lf && glGenerateTextureMipmap) glGenerateTextureMipmap(t);
+        for (uint32_t l = 1u; l <= lv && lf + l < n; ++l)
+            glTextureSubImage2D(t, GLint(lf + l), 0, 0, GLsizei(std::max(W >> l, 1u)), GLsizei(std::max(H >> l, 1u)), 0x1908, 0x1401, reinterpret_cast<const void *>(size_t(sw[41u + l] - 1u) * 4u));
+        glBindBuffer(0x88EC, 0);
+        glTextureParameteri(t, 0x813D /* MAX_LEVEL */, GLint(n - 1u)); ++hwTexMade;
+        return t;
+    }
     GLuint hwTexFor(const uint32_t *sw)
     {
         if (!hwTexOn() || !glTextureSubImage2D || !glBindBuffer) return 0;
@@ -1541,8 +1574,11 @@ public:
             m_hwTex.clear(); m_hwTexEpoch = m_dtcEpoch;
         }
         const uint32_t hiOff = w39 & 0x0FFFFFFFu, F = 1u << ((w39 >> 28) & 3u), levels = sw[40] & 15u;
-        const uint64_t key = uint64_t(hiOff) | (uint64_t(levels) << 32);
+        const uint32_t spiel = ((sw[41] & 1u) != 0u && schnellImmer()) ? (sw[41] >> 1) & 7u : 0u;   // the game's own mip levels (31 Dec 2026)
+        uint64_t key = uint64_t(hiOff) | (uint64_t(levels) << 32);
+        if (spiel) { uint32_t q[8] = {hiOff, w39 >> 28, 0u, 0u, 0u, 0u, 0u, 0u}; for (uint32_t l = 0; l < spiel && l < 6u; ++l) q[2 + l] = sw[42 + l]; key = XXH3_64bits(q, sizeof q) | (uint64_t(1) << 63); }
         if (auto it = m_hwTex.find(key); it != m_hwTex.end()) return it->second;
+        if (spiel) return m_hwTex[key] = hwTexSpiel(sw, hiOff, F, spiel);
         uint32_t w = sw[37] * F, h = sw[38] * F;
         GLuint t = 0; glCreateTextures(0x0DE1, 1, &t);
         glTextureStorage2D(t, GLsizei(levels + 1u), 0x8058 /* RGBA8 */, GLsizei(w), GLsizei(h));
@@ -1830,6 +1866,11 @@ public:
         glTextureParameteri(t, 0x2800 /* MAG */, 0x2601 /* LINEAR */);
         glTextureParameteri(t, 0x2801 /* MIN */, levels == 0u ? 0x2601 : ((m >> 7) & 1u) ? 0x2703 /* LINEAR_MIPMAP_LINEAR */ : 0x2701 /* LINEAR_MIPMAP_NEAREST */);
         glTextureParameterf(t, 0x84FE /* MAX_ANISOTROPY */, hwAnisoOn() ? float(1u << ((m >> 4) & 7u)) : 1.0f);   // 18 Dec: the GPU's own anisotropic filter (TS2_GS_HWANISO=0: taps in the shader)
+        if ((sw[41] & 1u) != 0u && schnellImmer())
+        {
+            const uint32_t mm = (sw[41] >> 4) & 7u; glTextureParameteri(t, 0x2801, (mm == 3u || mm == 5u) ? 0x2703 : 0x2701);
+            glTextureParameterf(t, 0x84FE, hwAnisoOn() ? 16.0f : 1.0f);   // (the full shader takes up to 16 taps from these levels as well)
+        }
         glBindTextureUnit(0, t);
         return true;
     }
@@ -2047,6 +2088,34 @@ public:
         glMemoryBarrier(0xFFFFFFFFu);
         dispatchedTiles += tiles.size() / 4u;
     }
+    // 31 Dec 2026 (Discord, RX 9060 XT on Windows: the logo film stutters, the game waited up to 561 ms at a time for the card): the driver turns
+    // a program into its own code when it is first drawn with, and again for other blend states. Every program is drawn with once, in the
+    // states the game uses, before the first picture (nothing gets through: the scissor box is empty), so the wait falls into the black
+    // screen of the start instead of the film.
+    void hwVorwaermen(uint32_t W, uint32_t H, uint32_t N)
+    {
+        static bool fertig = false; if (fertig) return; fertig = true;
+        const auto t0 = std::chrono::steady_clock::now(); int n = 0;
+        glEnable(0x0C11 /* SCISSOR_TEST */); glScissor(0, 0, 0, 0); glEnable(0x0B71 /* DEPTH_TEST */); glDepthFunc(0x0206); glDisablei(0x0BE2, 1); glColorMaski(0, 1, 1, 1, 1); glColorMaski(1, 0, 0, 0, 0);
+        for (const HwProg *p : {&m_hwFast.p, &m_hwFast.ps, &m_hwGen})
+        {
+            if (!p->pr) continue;
+            glUseProgram(p->pr); glUniform2f(p->target, float(W), float(H)); glUniform1f(p->scale, float(N)); if (p->first >= 0) glUniform1ui(p->first, 0u);
+            for (int b = 0; b < 5; ++b)
+                for (int z = 0; z < 2; ++z)
+                {
+                    if (b == 0) glDisablei(0x0BE2, 0);
+                    else
+                    {
+                        glEnablei(0x0BE2, 0); glBlendEquationSeparate(b == 4 ? 0x800B : 0x8006, 0x8006);
+                        glBlendFuncSeparate(b == 3 ? 0x0306 : 0x0302, b == 1 ? 0x0303 : 1, 1, 0);
+                    }
+                    glDepthMask(z ? 1 : 0); glDrawArrays(4, 0, 6); ++n;
+                }
+        }
+        glDisable(0x0C11); glFinish();
+        std::fprintf(stderr, "[ts2gs] drawing programs prepared before the first picture: %d draws, %.0f ms\n", n, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    }
     bool hwFlushPass(const std::vector<uint32_t> *cul = nullptr)
     {
         const HwGl &g0 = m_hwGl[0];
@@ -2103,6 +2172,7 @@ public:
             if (sharedZ) hwLoadRun(rt, 0u, 0u, W, H, zStale, colStale); else hwLoadRun(rt, 0u, 0u, W, H, zUsed, true);
             glViewport(0, 0, GLsizei(W * N), GLsizei(H * N));
         }
+        if (schnellImmer()) hwVorwaermen(W, H, N);
         glUseProgram(hwDraw);
         const HwProg *cur = &m_hwGen;   // 19 Dec 2026: the program in use (generic or a specialised variant, hwProgFor)
         const float zsVal = rt.zpsm == 0x31u ? 1.0f / 16777216.0f : 1.0f / 4294967296.0f;
@@ -2174,7 +2244,7 @@ public:
             uint32_t j = i + 1u; while (j < np && m_prims[size_t(j) * PS + 1u] == si && !(cul && ci < cul->size() && (*cul)[ci] == j)) ++j;
             const HwGl &g = m_hwGl[si];
             const uint32_t *swp = &m_states[size_t(si) * SS];
-            const bool texOn = m_hwGen.tex >= 0 && hwTexBind(swp, -1);
+            const bool texOn = (m_hwGen.tex >= 0 || schnellImmer()) && hwTexBind(swp, -1);   // (at 1x the full shader has no GPU texture, the small one always)
             HwRt *rtSrc = m_hwGen.rt >= 0 ? hwRtTexFind(g, &rt) : nullptr;
             // 23 Dec 2026 (p50): three kinds of runs need the target as it stands right before a primitive: the texture is the pixel itself
             // (fbRead), the texture is the frame at another place (selfTex), the target's alpha is tested (date). One way for all:
@@ -2199,7 +2269,7 @@ public:
                 const bool fastSp = fast && (g.fbRead || g.afail != 0u);   // 23 Dec 2026: the special kinds take the second program
                 const HwProg &P = fast ? (fastSp ? m_hwFast.ps : m_hwFast.p) : hwProgFor(hwSpecKey(swp, kinds, texOn, rtSrc != nullptr, g.fbRead));
                 if (&P != cur) { cur = &P; glUseProgram(P.pr); glUniform2f(P.target, float(W), float(H)); glUniform1f(P.scale, float(N)); glUniform1f(P.zs, zsVal); }
-                if (fast) { uint32_t fw[18]; hwFastWords(swp, kinds == 2u, fw); glUniform1uiv(fastSp ? m_hwFast.fws : m_hwFast.fw, 18, fw); ++hwFastRuns; hwFastPrims += j - i; if (fastSp) hwFastSpPrims += j - i; } else hwFullPrims += j - i;
+                if (fast) { uint32_t fw[19]; hwFastWords(swp, kinds == 2u, fw); glUniform1uiv(fastSp ? m_hwFast.fws : m_hwFast.fw, schnellImmer() ? 19 : 18, fw); ++hwFastRuns; hwFastPrims += j - i; if (fastSp) hwFastSpPrims += j - i; } else hwFullPrims += j - i;
             }
             if (cur->tex >= 0) glUniform1ui(cur->tex, texOn ? 1u : 0u);
             if (g.blend == 0u || (g.blend & 0x20010u) == 0x20000u) glDisablei(0x0BE2, 0);   // (0x20000: the shader has multiplied; 0x10: plus the target)
@@ -2247,11 +2317,37 @@ public:
                                        GLsizei((x1 - x0 + 1) * N), GLsizei((y1 - y0 + 1) * N), 1);
                 };
                 const auto hits = [](const std::array<int, 4> &a, const std::array<int, 4> &b) { return a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]; };
+                // 31 Dec 2026 (GitHub #66 and a Discord report, AMD on Windows: 53 fps in matches, more than a second per picture in the portal
+                // explosion of the first cutscene): the game's screen effects are quads of two triangles each. The boxes of the two are the same,
+                // so every triangle was taken for drawing over the one before and got a copy and a draw of its own: 16 copies and 16 draws a picture
+                // for one full-screen effect. Two triangles that only share an edge never draw the same pixel; they belong into one copy
+                // and one draw. TS2_GS_STRIPJOIN=0 = the way before.
+                static const bool join = [] { const char *e = std::getenv("TS2_GS_STRIPJOIN"); return !(e && *e == '0'); }();
+                const auto trennt = [](const uint32_t *a, const uint32_t *b)
+                {   // is there an edge of a with b wholly on its other side (touching allowed)?
+                    double ax[3], ay[3], bx[3], by[3]; for (int q = 0; q < 3; ++q) { float f[4]; std::memcpy(f, a + 6 + q * 2, 8); std::memcpy(f + 2, b + 6 + q * 2, 8); ax[q] = f[0]; ay[q] = f[1]; bx[q] = f[2]; by[q] = f[3]; }
+                    for (int q = 0; q < 3; ++q)
+                    {
+                        const int m = (q + 1) % 3, o = (q + 2) % 3; const double ex = ax[m] - ax[q], ey = ay[m] - ay[q], in = ex * (ay[o] - ay[q]) - ey * (ax[o] - ax[q]);
+                        if (in == 0.0) continue;
+                        bool raus = true; for (int t = 0; t < 3 && raus; ++t) { const double w = ex * (by[t] - ay[q]) - ey * (bx[t] - ax[q]); raus = in > 0.0 ? w <= 0.0 : w >= 0.0; }
+                        if (raus) return true;
+                    }
+                    return false;
+                };
+                const auto drawsOver = [&](uint32_t p, uint32_t q) { const uint32_t *a = &m_prims[size_t(p) * PS], *b = &m_prims[size_t(q) * PS]; return !join || a[0] != 0u || b[0] != 0u || !(trennt(a, b) || trennt(b, a)); };
                 const bool ownPixel = g.fbRead || g.date != 0u;
                 m_stripBox.clear(); m_stripRead.clear(); uint32_t run0 = i;
                 auto drawStrips = [&](uint32_t bis)
                 {
-                    for (size_t k = 0; k < m_stripBox.size(); ++k)
+                    bool ganz = false;
+                    if (join && !selfRead && m_stripBox.size() > 1u)
+                    {   // boxes that fill their common box: one copy instead of many
+                        std::array<int, 4> u = m_stripBox[0]; double sum = 0.0;
+                        for (const auto &d : m_stripBox) { u = {std::min(u[0], d[0]), std::min(u[1], d[1]), std::max(u[2], d[2]), std::max(u[3], d[3])}; sum += double(d[2] - d[0] + 1) * double(d[3] - d[1] + 1); }
+                        if (double(u[2] - u[0] + 1) * double(u[3] - u[1] + 1) <= sum + 16384.0) { copyBox(u[0], u[1], u[2], u[3]); ganz = true; }
+                    }
+                    for (size_t k = 0; !ganz && k < m_stripBox.size(); ++k)
                     {
                         const auto &d = m_stripBox[k];
                         if (!selfRead) { copyBox(d[0], d[1], d[2], d[3]); continue; }
@@ -2273,7 +2369,9 @@ public:
                         if (rb && rb[2] >= 0) q = {rb[0], rb[1], rb[2], rb[3]}; else { q = {0, 0, int(rt.W) - 1, int(rt.H) - 1}; ++hwSelfTexWhole; }
                     }
                     bool hit = false;
-                    for (const auto &bx : m_stripBox) if ((ownPixel && hits(bx, d)) || (selfRead && hits(bx, q))) { hit = true; break; }
+                    for (size_t n = 0; n < m_stripBox.size(); ++n)
+                        if ((ownPixel && hits(m_stripBox[n], d) && drawsOver(run0 + uint32_t(n), k)) || (selfRead && hits(m_stripBox[n], q))) { hit = true; break; }
+                    if (m_stripBox.size() >= 512u) hit = true;
                     if (hit) drawStrips(k);
                     m_stripBox.push_back(d); m_stripRead.push_back(q);
                 }
@@ -3614,8 +3712,8 @@ public:
     static std::atomic<bool> &menuHint() { static std::atomic<bool> b{false}; return b; }
     static bool dtcMenu() { static const bool on = [] { const char *e = std::getenv("TS2_GS_DTCMENU"); return !(e && *e == '0'); }(); return on; }
     static bool dtc1() { static const bool e1 = [] { const char *e = std::getenv("TS2_GS_DTC1"); return e && e[0] == '1'; }(); return e1; }
-    bool dtcAn() const { return m_dtcOn && (ssk > 1u || dtc1() || dtcPass() || (dtcMenu() && menuHint().load(std::memory_order_relaxed))); }
-    bool dtcTrack() const { return m_dtcOn && (ssk > 1u || dtc1() || dtcPass() || dtcMenu()); }
+    bool dtcAn() const { return m_dtcOn && (ssk > 1u || dtc1() || dtcPass() || (hwRtOn && schnellImmer()) || (dtcMenu() && menuHint().load(std::memory_order_relaxed))); }
+    bool dtcTrack() const { return m_dtcOn && (ssk > 1u || dtc1() || dtcPass() || (hwRtOn && schnellImmer()) || dtcMenu()); }
     static bool dtcPass() { static const bool e = [] { const char *v = std::getenv("TS2_GS_DTCPASS"); return v && v[0] == '1'; }(); return e; }
     bool shadowOn() const { return replOn() || dtcTrack(); }
     // the texel data of the CPU copy is only needed for texture packs (content hashes); the decoded copies need pages only.
@@ -3733,7 +3831,7 @@ public:
         uint32_t off;
         uint32_t hiOff = 0u, nLev = 0u;
         const uint32_t lf = texUpLog2(), F = 1u << lf, mw = mipWort();
-        const bool hiCopy = lf != 0u || mw != 0u;   // mipmaps need the chain behind a level-0 copy (F = 1 when no upscale)
+        const bool hiCopy = lf != 0u || mw != 0u || (hwRtOn && schnellImmer());   // mipmaps need the chain behind a level-0 copy (F = 1 when no upscale)
         const DtcCKey ck{(it != m_dtc.end() && it->second.gen == gen) ? 0ull : dtcContentHash(psm, t.tbp0, tbw, W, H, s[28]), k.clut, psm, W, H, s[28], 0u, 0u};
         const auto ci = ck.tex ? m_dtcC.find(ck) : m_dtcC.end();
         if (it != m_dtc.end() && it->second.gen == gen) { off = it->second.off; hiOff = it->second.hi; nLev = it->second.mips; ++dtcHits; }

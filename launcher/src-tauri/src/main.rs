@@ -1072,6 +1072,9 @@ fn locked_powershell(root: &Path, since: std::time::SystemTime, code: i32) -> Op
 // The page of the game that opens by itself after the profile, for a server picked on the Online page (it was there until 1.5.5 and got
 // lost with the new launcher in 1.6.6). "1" = Multiplayer, Server Browser, "2" = Co-op Story (30 Dec 2026, #60), "" = the main menu
 fn online_page(p: Option<&str>) -> &'static str { match p { Some("arcade") => "1", Some("coop") => "2", _ => "" } }
+// The picture is set to 4:3: then the game draws 4:3 as well. Until 1.6.9 only the start without a window and the Linux script did that; the
+// Play button started the 16:9 view, and the preset "Original" showed it squeezed into a 4:3 picture (31 Dec 2026, #66)
+fn four_three(root: &Path) -> bool { read_kv(&ini_read_path(root)).get("bildformat").map(|v| v.trim() == "2").unwrap_or(false) }
 fn play_command(root: &Path) -> Command { play_command_with(root, None) }
 fn play_command_with(root: &Path, no_powershell: Option<&str>) -> Command {
     let start = read_start(root);
@@ -1093,7 +1096,7 @@ fn play_command_with(root: &Path, no_powershell: Option<&str>) -> Command {
         c
     };
     c.current_dir(root)
-        .env("TS2_WIDESCREEN", b(start.widescreen))
+        .env("TS2_WIDESCREEN", b(start.widescreen && !four_three(root)))
         .env("PS2XGS_FULLSCREEN", b(start.fullscreen))
         .env("TS2_LETTERBOX", b(start.letterbox))
         .env("TS2_EDITION", if start.edition == "onlineplus" && start.editions != "original" { "onlineplus" } else { "original" })
@@ -1123,8 +1126,7 @@ fn headless_play(root: &Path, iso: &str) -> i32 {
     // the settings file says whether the game fills the screen; from Big Picture mode it always does
     let big = std::env::var("RECOMPLAUNCHER_MODE").map(|v| v == "bigpicture").unwrap_or(false);
     // one setting for the shape of the picture: 4:3 there means that the game draws 4:3 too
-    let four_three = read_kv(&ini_read_path(root)).get("bildformat").map(|v| v.trim() == "2").unwrap_or(false);
-    c.env("TS2_WIDESCREEN", if four_three { "0" } else { "1" });
+    c.env("TS2_WIDESCREEN", if four_three(root) { "0" } else { "1" });
     match std::env::var("PS2XGS_FULLSCREEN") { Ok(v) if !v.is_empty() => { c.env("PS2XGS_FULLSCREEN", v); } _ if big => { c.env("PS2XGS_FULLSCREEN", "1"); } _ => { c.env_remove("PS2XGS_FULLSCREEN"); } }
     };
     let mut c = play_command(root);
