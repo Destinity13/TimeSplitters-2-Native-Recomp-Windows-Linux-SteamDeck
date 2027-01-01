@@ -175,7 +175,7 @@ with sync_playwright() as p:
         check('own password is filled in', started() and not w.page.is_visible('#pwDlg'), w.page.evaluate('S.ini.online_passwort') + ' | ' + took + ' | ' + w.text('#toast') if w.page.query_selector('#toast') else took)
         t0 = time.time()
         while time.time() - t0 < 40 and started(): time.sleep(0.5)
-        w.page.evaluate('() => { S.hostPw = ""; S.ini.online_passwort = ""; }')
+        w.page.evaluate('() => { S.hostPw = ""; S.ini.online_passwort = ""; S.ini.online_host_passwort = ""; }')   # as from another PC: nothing known about the password
         w.page.click('#joinCoop')
         w.page.fill('#pwInp', 'wrong')
         w.page.click('#pwOk')
