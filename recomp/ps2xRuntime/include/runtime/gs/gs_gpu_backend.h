@@ -340,7 +340,7 @@ public:
                                  unsigned(c.bitbltbuf.spsm), unsigned(c.trxpos.ssax), unsigned(c.trxpos.ssay), unsigned(c.trxreg.rrw), unsigned(c.trxreg.rrh), m_dlHist.size(), same ? "yes" : "no");
                 }
             }
-            if (dlLate()) { m_dlHist.push_back(entry); while (m_dlHist.size() > 8u) m_dlHist.pop_front(); }
+            if (dlLate()) { m_dlHist.push_back(entry); while (m_dlHist.size() > 24u) m_dlHist.pop_front(); }
             push([this, done, c, entry] {
                 static const bool cpuPath = std::getenv("TS2_GS_DL_CPU") != nullptr;   // tests: the old way (whole memory + CPU)
                 m_dlPos = 0;
@@ -735,6 +735,24 @@ public:
             const bool own = !e;
             if (!e) e = m_dlHist.back();
             const auto w0 = std::chrono::steady_clock::now();
+            // 1 Jan 2027 (AMD on Windows, RX 9060 XT, report of 1 Jan: a read-back takes 59 ms there, the one of the frame before is
+            // 53 ms old when the game asks, so the game waited about 41 ms for every one of them; the card itself needs 0.8 ms a
+            // picture). When the one of the frame before is not finished, the newest FINISHED one of the same test is taken instead
+            // of waiting, if it is not older than half a second. Where the one before is finished in time nothing changes.
+            // TS2_GS_DL_OLDER=0 = wait as before.
+            static const bool aelter = [] { const char *v = std::getenv("TS2_GS_DL_OLDER"); return !(v && *v == '0'); }();
+            if (aelter && !own && e->ready.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            {
+                bool vorbei = false;
+                for (size_t i = m_dlHist.size() - 1u; i-- > 0u;)
+                {
+                    const auto &h = m_dlHist[i];
+                    if (h == e) { vorbei = true; continue; }
+                    if (!vorbei || (gleich && h->key != k)) continue;
+                    if (w0 - h->t0 > std::chrono::milliseconds(500)) break;
+                    if (h->ready.wait_for(std::chrono::seconds(0)) == std::future_status::ready && h->fast) { e = h; ++m_dlnOlder; break; }
+                }
+            }
             if (e->ready.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
             {   // 31 Dec 2026 (AMD on Windows, #66: the game waited half of every second here): the GL thread looked at the fence only every
                 // 2 ms, and a look does not hand the driver's queued work to the card. While the game really waits it now waits on the
@@ -1594,15 +1612,16 @@ private:
         if (own) { ++m_dlnOwn; m_dlnOwnMs += waitMs; } else { ++m_dlnOld; m_dlnOldMs += waitMs; }
         if (now - m_dlnT0 < std::chrono::seconds(10)) return;
         static const bool always = std::getenv("TS2_GS_DLLOG") != nullptr;
-        if (m_dlnOwnMs + m_dlnOldMs > 500.0 || always)
+        if (m_dlnOwnMs + m_dlnOldMs > 500.0 || m_dlnOlder > 20u || always)
         {
             const double n = double(std::max(1u, m_dlnOwn + m_dlnOld));
             std::fprintf(stderr, "[ts2gs] read-backs, last 10 s: %u took the result of the same one before (waited %.0f ms in all), %u had none before and waited for their own (%.0f ms in all) | "
-                         "the one taken was %.1f ms old when the game asked, a read-back took %.1f ms from its start until its bytes were there (longest %.0f ms)\n",
-                         m_dlnOld, m_dlnOldMs, m_dlnOwn, m_dlnOwnMs, m_dlnAge / n, m_dlnTook / n, m_dlnTookMax);
+                         "the one taken was %.1f ms old when the game asked, a read-back took %.1f ms from its start until its bytes were there (longest %.0f ms) | %u took an older finished one instead of waiting\n",
+                         m_dlnOld, m_dlnOldMs, m_dlnOwn, m_dlnOwnMs, m_dlnAge / n, m_dlnTook / n, m_dlnTookMax, m_dlnOlder);
         }
-        m_dlnT0 = now; m_dlnOwn = m_dlnOld = 0; m_dlnOwnMs = m_dlnOldMs = 0.0; m_dlnAge = m_dlnTook = m_dlnTookMax = 0.0;
+        m_dlnT0 = now; m_dlnOwn = m_dlnOld = 0; m_dlnOlder = 0; m_dlnOwnMs = m_dlnOldMs = 0.0; m_dlnAge = m_dlnTook = m_dlnTookMax = 0.0;
     }
+    uint32_t m_dlnOlder = 0;   // 1 Jan 2027: read-backs that took an older finished result instead of waiting (guarded by m_mirrorMx)
     std::chrono::steady_clock::time_point m_dlnT0 = std::chrono::steady_clock::now(); uint32_t m_dlnOwn = 0, m_dlnOld = 0; double m_dlnOwnMs = 0.0, m_dlnOldMs = 0.0, m_dlnAge = 0.0, m_dlnTook = 0.0, m_dlnTookMax = 0.0;
     struct DlAsync { int slot; std::shared_ptr<DlEntry> entry; std::shared_ptr<std::promise<void>> done; };
     std::deque<DlAsync> m_dlAsync;   // GL thread only
@@ -1611,6 +1630,14 @@ private:
         while (!m_dlAsync.empty())
         {
             DlAsync &a = m_dlAsync.front();
+            {   // tests (1 Jan 2027): TS2_GS_DL_SLOW=n = a read-back is not finished before n ms have passed (a slow driver)
+                static const int slow = [] { const char *v = std::getenv("TS2_GS_DL_SLOW"); return v ? std::atoi(v) : 0; }();
+                if (slow > 0)
+                {
+                    const auto bis = a.entry->t0 + std::chrono::milliseconds(slow);
+                    if (std::chrono::steady_clock::now() < bis) { if (!wait) return; std::this_thread::sleep_until(bis); }
+                }
+            }
             if (!m_gpu.downloadPoll(a.slot, a.entry->bytes, wait)) return;
             a.entry->fast = true; a.entry->tDone = std::chrono::steady_clock::now(); a.done->set_value();
             m_dlAsync.pop_front();

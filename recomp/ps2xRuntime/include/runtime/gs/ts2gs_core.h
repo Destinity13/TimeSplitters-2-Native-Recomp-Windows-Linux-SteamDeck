@@ -2893,7 +2893,7 @@ public:
         if (r.bytes) glGetNamedBufferSubData(r.buf, 0, GLsizeiptr(r.bytes), out.data());
         return true;
     }
-    static constexpr uint32_t kRb = 4;
+    static constexpr uint32_t kRb = 16;   // 1 Jan 2027: was 4. With three read-backs pending the GL thread stood still until the oldest was done (a driver that needs 200 ms for one: 4.5 pictures a second)
     struct AsyncRb { GLuint buf = 0; size_t cap = 0, bytes = 0; GLsync fence = nullptr; const uint8_t *map = nullptr; };
     AsyncRb m_rb[kRb]; uint32_t m_rbNext = 0;
     // with ow/oh given and FSR on, the picture comes back upscaled (FSR 1: EASU + RCAS) and ow/oh say its size
